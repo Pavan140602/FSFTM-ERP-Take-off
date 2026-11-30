@@ -7168,6 +7168,11 @@ export default function TakeoffViewerModule({
   const hadSavedViewRef = useRef(false);
   const restoreViewRef = useRef<{ zoom: number; sl: number; st: number; zoomed: boolean; fx?: number; fy?: number } | null>(null);
   const mainCenterOnRef = useRef<((fx: number, fy: number) => void) | null>(null);
+  /** Sync: tell the other panes where this drawing's view is now. A drag-pan
+   *  and a zoom at the cursor move the sheet with a CSS shift that fires no
+   *  scroll event, so they call this themselves (no-op unless this pane
+   *  leads with Sync on). */
+  const syncPublishRef = useRef<() => void>(() => {});
   useEffect(() => {
     if (!pdfDoc || !viewKey) return;
     if (docEditRemapRef.current && docEditRemapRef.current.doc === pdfDoc) return;
@@ -13497,6 +13502,7 @@ export default function TakeoffViewerModule({
           const nx = pan.startPanX + (e.clientX - pan.startX);
           const ny = pan.startPanY + (e.clientY - pan.startY);
           wrap.style.transform = `translate(${nx}px, ${ny}px)`;
+          syncPublishRef.current();
         }
         return;
       }
@@ -13866,6 +13872,7 @@ export default function TakeoffViewerModule({
       if (panWrapRef.current) panWrapRef.current.style.transform = `translate(${next.x}px, ${next.y}px)`;
       setPanOffset(next);
     }
+    syncPublishRef.current();
   }, []);
   const applyZoomAnchorRef = useRef(applyZoomAnchor);
   applyZoomAnchorRef.current = applyZoomAnchor;
@@ -17658,8 +17665,25 @@ export default function TakeoffViewerModule({
    * every other pane's drawing follows, also when they are different PDFs
    * (old vs new revision). */
   const [syncView] = useSharedState<{ from: string; fx: number; fy: number; zoom: number; page: number; n: number } | null>('ws.syncView', null, hidden);
+  /* The LEADER is the pane being worked in: the one last wheeled, clicked or
+   * typed in (OE-DELIVERY 2026-11-30-fsftm-sync). It used to be only the
+   * pane holding the controls, so wheel-zooming or scrolling the other pane
+   * did nothing in this one and then snapped back on the next move. */
+  const syncLeadKey = useCallback((): string | null => {
+    const lead = getShared<string | null>('ws.syncLead');
+    const open = getShared<string[]>('ws.editors');
+    if (lead && (!open || open.includes(lead))) return lead;
+    return getShared<string | null>('ws.focus') ?? null;
+  }, []);
+  // Handing a pane the controls also makes it lead (toolbar zoom, page bar).
   useEffect(() => {
-    if (!syncViews || hidden || !pdfDoc || !focusKey) return;
+    if (syncViews && !hidden && focusKey && wsFocus === focusKey) setShared('ws.syncLead', focusKey);
+  }, [syncViews, hidden, focusKey, wsFocus]);
+  useEffect(() => {
+    if (!syncViews || hidden || !pdfDoc || !focusKey) {
+      syncPublishRef.current = () => {};
+      return;
+    }
     const c = containerRef.current;
     if (!c) return;
     let raf = 0;
@@ -17667,26 +17691,60 @@ export default function TakeoffViewerModule({
       if (raf) return;
       raf = requestAnimationFrame(() => {
         raf = 0;
-        if (getShared('ws.focus') !== focusKey) return;
+        if (syncLeadKey() !== focusKey) return;
         const f = mainCenterFrac();
         if (!f) return;
         setShared('ws.syncView', { from: focusKey, fx: f.fx, fy: f.fy, zoom: zoomRef.current, page: currentPageRef.current, n: Date.now() });
       });
     };
+    const claim = () => {
+      if (getShared('ws.syncLead') !== focusKey) setShared('ws.syncLead', focusKey);
+      publish();
+    };
+    // Keys and the shared controls (toolbar zoom, page bar) act on the pane
+    // holding the controls, so using them makes that pane lead.
+    const ownsControls = () => getShared('ws.focus') === focusKey;
+    const onKey = (e: KeyboardEvent) => {
+      if (ownsControls() && !['Shift', 'Control', 'Alt', 'Meta'].includes(e.key)) claim();
+    };
+    const onChrome = (e: PointerEvent) => {
+      if (ownsControls() && (e.target as Element | null)?.closest?.('[data-chrome-slot]')) claim();
+    };
+    syncPublishRef.current = publish;
     publish();
     c.addEventListener('scroll', publish, { passive: true });
+    c.addEventListener('wheel', claim, { capture: true, passive: true });
+    c.addEventListener('pointerdown', claim, { capture: true });
+    window.addEventListener('keydown', onKey, { capture: true });
+    document.addEventListener('pointerdown', onChrome, { capture: true });
     return () => {
       cancelAnimationFrame(raf);
+      syncPublishRef.current = () => {};
       c.removeEventListener('scroll', publish);
+      c.removeEventListener('wheel', claim, { capture: true });
+      c.removeEventListener('pointerdown', claim, { capture: true });
+      window.removeEventListener('keydown', onKey, { capture: true });
+      document.removeEventListener('pointerdown', onChrome, { capture: true });
     };
-  }, [syncViews, hidden, pdfDoc, focusKey, zoom, currentPage, renderNonce, mainCenterFrac]);
+  }, [syncViews, hidden, pdfDoc, focusKey, zoom, currentPage, renderNonce, panOffset, mainCenterFrac, syncLeadKey]);
   useEffect(() => {
     const v = syncView;
     if (!v || !syncViews || hidden || !pdfDoc || v.from === focusKey) return;
-    if (getShared('ws.focus') === focusKey) return; // the leader never follows
+    if (syncLeadKey() === focusKey) return; // the leader never follows
     if (v.page !== currentPageRef.current && v.page >= 1 && v.page <= pdfDoc.numPages) goToPage(v.page);
     if (Math.abs(zoomRef.current - v.zoom) > 1e-3) zoomTo(v.zoom);
-    requestAnimationFrame(() => requestAnimationFrame(() => mainCenterOn(v.fx, v.fy)));
+    // A new zoom lays the sheet out over a few frames (and again when the
+    // sharp render lands), so keep this pane centred on the leader's point
+    // until it settles instead of aiming once at a sheet still resizing.
+    const until = performance.now() + 700;
+    let raf = 0;
+    const follow = () => {
+      if (syncLeadKey() === focusKey) return;
+      mainCenterOn(v.fx, v.fy);
+      if (performance.now() < until) raf = requestAnimationFrame(follow);
+    };
+    raf = requestAnimationFrame(follow);
+    return () => cancelAnimationFrame(raf);
     // Also when this drawing finishes loading or sync is switched on.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [syncView, syncViews, pdfDoc, hidden]);

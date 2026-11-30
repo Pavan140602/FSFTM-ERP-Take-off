@@ -397,6 +397,38 @@ const check = (name, ok, detail = '') => {
     await page.mouse.click(pane.x + pane.width * 0.5, pane.y + pane.height * 0.3);
     await page.waitForTimeout(250);
     check('one click hands the controls to the pane', (await focus()) === '1@p2', `focus ${await focus()}`);
+    // ── Sync follows the pane being worked in (wheel zoom + hand pan) ──
+    /** Sheet width and the sheet point at the centre of a pane's view. */
+    const viewOf = (inPane) => page.evaluate((inPane) => {
+      const cv = [...document.querySelectorAll('canvas.absolute.left-0')].find((el) => el.getBoundingClientRect().width > 0 && !!el.closest('[data-testid="viewer-pane"]') === inPane);
+      const c = cv?.closest('.overflow-auto');
+      if (!cv || !c) return null;
+      const r = cv.getBoundingClientRect();
+      const v = c.getBoundingClientRect();
+      return { w: r.width, fx: (v.left + v.width / 2 - r.left) / r.width, fy: (v.top + v.height / 2 - r.top) / r.height };
+    }, inPane);
+    const sameView = (a, b) => !!a && !!b && Math.abs(a.w - b.w) / a.w < 0.02 && Math.abs(a.fx - b.fx) < 0.02 && Math.abs(a.fy - b.fy) < 0.02;
+    const fmtView = (v) => (v ? `w${Math.round(v.w)} (${v.fx.toFixed(3)}, ${v.fy.toFixed(3)})` : 'none');
+    await page.locator('[data-testid="status-sync"]').first().click();
+    await page.waitForTimeout(600);
+    const syncW0 = (await viewOf(false))?.w ?? 0;
+    const mb = await box('[data-testid="viewer-active"]');
+    await page.mouse.move(mb.x + mb.width * 0.35, mb.y + mb.height * 0.4);
+    for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, -120); await page.waitForTimeout(150); }
+    await page.waitForTimeout(1500);
+    const zA = await viewOf(false), zB = await viewOf(true);
+    check('Sync: wheel-zooming the pane without the controls zooms the other pane to the same spot', !!zA && zA.w > syncW0 * 1.2 && sameView(zA, zB), `main ${fmtView(zA)} | pane ${fmtView(zB)} | before w${Math.round(syncW0)}`);
+    await page.mouse.move(mb.x + mb.width * 0.5, mb.y + mb.height * 0.5);
+    await page.mouse.down({ button: 'middle' });
+    await page.mouse.move(mb.x + mb.width * 0.5 - 160, mb.y + mb.height * 0.5 - 110, { steps: 10 });
+    await page.mouse.up({ button: 'middle' });
+    await page.waitForTimeout(1200);
+    const pA = await viewOf(false), pB = await viewOf(true);
+    check('Sync: hand-panning one pane moves the other to the same spot', !!pA && !!zA && Math.abs(pA.fx - zA.fx) > 0.01 && sameView(pA, pB), `main ${fmtView(pA)} | pane ${fmtView(pB)}`);
+    await page.locator('[data-testid="status-sync"]').first().click();
+    await page.waitForTimeout(300);
+    await page.mouse.click(pane.x + pane.width * 0.5, pane.y + pane.height * 0.3);
+    await page.waitForTimeout(300);
     await page.locator('[data-testid="viewmode-split-horizontal"]').first().click();
     await page.waitForTimeout(1500);
     const tree = JSON.stringify(await S('split.tree'));
