@@ -3521,6 +3521,13 @@ export default function TakeoffViewerModule({
   const pageSizePdfRef = useRef<{ page: number; w: number; h: number } | null>(null);
   const baseZoomRef = useRef(1);
   const deepModeRef = useRef(false);
+  /** Overlay pixels per screen pixel, for hit-testing captions (their boxes
+   *  are kept in full-page overlay pixels). Deep zoom shrinks the overlay
+   *  bitmap to 1x1, so the plain width ratio was useless there and caption
+   *  hover / grab were switched off when zoomed in - the hand showed only
+   *  some of the time (OE-DELIVERY 2026-11-30-fsftm-label-hover). */
+  const overlayPxPerCss = (ov: HTMLCanvasElement, r: DOMRect): number =>
+    deepModeRef.current ? window.devicePixelRatio || 1 : ov.width / Math.max(1, r.width);
   const deepRegionRef = useRef<Region | null>(null);
   const deepCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const detailCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -11994,20 +12001,53 @@ export default function TakeoffViewerModule({
           pasteAnchorRef.current = pointerToPdfRef.current?.(e) ?? null;
         } else {
           setContextMenu(null);
+          // The browser's own menu ("Save image as...") never opens on the
+          // sheet (OE-DELIVERY 2026-11-30-fsftm-rightclick).
+          e.preventDefault();
           // Empty sheet: offer "Paste here" when markups are on the clipboard.
           const pt = pointerToPdfRef.current?.(e) ?? null;
           if (pt && markupClipRef.current?.length) {
-            e.preventDefault();
             setPasteMenu({ x: e.clientX, y: e.clientY, pt });
           }
         }
       } else {
         // Prevent the native context menu while using the other measurement tools.
         e.preventDefault();
+        // Right-click ENDS the markup in progress: one that cannot be
+        // finished yet (a single point, a length with only its start) stops
+        // there, like Esc, instead of keeping the tool running
+        // (OE-DELIVERY 2026-11-30-fsftm-rightclick).
+        if (activePoints.length > 0 || rectStartPoint !== null) {
+          setActivePoints([]);
+          setRectStartPoint(null);
+          setIsDraggingRect(false);
+          setLiveCursor(null);
+          setSnapPoint(null);
+        }
       }
     },
-    [activeTool, activePoints, handleCanvasDblClick],
+    [activeTool, activePoints, handleCanvasDblClick, rectStartPoint],
   );
+  /* A right-click that lands on something lying over the sheet (the hover
+   * card, a readout, a text selection) instead of the drawing canvas used to
+   * open the browser's menu and leave the markup running. Anywhere on the
+   * sheet it now does what it does on the drawing: finishes the markup in
+   * progress, or opens the markup menu (OE-DELIVERY 2026-11-30-fsftm-rightclick). */
+  const canvasContextMenuRef = useRef(handleCanvasContextMenu);
+  canvasContextMenuRef.current = handleCanvasContextMenu;
+  useEffect(() => {
+    const c = containerRef.current;
+    if (!c) return;
+    const onCtx = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t === overlayRef.current) return; // the canvas's own handler runs
+      if (t?.closest?.('input, textarea, select, [contenteditable="true"], [role="menu"]')) return;
+      e.preventDefault();
+      canvasContextMenuRef.current(e as unknown as React.MouseEvent<HTMLCanvasElement>);
+    };
+    c.addEventListener('contextmenu', onCtx);
+    return () => c.removeEventListener('contextmenu', onCtx);
+  }, [pdfDoc]);
 
   /* ── In-canvas editing: live values read through refs ─────────────────
    * The drag handlers must read the latest measurements / selection /
@@ -12648,16 +12688,16 @@ export default function TakeoffViewerModule({
       // Select tool and with a drawing tool that has nothing half-drawn
       // (right after drawing a line the caption can be moved at once).
       const labelGrabTool = activeToolRef.current === 'select' || drawIdleRef.current;
-      if (e.button === 0 && labelGrabTool && !spaceHeldRef.current && !panLockRef.current && !deepModeRef.current && overlayRef.current) {
+      if (e.button === 0 && labelGrabTool && !spaceHeldRef.current && !panLockRef.current && overlayRef.current) {
         const ov = overlayRef.current;
         const r = ov.getBoundingClientRect();
         if (r.width > 0) {
-          const k = ov.width / r.width;
+          const k = overlayPxPerCss(ov, r);
           const px = (e.clientX - r.left) * k;
           const py = (e.clientY - r.top) * k;
           // Rotate knob first.
           for (const [id, kb] of labelKnobRef.current) {
-            if (Math.hypot(px - kb.kx, py - kb.ky) > 9 * (ov.width / Math.max(1, r.width))) continue;
+            if (Math.hypot(px - kb.kx, py - kb.ky) > 9 * k) continue;
             const km = measurementsRef.current.find((x) => x.id === id);
             if (!km || km.locked || km.page !== currentPageRef.current) continue;
             const base = (Math.atan2(kb.ky - kb.cy, kb.kx - kb.cx) * 180) / Math.PI;
@@ -13441,11 +13481,11 @@ export default function TakeoffViewerModule({
       // selection path uses so the hover target matches what a click selects.
       let overLabel: string | null = null;
       let overKnob = false;
-      if ((activeTool === 'select' || drawIdleRef.current) && pt && !deepModeRef.current && overlayRef.current && !dragRef.current) {
+      if ((activeTool === 'select' || drawIdleRef.current) && pt && overlayRef.current && !dragRef.current) {
         const ov = overlayRef.current;
         const r = ov.getBoundingClientRect();
         if (r.width > 0) {
-          const k = ov.width / r.width;
+          const k = overlayPxPerCss(ov, r);
           const px = (e.clientX - r.left) * k;
           const py = (e.clientY - r.top) * k;
           for (const [id, b] of labelHitRef.current) {
@@ -23466,6 +23506,9 @@ export default function TakeoffViewerModule({
                 className={clsx(
                   // Edge-to-edge working area, no boxed frame (FSFTM, OE-DELIVERY 2026-11-25-fsftm-pdf).
                   'relative flex min-h-[120px] min-w-0 max-w-full flex-1 overflow-auto bg-[#e9e9e9] dark:bg-[#1e1e1e]',
+                  // A drag on the sheet never selects page / panel text (that
+                  // selection made a later right-click open the browser's menu).
+                  'select-none',
                 )}
                 onMouseDownCapture={() => { syncLeaderRef.current = 'main'; if (splitActive) setSplitActive(false); }}
                 onPointerEnter={() => { syncLeaderRef.current = 'main'; }}
