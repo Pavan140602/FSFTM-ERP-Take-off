@@ -74,7 +74,7 @@ const wCol = (d: string) => [d, `Wide flange column ${d.replace('W', 'W ').repla
 
 export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
   {
-    id: 'zs-w-beams', name: 'AISC · W Beams', subject: 'Beam', color: ROLE_COLORS.Beam!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-w-beams', name: 'AISC · W Beams', subject: 'Beam', color: ROLE_COLORS.Beam!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('w', [
       'W8X10', 'W8X13', 'W8X18', 'W8X24', 'W10X12', 'W10X15', 'W10X19', 'W10X22', 'W10X26', 'W10X30',
       'W12X14', 'W12X16', 'W12X19', 'W12X22', 'W12X26', 'W12X30', 'W12X35', 'W14X22', 'W14X26', 'W14X30',
@@ -93,7 +93,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ].map(wCol)),
   },
   {
-    id: 'zs-wt', name: 'AISC · WT', subject: 'WT', color: ROLE_COLORS.WT!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-wt', name: 'AISC · WT', subject: 'WT', color: ROLE_COLORS.WT!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('wt', [
       ['WT4X9', 'Structural tee cut from W8x18'], ['WT5X11', 'Structural tee cut from W10x22'], ['WT6X13', 'Structural tee cut from W12x26'],
       ['WT6X20', 'Structural tee cut from W12x40'], ['WT7X15', 'Structural tee cut from W14x30'], ['WT7X21.5', 'Structural tee cut from W14x43'],
@@ -102,7 +102,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-hss-rect', name: 'AISC · HSS Square & Rectangular', subject: 'HSS', color: ROLE_COLORS.HSS!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-hss-rect', name: 'AISC · HSS Square & Rectangular', subject: 'HSS', color: ROLE_COLORS.HSS!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('hss', [
       ['HSS3X3X1/4', 'Square tube 3x3, 1/4 wall'], ['HSS4X4X1/4', 'Square tube 4x4, 1/4 wall'], ['HSS4X4X3/8', 'Square tube 4x4, 3/8 wall'],
       ['HSS5X5X1/4', 'Square tube 5x5, 1/4 wall'], ['HSS5X5X3/8', 'Square tube 5x5, 3/8 wall'], ['HSS6X6X1/4', 'Square tube 6x6, 1/4 wall'],
@@ -114,7 +114,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-hss-round', name: 'AISC · HSS Round & Pipe', subject: 'HSS Round / Pipe', color: ROLE_COLORS['HSS Round / Pipe']!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-hss-round', name: 'AISC · HSS Round & Pipe', subject: 'HSS Round / Pipe', color: ROLE_COLORS['HSS Round / Pipe']!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('pipe', [
       ['HSS4.000X0.250', 'Round HSS 4" dia, 0.250 wall'], ['HSS4.500X0.237', 'Round HSS 4-1/2" dia'], ['HSS5.563X0.258', 'Round HSS 5-9/16" dia'],
       ['HSS6.625X0.280', 'Round HSS 6-5/8" dia'], ['HSS8.625X0.322', 'Round HSS 8-5/8" dia'], ['PIPE3STD', 'Standard pipe 3"'],
@@ -122,7 +122,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-channels', name: 'AISC · Channels (C / MC)', subject: 'Channel', color: ROLE_COLORS.Channel!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-channels', name: 'AISC · Channels (C / MC)', subject: 'Channel', color: ROLE_COLORS.Channel!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('c', [
       ['C6X8.2', 'American standard channel 6"'], ['C8X11.5', 'American standard channel 8"'], ['C10X15.3', 'American standard channel 10"'],
       ['C12X20.7', 'American standard channel 12"'], ['C15X33.9', 'American standard channel 15"'], ['MC8X8.5', 'Miscellaneous channel 8"'],
@@ -130,7 +130,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-angles', name: 'AISC · Angles', subject: 'Angle', color: ROLE_COLORS.Angle!, defaultTool: 'distance', strokeWidth: 2,
+    id: 'zs-angles', name: 'AISC · Angles', subject: 'Angle', color: ROLE_COLORS.Angle!, defaultTool: 'polyline', strokeWidth: 2,
     materials: m('l', [
       ['L2X2X1/4', 'Equal leg angle 2x2'], ['L3X3X1/4', 'Equal leg angle 3x3'], ['L3-1/2X3-1/2X1/4', 'Equal leg angle 3-1/2'],
       ['L4X4X1/4', 'Equal leg angle 4x4, 1/4'], ['L4X4X3/8', 'Equal leg angle 4x4, 3/8'], ['L5X5X3/8', 'Equal leg angle 5x5'],
@@ -139,7 +139,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-sji', name: 'SJI · Steel Joists (K / LH / DLH)', subject: 'Steel Joist', color: '#4F46E5', defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-sji', name: 'SJI · Steel Joists (K / LH / DLH)', subject: 'Steel Joist', color: '#4F46E5', defaultTool: 'polyline', strokeWidth: 3,
     materials: m('sji', [
       ['10K1', 'K-series open web joist, 10" deep'], ['12K1', 'K-series joist, 12" deep'], ['14K1', 'K-series joist, 14" deep'],
       ['16K3', 'K-series joist, 16" deep'], ['18K3', 'K-series joist, 18" deep'], ['18K5', 'K-series joist, 18" deep'],
@@ -193,7 +193,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-lb-headers', name: 'SSMA · Load Bearing Headers', subject: 'Load Bearing Header', color: ROLE_COLORS.Header!, defaultTool: 'distance', strokeWidth: 4,
+    id: 'zs-lb-headers', name: 'SSMA · Load Bearing Headers', subject: 'Load Bearing Header', color: ROLE_COLORS.Header!, defaultTool: 'polyline', strokeWidth: 4,
     materials: m('hdr', [
       ['2-600S162-54 BOX HDR', 'Box header, (2) 6" studs 54 mil'], ['2-800S162-54 BOX HDR', 'Box header, (2) 8" studs 54 mil'],
       ['2-800S200-68 BOX HDR', 'Box header, (2) 8" studs 68 mil'], ['2-1000S200-68 BOX HDR', 'Box header, (2) 10" studs 68 mil'],
@@ -212,7 +212,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-nlb-headers', name: 'SSMA · Non-Load Bearing Headers', subject: 'Non-Load Bearing Header', color: '#F59E0B', defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-nlb-headers', name: 'SSMA · Non-Load Bearing Headers', subject: 'Non-Load Bearing Header', color: '#F59E0B', defaultTool: 'polyline', strokeWidth: 3,
     materials: m('nhdr', [
       ['2-362S125-33 BOX HDR', 'Box header, (2) 3-5/8" studs 33 mil'], ['2-600S125-33 BOX HDR', 'Box header, (2) 6" studs 33 mil'],
       ['2-362S162-43 BOX HDR', 'Box header, (2) 3-5/8" studs 43 mil'], ['362T125-33 HDR TRACK', 'Header track 3-5/8", 33 mil'],
@@ -227,7 +227,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-floor-joists', name: 'SSMA · CFS Joists', subject: 'CFS Joist', color: ROLE_COLORS['Floor Joist']!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-floor-joists', name: 'SSMA · CFS Joists', subject: 'CFS Joist', color: ROLE_COLORS['Floor Joist']!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('fj', [
       ['800S200-54', '8" joist, 2" flange, 54 mil'], ['800S200-68', '8" joist, 2" flange, 68 mil'], ['1000S200-54', '10" joist, 54 mil'],
       ['1000S200-68', '10" joist, 68 mil'], ['1000S250-97', '10" joist, 2-1/2" flange, 97 mil'], ['1200S200-68', '12" joist, 68 mil'],
@@ -236,7 +236,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-floor-trusses', name: 'CFS · Floor Trusses', subject: 'Floor Truss', color: ROLE_COLORS['Floor Truss']!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-floor-trusses', name: 'CFS · Floor Trusses', subject: 'Floor Truss', color: ROLE_COLORS['Floor Truss']!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('ft', [
       ['FLOOR TRUSS 12"', 'Open-web floor truss, 12" deep'], ['FLOOR TRUSS 16"', 'Open-web floor truss, 16" deep'],
       ['FLOOR TRUSS 18"', 'Open-web floor truss, 18" deep'], ['FLOOR TRUSS 24"', 'Open-web floor truss, 24" deep'],
@@ -244,7 +244,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-roof-trusses', name: 'CFS · Roof Trusses', subject: 'Roof Truss', color: ROLE_COLORS['Roof Truss']!, defaultTool: 'distance', strokeWidth: 3,
+    id: 'zs-roof-trusses', name: 'CFS · Roof Trusses', subject: 'Roof Truss', color: ROLE_COLORS['Roof Truss']!, defaultTool: 'polyline', strokeWidth: 3,
     materials: m('rt', [
       ['COMMON TRUSS', 'Common (gable) roof truss'], ['GIRDER TRUSS', 'Roof girder truss'], ['HIP TRUSS', 'Hip truss'],
       ['HIP GIRDER TRUSS', 'Hip girder truss'], ['JACK TRUSS', 'Jack truss'], ['MONO TRUSS', 'Mono-pitch truss'],
@@ -253,7 +253,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-hat', name: 'SSMA · Hat Channels (Furring)', subject: 'Hat Channel', color: '#0D9488', defaultTool: 'distance', strokeWidth: 2,
+    id: 'zs-hat', name: 'SSMA · Hat Channels (Furring)', subject: 'Hat Channel', color: '#0D9488', defaultTool: 'polyline', strokeWidth: 2,
     materials: m('hat', [
       ['087F125-18', '7/8" hat (furring) channel, 18 mil (25 ga)'], ['087F125-30', '7/8" hat channel, 30 mil (20 ga EQ)'],
       ['087F125-33', '7/8" hat channel, 33 mil (20 ga)'], ['150F125-18', '1-1/2" hat channel, 18 mil'],
@@ -262,7 +262,7 @@ export const STRUCTURAL_TOOLSETS: StructuralSet[] = [
     ]),
   },
   {
-    id: 'zs-track', name: 'SSMA · Track & Accessories', subject: 'Track', color: ROLE_COLORS.Track!, defaultTool: 'distance', strokeWidth: 2,
+    id: 'zs-track', name: 'SSMA · Track & Accessories', subject: 'Track', color: ROLE_COLORS.Track!, defaultTool: 'polyline', strokeWidth: 2,
     materials: m('trk', [
       ['362T125-33', '3-5/8" track, 33 mil'], ['362T125-43', '3-5/8" track, 43 mil'], ['600T125-43', '6" track, 43 mil'],
       ['600T125-54', '6" track, 54 mil'], ['800T125-54', '8" track, 54 mil'], ['1000T125-68', '10" track, 68 mil'],

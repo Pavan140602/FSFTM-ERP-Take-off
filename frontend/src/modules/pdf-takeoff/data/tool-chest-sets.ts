@@ -63,7 +63,12 @@ function cleanItem(raw: unknown): ChestItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.id !== 'string' || typeof o.name !== 'string' || typeof o.tool !== 'string') return null;
-  const item: ChestItem = { id: o.id, name: o.name.slice(0, 80), tool: o.tool, style: cleanStyle(o.style) };
+  // Structural / library member tools draw as a continuous polyline (click
+  // on, Enter / double-click / right-click to finish; a two-point line is a
+  // plain length). Chests saved with the old two-click Length tool are moved
+  // over (OE-DELIVERY 2026-11-30-fsftm-continuous).
+  const tool = o.tool === 'distance' && (o.id.startsWith('zs-') || o.id.startsWith('lib-')) ? 'polyline' : o.tool;
+  const item: ChestItem = { id: o.id, name: o.name.slice(0, 80), tool, style: cleanStyle(o.style) };
   if (typeof o.subject === 'string' && o.subject) item.subject = o.subject.slice(0, 120);
   if (typeof o.label === 'string' && o.label) item.label = o.label.slice(0, 120);
   if (typeof o.group === 'string' && o.group) item.group = o.group.slice(0, 120);
