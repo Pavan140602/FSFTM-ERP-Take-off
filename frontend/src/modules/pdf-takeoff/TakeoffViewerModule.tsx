@@ -360,6 +360,7 @@ import { FramingLayoutDialog, type FramingRequest } from './components/FramingLa
 import { layoutMembers } from './data/framing-layout';
 import {
   addItem as chestAddItem,
+  chestTool,
   itemFromMarkup,
   itemSignature,
   loadSets as loadChestSets,
@@ -3942,10 +3943,18 @@ export default function TakeoffViewerModule({
   /** The tool in use before Resume markup: finishing the resumed markup goes
    *  back to it, so the polyline tool does not stay on (user report 2026-11-30). */
   const resumePrevToolRef = useRef<MeasureTool | null>(null);
+  /** The Tool Chest tool armed before Resume (a beam, a wall ...): it comes
+   *  back with its Subject, label and style, not just the bare tool type. */
+  const resumePrevChestRef = useRef<string | null>(null);
+  const drawWithChestItemRef = useRef<((item: ChestItem) => void) | null>(null);
   const endResumeTool = () => {
     const prev = resumePrevToolRef.current;
+    const chestId = resumePrevChestRef.current;
     resumePrevToolRef.current = null;
-    if (prev) window.setTimeout(() => selectToolRef.current?.(prev), 0);
+    resumePrevChestRef.current = null;
+    const chestItem = chestId ? chestSetsRef.current.flatMap((x) => x.items).find((x) => x.id === chestId) : undefined;
+    if (chestItem) window.setTimeout(() => drawWithChestItemRef.current?.(chestItem), 0);
+    else if (prev) window.setTimeout(() => selectToolRef.current?.(prev), 0);
   };
   // Single ordered projection (issue #379): every paint-order consumer - the
   // canvas paint pass, the click hit-test, the sidebar list and the PDF export
@@ -3985,7 +3994,7 @@ export default function TakeoffViewerModule({
       // Cancelled with Esc (points gone, tool still on): back to the tool
       // used before Resume. Another tool picked by hand: keep that one.
       if (resumeTargetRef.current && activePoints.length === 0 && (activeTool === 'polyline' || activeTool === 'polylineMarkup')) endResumeTool();
-      else if (resumeTargetRef.current) resumePrevToolRef.current = null;
+      else if (resumeTargetRef.current) { resumePrevToolRef.current = null; resumePrevChestRef.current = null; }
       resumeTargetRef.current = null;
       resumeReversedRef.current = false;
     }
@@ -20034,7 +20043,8 @@ export default function TakeoffViewerModule({
   /** Draw with a Tool Chest tool: its type, Subject, Label, group and properties. */
   const drawWithChestItem = useCallback(
     (item: ChestItem) => {
-      selectTool(item.tool as MeasureTool);
+      // A length tool draws a continuous polyline, like the wall tools.
+      selectTool(chestTool(item.tool) as MeasureTool);
       toolSubjectRef.current = item.subject ?? null;
       toolLabelRef.current = item.label ?? null;
       setToolSL({ subject: item.subject ?? '', label: item.label ?? '' });
@@ -20046,6 +20056,7 @@ export default function TakeoffViewerModule({
     },
     [selectTool],
   );
+  drawWithChestItemRef.current = drawWithChestItem;
   /** Properties mode: apply a tool's properties (and Subject) to the selection. */
   const applyChestItem = useCallback(
     (item: ChestItem) => {
@@ -27891,7 +27902,8 @@ export default function TakeoffViewerModule({
                   type="button"
                   onClick={() => {
                     setContextMenu(null);
-                    resumePrevToolRef.current = activeToolRef.current === resumeTool ? null : activeToolRef.current;
+                    resumePrevChestRef.current = activeChestItemId;
+                    resumePrevToolRef.current = activeToolRef.current === resumeTool && !activeChestItemId ? null : activeToolRef.current;
                     selectTool(resumeTool);
                     resumeTargetRef.current = rm.id;
                     // Continue from the END THE USER PICKED - the end nearer

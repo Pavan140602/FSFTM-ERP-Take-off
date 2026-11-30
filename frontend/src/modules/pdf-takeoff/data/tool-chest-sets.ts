@@ -63,12 +63,7 @@ function cleanItem(raw: unknown): ChestItem | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.id !== 'string' || typeof o.name !== 'string' || typeof o.tool !== 'string') return null;
-  // Structural / library member tools draw as a continuous polyline (click
-  // on, Enter / double-click / right-click to finish; a two-point line is a
-  // plain length). Chests saved with the old two-click Length tool are moved
-  // over (OE-DELIVERY 2026-11-30-fsftm-continuous).
-  const tool = o.tool === 'distance' && (o.id.startsWith('zs-') || o.id.startsWith('lib-')) ? 'polyline' : o.tool;
-  const item: ChestItem = { id: o.id, name: o.name.slice(0, 80), tool, style: cleanStyle(o.style) };
+  const item: ChestItem = { id: o.id, name: o.name.slice(0, 80), tool: chestTool(o.tool), style: cleanStyle(o.style) };
   if (typeof o.subject === 'string' && o.subject) item.subject = o.subject.slice(0, 120);
   if (typeof o.label === 'string' && o.label) item.label = o.label.slice(0, 120);
   if (typeof o.group === 'string' && o.group) item.group = o.group.slice(0, 120);
@@ -162,7 +157,16 @@ export function itemSignature(i: Pick<ChestItem, 'tool' | 'subject' | 'label' | 
 }
 
 /** Put a tool at the top of Recent Tools (deduplicated, capped). */
-export function recordRecent(sets: ChestSet[], item: ChestItem): ChestSet[] {
+/** Every length tool in the Tool Chest draws a continuous polyline, like the
+ *  wall tools: click point after point, Enter / double-click / right-click to
+ *  finish; two points is a plain length. Old two-click Length tools (saved,
+ *  recent, added from markups) are moved over (OE-DELIVERY 2026-11-30-fsftm-continuous). */
+export function chestTool(tool: string): string {
+  return tool === 'distance' ? 'polyline' : tool;
+}
+
+export function recordRecent(sets: ChestSet[], rawItem: ChestItem): ChestSet[] {
+  const item = { ...rawItem, tool: chestTool(rawItem.tool) };
   const sig = itemSignature(item);
   return sets.map((s) => {
     if (s.id !== RECENT_ID) return s;
@@ -172,7 +176,8 @@ export function recordRecent(sets: ChestSet[], item: ChestItem): ChestSet[] {
 }
 
 export function addItem(sets: ChestSet[], setId: string, item: ChestItem): ChestSet[] {
-  return sets.map((s) => (s.id === setId ? { ...s, items: [...s.items, item] } : s));
+  const it = { ...item, tool: chestTool(item.tool) };
+  return sets.map((s) => (s.id === setId ? { ...s, items: [...s.items, it] } : s));
 }
 export function removeItem(sets: ChestSet[], itemId: string): ChestSet[] {
   return sets.map((s) => ({ ...s, items: s.items.filter((i) => i.id !== itemId) }));
