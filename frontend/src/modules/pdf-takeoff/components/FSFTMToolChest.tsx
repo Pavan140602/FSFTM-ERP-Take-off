@@ -4,7 +4,7 @@
  * tile per tool, Drawing / Properties mode per set, icon or list view, drag a
  * tool to another set, add the selected markups as tools, rename / delete.
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import ColorPicklist from './ColorPicklist';
 import type { ToolIcon } from './fsftm-icons';
@@ -231,6 +231,17 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
   };
   /** Which set's Symbol / Detail menu is open. */
   const [viewMenuFor, setViewMenuFor] = useState<string | null>(null);
+  // Esc closes the Symbol / Detail menu (and does not reach the drawing).
+  useEffect(() => {
+    if (!viewMenuFor) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setViewMenuFor(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [viewMenuFor]);
 
   const nameInput = (id: string, value: string, commit: (v: string) => void) => (
     <input

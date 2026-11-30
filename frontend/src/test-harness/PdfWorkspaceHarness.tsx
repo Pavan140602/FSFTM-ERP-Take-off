@@ -14,7 +14,7 @@ import { BrowserRouter } from 'react-router-dom';
 import { initialLocaleReady } from '../app/i18n';
 import '../index.css';
 import { ViewerWorkspace, type WorkspaceDoc } from '../features/takeoff/components/ViewerWorkspace';
-import { getShared } from '../modules/pdf-takeoff/data/shared-state';
+import { getShared, sharedKeys } from '../modules/pdf-takeoff/data/shared-state';
 import { PDFDocument } from 'pdf-lib';
 import { WS_API_KEY, type WorkspaceApi } from '../modules/pdf-takeoff/data/workspace';
 
@@ -44,6 +44,7 @@ function Harness() {
   };
   const w = window as unknown as Record<string, unknown>;
   w.__getShared = getShared;
+  w.__sharedKeys = sharedKeys;
   w.__open = (i: number) => open(DOCS[i]!);
   w.__shown = shown;
   w.__tabs = tabs.map((t) => t.name);

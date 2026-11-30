@@ -30,6 +30,11 @@ export function setShared<T>(key: string, v: T | ((prev: T) => T)): void {
   emit(key);
 }
 
+/** Keys currently held that start with `prefix` (test harness / debugging). */
+export function sharedKeys(prefix = ''): string[] {
+  return [...values.keys()].filter((k) => k.startsWith(prefix));
+}
+
 /** Forget every shared value whose key starts with `prefix`. */
 export function clearShared(prefix: string): void {
   for (const key of [...values.keys()]) {

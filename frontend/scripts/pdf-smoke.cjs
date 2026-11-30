@@ -193,7 +193,7 @@ const check = (name, ok, detail = '') => {
     return bb;
   };
 
-  try {
+  if (!process.env.PDF_SMOKE_ONLY_LOCAL) try {
     await page.addInitScript(() => { try { if (!sessionStorage.getItem('smoke.init')) { localStorage.setItem('takeoff.viewMode', 'normal'); sessionStorage.setItem('smoke.init', '1'); } } catch { /* ignore */ } });
     await page.goto(`${BASE}/pdf-workspace-harness.html`, { waitUntil: 'load', timeout: 120000 });
     await page.waitForSelector('[data-viewer-host] canvas', { timeout: 120000 });
@@ -720,6 +720,106 @@ const check = (name, ok, detail = '') => {
     await pg.waitForTimeout(800);
     check('drag a thumbnail: the order stays after saving', JSON.stringify(await labels()) === JSON.stringify(dragLabels), (await labels()).join(' | '));
     if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, 'smoke_thumbs.png') });
+
+    // ── Tool Chest, right-click and Resume markup on this local drawing ──
+    /** Every markup of the open drawing (local drawings use a random key). */
+    const allMarks = () => pg.evaluate(() => {
+      const keys = window.__sharedKeys('doc.meas.');
+      return keys.flatMap((k) => window.__getShared(k) || []);
+    });
+    const ov = async () => pg.evaluate(() => {
+      const c = [...document.querySelectorAll('canvas.absolute.left-0')].find((el) => el.getBoundingClientRect().width > 0);
+      const v = c?.closest('.overflow-auto')?.getBoundingClientRect();
+      const r = c.getBoundingClientRect();
+      const x = Math.max(r.left, v ? v.left : r.left), y = Math.max(r.top, v ? v.top : r.top);
+      return { x, y, w: Math.min(r.right, v ? v.right : r.right) - x, h: Math.min(r.bottom, v ? v.bottom : r.bottom) - y };
+    });
+    const applyScaleIfAsked = async () => {
+      const apply = pg.locator('button', { hasText: 'Apply Scale' }).first();
+      if (await apply.count()) { await apply.click(); await pg.waitForTimeout(600); }
+    };
+    await pg.locator('[data-testid="rail-tools"]').first().click();
+    await pg.waitForSelector('[data-testid="fsftm-tool-chest"]', { timeout: 10000 });
+    const beams = pg.locator('[data-testid="chest-set-zs-w-beams"]');
+    if ((await beams.locator('[data-testid="chest-item-zs-w-w8x10"]').count()) === 0) await beams.locator('header button').first().click();
+    await pg.waitForTimeout(300);
+    // Symbol / Detail per set.
+    await pg.locator('[data-testid="chest-set-view-zs-w-beams"]').click();
+    await pg.locator('[data-testid="chest-set-view-list-zs-w-beams"]').click();
+    await pg.waitForTimeout(400);
+    const storedView = await pg.evaluate(() => { try { return (JSON.parse(localStorage.getItem('takeoff.toolChest.v2') || '[]').find((s) => s.id === 'zs-w-beams') || {}).view || null; } catch { return 'error'; } });
+    await pg.locator('[data-testid="chest-set-view-zs-w-beams"]').click();
+    const detailOn = await pg.locator('[data-testid="chest-set-view-list-zs-w-beams"]').getAttribute('aria-checked');
+    await pg.keyboard.press('Escape');
+    await pg.waitForTimeout(200);
+    check('Tool Chest: a set switches to Detail view on its own and keeps it', storedView === 'list' && detailOn === 'true', `stored ${storedView}, checked ${detailOn}`);
+    check('Tool Chest: Esc closes the Symbol / Detail menu', (await pg.locator('[data-testid="chest-set-view-menu-zs-w-beams"]').count()) === 0);
+    await pg.waitForTimeout(300);
+    // A beam tool draws a continuous polyline (like the wall tools).
+    await pg.locator('[data-testid="chest-item-zs-w-w8x10"]').first().click();
+    await pg.waitForTimeout(300);
+    const before0 = (await allMarks()).length;
+    let b = await ov();
+    const yLine = b.y + b.h * 0.55;
+    for (const fx of [0.25, 0.4, 0.55]) { await pg.mouse.click(b.x + b.w * fx, yLine); await pg.waitForTimeout(250); }
+    await applyScaleIfAsked();
+    await pg.keyboard.press('Enter');
+    await pg.waitForTimeout(700);
+    await applyScaleIfAsked();
+    let ms = await allMarks();
+    const beam = ms.find((m) => !ms.slice(0, before0).some((x) => x.id === m.id) && m.type === 'polyline');
+    check('Tool Chest: a beam tool draws one continuous line through every click', !!beam && beam.points.length === 3, beam ? `${beam.type}, ${beam.points.length} points` : `markups ${before0} -> ${ms.length}: ${ms.slice(before0).map((m) => `${m.type}/${m.points.length}`).join(', ')}`);
+    // Right-click finishes the markup in progress (the tool goes back to
+    // Select after each markup unless locked, so arm it again).
+    await pg.locator('[data-testid="chest-item-zs-w-w8x10"]').first().click();
+    await pg.waitForTimeout(300);
+    const before1 = ms.length;
+    b = await ov();
+    const yLine2 = b.y + b.h * 0.75;
+    await pg.mouse.click(b.x + b.w * 0.25, yLine2); await pg.waitForTimeout(250);
+    await pg.mouse.click(b.x + b.w * 0.4, yLine2); await pg.waitForTimeout(250);
+    const toolNow = await pg.evaluate(() => [...document.querySelectorAll('[data-strip-tool][aria-pressed="true"]')].map((e) => e.getAttribute('data-strip-tool')).join(','));
+    await pg.mouse.click(b.x + b.w * 0.5, yLine2, { button: 'right' });
+    await pg.waitForTimeout(700);
+    ms = await allMarks();
+    check('right-click ends the markup in progress', ms.length === before1 + 1 && ms[ms.length - 1].points.length === 2, `markups ${before1} -> ${ms.length}, tool ${toolNow || 'none pressed'}`);
+    // Select tool, empty spot: the browser's own menu is blocked.
+    await pg.keyboard.press('Escape');
+    await pg.locator('[data-strip-tool="select"]').first().click();
+    await pg.waitForTimeout(300);
+    const blocked = await pg.evaluate(([x, y]) => {
+      const el = document.elementFromPoint(x, y);
+      return el ? !el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: x, clientY: y, button: 2 })) : false;
+    }, [b.x + b.w * 0.9, b.y + b.h * 0.1]);
+    check('right-click on an empty spot never opens the browser menu', blocked);
+    // Resume markup: the markup stays as it was, continues, and the tool goes back.
+    if (beam) {
+      b = await ov();
+      const lp = { x: b.x + b.w * 0.33, y: yLine };
+      await pg.mouse.move(lp.x - 5, lp.y);
+      await pg.mouse.move(lp.x, lp.y, { steps: 3 });
+      await pg.waitForTimeout(200);
+      await pg.mouse.click(lp.x, lp.y, { button: 'right' });
+      await pg.waitForTimeout(300);
+      const canResume = (await pg.locator('[data-testid="context-resume-markup"]').count()) > 0;
+      if (canResume) {
+        await pg.locator('[data-testid="context-resume-markup"]').click();
+        await pg.waitForTimeout(300);
+        await pg.mouse.move(b.x + b.w * 0.65, yLine, { steps: 4 });
+        await pg.waitForTimeout(250);
+        const stillThere = (await allMarks()).some((m) => m.id === beam.id);
+        await pg.mouse.click(b.x + b.w * 0.7, yLine);
+        await pg.waitForTimeout(250);
+        await pg.keyboard.press('Enter');
+        await pg.waitForTimeout(700);
+        const after = (await allMarks()).find((m) => m.id === beam.id);
+        check('Resume markup: continues the same markup', stillThere && !!after && after.points.length === 4, after ? `${after.points.length} points` : 'markup gone');
+        const selBack = await pg.locator('[data-strip-tool="select"]').first().getAttribute('aria-pressed');
+        check('Resume markup: goes back to the tool used before', selBack === 'true', `select pressed: ${selBack}`);
+      } else {
+        check('Resume markup: continues the same markup', false, 'no Resume item in the right-click menu');
+      }
+    }
     await pg.close();
   } catch (e) {
     check('first screen / thumbnail checks finished', false, e.message.slice(0, process.env.PDF_SMOKE_DEBUG ? 1500 : 200));
