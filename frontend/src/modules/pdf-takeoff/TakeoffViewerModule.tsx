@@ -1914,6 +1914,31 @@ let liveViewers = 0;
  *  a different PDF too (OE-DELIVERY 2026-11-27-fsftm-pdf). */
 const SHARED_MARKUP_CLIP: { current: Measurement[] | null } = { current: null };
 const SHARED_PAGE_CLIP: { current: Uint8Array | null } = { current: null };
+/** Pictures and sheet numbers of the copied pages, so pasted pages show in
+ *  the thumbnails at once, before the drawing has been saved. */
+const SHARED_PAGE_CLIP_LOOK: { current: ThumbSlotLook[] } = { current: [] };
+/** A new page in the thumbnail preview: its picture / sheet number if known. */
+interface ThumbSlotLook { img?: string; label?: string; sheet?: SheetEntry }
+/** Thumbnail preview position: a page of the loaded drawing, or a new page. */
+type ThumbSlot = number | ThumbSlotLook;
+/** One page edit still saving: where each page goes, and the new pages. */
+interface ThumbPlan { map: Record<number, number>; numPages: number; added: ThumbSlotLook[] }
+/** Apply the page edits still saving to the loaded drawing's `n` pages: what
+ *  each thumbnail position shows until the edited drawing is back. */
+function composeThumbPreview(plans: readonly ThumbPlan[], n: number): ThumbSlot[] | null {
+  if (plans.length === 0) return null;
+  let cur: ThumbSlot[] = Array.from({ length: n }, (_, i) => i + 1);
+  for (const p of plans) {
+    const next: (ThumbSlot | undefined)[] = new Array(p.numPages).fill(undefined);
+    cur.forEach((s, i) => {
+      const np = p.map[i + 1];
+      if (np !== undefined && np >= 1 && np <= p.numPages) next[np - 1] = s;
+    });
+    let k = 0;
+    cur = next.map((s) => s ?? (p.added[k++] ?? {}));
+  }
+  return cur;
+}
 /** Editors per drawing (owner + mirrors sharing its markups). */
 const docEditors = new Map<string, number>();
 
@@ -3652,6 +3677,11 @@ export default function TakeoffViewerModule({
   /** page number -> data-URL of a small rendered preview, lazily filled and
    *  LRU-capped (see capThumbCache) so a 300-page set never holds 300 bitmaps. */
   const [thumbs, setThumbs] = useState<Record<number, string>>({});
+  /** The new page order shown in the thumbnails while page edits save (a
+   *  drag, paste, insert or delete shows at once, pictures and sheet numbers
+   *  included); null when nothing is saving. */
+  const [thumbPreview, setThumbPreview] = useState<ThumbSlot[] | null>(null);
+  const thumbPlansRef = useRef<ThumbPlan[]>([]);
   /** Pages being dragged in the thumbnail grid, and where they would land. */
   const [thumbDrag, setThumbDrag] = useState<number[] | null>(null);
   const [thumbDrop, setThumbDrop] = useState<{ page: number; side: 'before' | 'after' } | null>(null);
@@ -7699,7 +7729,46 @@ export default function TakeoffViewerModule({
   // holds the other pages up; more workers only fight for the CPU.
   const THUMB_LANES = (navigator.hardwareConcurrency || 4) >= 4 ? 2 : 1;
   /** Cache key per drawing + page (IndexedDB, thumbnail speed fix). */
-  const thumbKey = (n: number) => `${pdfDoc?.fingerprints?.[0] ?? documentId ?? `${fileName ?? 'local'}#${totalPages}`}|${n}|${THUMB_MAX_WIDTH * 2}`;
+  /** Which version of the file a thumbnail was drawn from. A page edit keeps
+   *  the PDF's fingerprint, so a key of fingerprint + page number handed a
+   *  pasted / moved page the cached picture of the page that USED to be
+   *  there (OE-DELIVERY 2026-11-30-fsftm-thumbs). A drawing on the server
+   *  uses its file tag (changes with every saved edit); a local file its size. */
+  const thumbVerRef = useRef<{ doc: PDFDocumentProxy | null; ver: Promise<string> }>({ doc: null, ver: Promise.resolve('') });
+  const thumbVersion = (doc: PDFDocumentProxy): Promise<string> => {
+    if (thumbVerRef.current.doc === doc) return thumbVerRef.current.ver;
+    const id = documentIdRef.current;
+    const ver = (async () => {
+      if (id) {
+        try {
+          const headers: Record<string, string> = { 'X-DDC-Client': 'OE/1.0', Range: 'bytes=0-0' };
+          const token = getAuthToken();
+          if (token) headers['Authorization'] = `Bearer ${token}`;
+          const res = await fetch(`/api/v1/takeoff/documents/${encodeURIComponent(id)}/download/`, { headers, cache: 'no-store' });
+          const tag = res.headers.get('etag') || `${res.headers.get('content-range') ?? res.headers.get('content-length') ?? ''}${res.headers.get('last-modified') ?? ''}`;
+          void res.body?.cancel().catch(() => undefined);
+          if (res.ok && tag) return tag.replace(/[^\w.-]/g, '');
+        } catch { /* fall through */ }
+        return `s${Date.now()}`; // unknown: good for this session only
+      }
+      try { return `b${(await doc.getDownloadInfo()).length}`; } catch { return `s${Date.now()}`; }
+    })();
+    thumbVerRef.current = { doc, ver };
+    return ver;
+  };
+  /** Cache key of page n's thumbnail in `doc`. A local file also keys on the
+   *  page's own object and rotation (a reorder can keep the file size). */
+  const thumbKey = async (n: number, doc: PDFDocumentProxy): Promise<string> => {
+    const ver = await thumbVersion(doc);
+    let pageSig = '';
+    if (!documentIdRef.current) {
+      try {
+        const pg = await doc.getPage(n);
+        pageSig = `|${pg.ref ? `${pg.ref.num}-${pg.ref.gen}` : 'x'}r${pg.rotate}`;
+      } catch { /* no page signature */ }
+    }
+    return `${doc.fingerprints?.[0] ?? documentId ?? `${fileName ?? 'local'}#${doc.numPages}`}|${ver}|${doc.numPages}|${n}${pageSig}|${THUMB_MAX_WIDTH * 2}`;
+  };
   const thumbKeyRef = useRef(thumbKey);
   thumbKeyRef.current = thumbKey;
   useEffect(() => {
@@ -7739,8 +7808,8 @@ export default function TakeoffViewerModule({
     const side = thumbSideRef.current && thumbSideRef.current.for === mainDoc ? thumbSideRef.current.docs : [];
     const doc = side.length ? side[lane % side.length]! : mainDoc;
     // Cached from an earlier visit: show it at once.
+    const key = await thumbKeyRef.current(n, mainDoc);
     {
-      const key = thumbKeyRef.current(n);
       const hit = await thumbCacheGet(key);
       if (hit && pdfDocRef.current === mainDoc) {
         setThumbs((prev) => (prev[n] ? prev : capThumbCache({ ...prev, [n]: hit }, currentPageRef.current)));
@@ -7760,7 +7829,10 @@ export default function TakeoffViewerModule({
         const headers: Record<string, string> = { 'X-DDC-Client': 'OE/1.0' };
         const token = getAuthToken();
         if (token) headers['Authorization'] = `Bearer ${token}`;
-        const res = await fetch(`/api/v1/takeoff/documents/${encodeURIComponent(serverDocId)}/thumbnail/${n}/?w=${THUMB_MAX_WIDTH * 2}&v=${encodeURIComponent(mainDoc.fingerprints?.[0] ?? '')}`, { headers });
+        // The file version in the address: an edited drawing never gets the
+        // browser's cached picture of the old page at this number.
+        const ver = await thumbVersion(mainDoc);
+        const res = await fetch(`/api/v1/takeoff/documents/${encodeURIComponent(serverDocId)}/thumbnail/${n}/?w=${THUMB_MAX_WIDTH * 2}&v=${encodeURIComponent(ver)}`, { headers });
         if (res.ok) {
           const blob = await res.blob();
           const url = await new Promise<string>((resolve, reject) => {
@@ -7770,7 +7842,7 @@ export default function TakeoffViewerModule({
             fr.readAsDataURL(blob);
           });
           if (pdfDocRef.current !== mainDoc) return;
-          void thumbCachePut(thumbKeyRef.current(n), url);
+          void thumbCachePut(key, url);
           setThumbs((prev) => capThumbCache({ ...prev, [n]: url }, currentPageRef.current));
           return;
         }
@@ -7801,7 +7873,7 @@ export default function TakeoffViewerModule({
       // bitmap into the new doc's thumbnail map (caches reset on pdfDoc change).
       if (pdfDocRef.current !== mainDoc) return;
       const url = off.toDataURL('image/jpeg', 0.86);
-      void thumbCachePut(thumbKeyRef.current(n), url);
+      void thumbCachePut(key, url);
       setThumbs((prev) => capThumbCache({ ...prev, [n]: url }, currentPageRef.current));
     } catch {
       /* a bad page: drop it and move on */
@@ -7925,7 +7997,8 @@ export default function TakeoffViewerModule({
       // Capture at 2x for sharp thumbnails on retina displays.
       const url = downscaleCanvas(main, Math.max(1, THUMB_MAX_WIDTH * 2)).toDataURL('image/jpeg', 0.86);
       setThumbs((prev) => capThumbCache({ ...prev, [currentPage]: url }, currentPage));
-      void thumbCachePut(thumbKeyRef.current(currentPage), url);
+      const capDoc = pdfDocRef.current;
+      if (capDoc) void thumbKeyRef.current(currentPage, capDoc).then((k) => thumbCachePut(k, url));
     } catch {
       /* tainted / not-ready canvas: a later render pass retries */
     }
@@ -15713,6 +15786,8 @@ export default function TakeoffViewerModule({
       window.setTimeout(() => setCombineProgress(null), 700);
     }
   };
+  /** The landing card's file input (File > Open PDF before any drawing). */
+  const landingFileRef = useRef<HTMLInputElement>(null);
   const runNewPdf = async (o: { name: string; widthPt: number; heightPt: number; pages: number; label: string; keepScale?: boolean }) => {
     setNewPdfOpen(false);
     try {
@@ -15730,7 +15805,16 @@ export default function TakeoffViewerModule({
         }
         bytes = await pdfPages.withSnapshot(bytes, pdfPages.makeSnapshot([], pm, sizes, scales));
       }
-      await openOrDownload(bytes, `${o.name.replace(/\.pdf$/i, '')}.pdf`, `New PDF: ${o.label}, ${o.pages} page${o.pages === 1 ? '' : 's'}`);
+      const outName = `${o.name.replace(/\.pdf$/i, '')}.pdf`;
+      const okMsg = `New PDF: ${o.label}, ${o.pages} page${o.pages === 1 ? '' : 's'}`;
+      // No project to save it in: open the blank pages at once to work on
+      // (the page offers to save them to a project) instead of downloading.
+      if (!(selectedProjectId || activeProjectId) && onOpenGeneratedPdf) {
+        onOpenGeneratedPdf(new File([bytes as unknown as BlobPart], outName, { type: 'application/pdf' }));
+        addToast({ type: 'success', title: okMsg, message: `${outName} is open as a new document.` });
+      } else {
+        await openOrDownload(bytes, outName, okMsg);
+      }
     } catch (err) {
       addToast({ type: 'error', title: 'New PDF failed', message: err instanceof Error ? err.message : String(err) });
     }
@@ -15815,7 +15899,7 @@ export default function TakeoffViewerModule({
     suffix: string,
     rotate: { pages: Set<number>; deg: 90 | 180 | 270 } | undefined,
     goTo: number | undefined,
-    thumbsAlready: boolean,
+    plan: ThumbPlan | null,
   ) => {
     // Runs from a queue: always work on the LATEST document / page.
     const pdfDoc = pdfDocRef.current;
@@ -15832,28 +15916,13 @@ export default function TakeoffViewerModule({
       if (token) headers['Authorization'] = `Bearer ${token}`;
       let map: Record<number, number>;
       let newDoc: PDFDocumentProxy;
-      let thumbsRemapped = false;
-      let thumbsBefore: Record<number, string> | null = null;
       if (documentId && projectId && pdfPages.isServerPageEdit(edit)) {
         // FAST PATH (OE-DELIVERY 2026-11-26-fsftm-pdf): the server edits the
         // file (a fraction of a second, even on a big set) and the viewer
         // re-opens it by byte ranges - only the parts it needs are fetched;
-        // page images, thumbnails and labels carry over below.
+        // page images, thumbnails and labels carry over below. The
+        // thumbnails already show the new order (thumbPreview).
         map = pdfPages.planPageMap(edit, pdfDoc.numPages).pageMap;
-        // Show the new order in the thumbnails at once (fraction of a second);
-        // put it back if the server refuses the edit.
-        if (thumbsAlready) {
-          thumbsRemapped = true;
-        } else if (edit.kind !== 'rotate') {
-          thumbsBefore = thumbsRef.current;
-          const early: Record<number, string> = {};
-          for (const [k, v] of Object.entries(thumbsRef.current)) {
-            const np = map[Number(k)];
-            if (np !== undefined) early[np] = v;
-          }
-          setThumbs(early);
-          thumbsRemapped = true;
-        }
         const res = await fetch(`/api/v1/takeoff/documents/${encodeURIComponent(documentId)}/pages/edit/`, {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
@@ -15862,8 +15931,6 @@ export default function TakeoffViewerModule({
         if (!res.ok) {
           let detail = '';
           try { detail = ((await res.json()) as { detail?: string }).detail ?? ''; } catch { /* ignore */ }
-          if (thumbsBefore) setThumbs(thumbsBefore);
-          else if (thumbsAlready) setThumbs({}); // redraw them from the real document
           throw new Error(`Saving the page change failed (${res.status})${detail ? `: ${detail}` : ''}`);
         }
         newDoc = await openPdfUrl(`/api/v1/takeoff/documents/${encodeURIComponent(documentId)}/download/?v=${Date.now()}`, headers, { fastImages: true }).promise;
@@ -15928,6 +15995,17 @@ export default function TakeoffViewerModule({
       });
       setSheetEdits((prev) => {
         const next = remapKeys(prev);
+        // Pasted pages keep the sheet number / title they had where they
+        // were copied (no "Page 2" until their title block is read again).
+        if (plan && plan.added.some((a) => a.sheet)) {
+          const taken = new Set(Object.values(map));
+          let k = 0;
+          for (let pg = 1; pg <= newDoc.numPages && k < plan.added.length; pg++) {
+            if (taken.has(pg)) continue;
+            const sheet = plan.added[k++]?.sheet;
+            if (sheet && !next[pg]) next[pg] = sheet;
+          }
+        }
         try { localStorage.setItem(sheetKey, JSON.stringify(next)); } catch { /* ignore */ }
         return next;
       });
@@ -15937,7 +16015,7 @@ export default function TakeoffViewerModule({
       setUndoCount(0);
       setRedoCount(0);
       // Thumbnails and page words follow their pages; changed pages redo.
-      if (!thumbsRemapped) setThumbs((prev) => {
+      setThumbs((prev) => {
         const out: Record<number, string> = {};
         for (const [k, v] of Object.entries(prev)) {
           const np = map[Number(k)];
@@ -15960,6 +16038,12 @@ export default function TakeoffViewerModule({
       setMeasurements(nextMs);
       setPdfDoc(newDoc);
       setTotalPages(newDoc.numPages);
+      // This edit is in the drawing now: the preview keeps only the edits
+      // still saving, on top of the new drawing (same render, no flash).
+      if (plan) {
+        thumbPlansRef.current = thumbPlansRef.current.filter((p) => p !== plan);
+        setThumbPreview(composeThumbPreview(thumbPlansRef.current, newDoc.numPages));
+      }
       refreshPageLabels(newDoc);
       const target = Math.min(newDoc.numPages, Math.max(1, goTo ?? map[currentPage] ?? currentPage));
       setCurrentPage(target);
@@ -15985,27 +16069,40 @@ export default function TakeoffViewerModule({
     suffix: string,
     rotate?: { pages: Set<number>; deg: 90 | 180 | 270 },
     goTo?: number,
+    added?: ThumbSlotLook[],
   ): Promise<void> => {
     if (!pdfDocRef.current) return Promise.resolve();
-    const onServer = !!documentIdRef.current && !!(selectedProjectId || activeProjectId) && edit.kind === 'reorder';
-    if (onServer && edit.kind === 'reorder') {
-      const plan = pdfPages.planPageMap(edit, totalPagesRef.current).pageMap;
-      setThumbs((prev) => {
-        const out: Record<number, string> = {};
-        for (const [k, v] of Object.entries(prev)) {
-          const np = plan[Number(k)];
-          if (np !== undefined) out[np] = v;
-        }
-        return out;
-      });
+    // Show the new page order in the thumbnails AT ONCE - pictures and sheet
+    // numbers move together, new pages show their picture when known (a
+    // paste) - while the drawing is edited and saved in the background
+    // (OE-DELIVERY 2026-11-30-fsftm-thumbs). Pages count after the edits
+    // still saving, so moves made in a row line up.
+    const plans = thumbPlansRef.current;
+    const base = plans.length ? plans[plans.length - 1]!.numPages : pdfDocRef.current.numPages;
+    let plan: ThumbPlan | null = null;
+    if (edit.kind === 'reorder' || edit.kind === 'delete' || edit.kind === 'insertBlank') {
+      const p = pdfPages.planPageMap(edit, base);
+      plan = { map: p.pageMap, numPages: p.numPages, added: [] };
+    } else if (edit.kind === 'insertPdf' && added && added.length > 0) {
+      const p = pdfPages.planPageMap({ kind: 'insertBlank', after: edit.after, count: added.length }, base);
+      plan = { map: p.pageMap, numPages: p.numPages, added };
+    }
+    if (plan) {
+      thumbPlansRef.current = [...plans, plan];
+      setThumbPreview(composeThumbPreview(thumbPlansRef.current, pdfDocRef.current.numPages));
     }
     pendingPageEditsRef.current += 1;
     setPageEditBusy(suffix);
-    const run = pageEditChainRef.current.then(() => runPageEditNow(edit, suffix, rotate, goTo, onServer));
+    const run = pageEditChainRef.current.then(() => runPageEditNow(edit, suffix, rotate, goTo, plan));
     pageEditChainRef.current = run.catch(() => undefined);
     return run.finally(() => {
       pendingPageEditsRef.current -= 1;
       if (pendingPageEditsRef.current <= 0) setPageEditBusy(null);
+      // The edit failed (still planned): show the drawing as it really is.
+      if (plan && thumbPlansRef.current.includes(plan)) {
+        thumbPlansRef.current = thumbPlansRef.current.filter((p) => p !== plan);
+        setThumbPreview(composeThumbPreview(thumbPlansRef.current, pdfDocRef.current?.numPages ?? 0));
+      }
     });
   };
   const extractToBytes = async (pages: number[]) => {
@@ -16227,12 +16324,13 @@ export default function TakeoffViewerModule({
         case 'copy':
         case 'cut': {
           pageClipRef.current = await pdfPages.extractPages(await pdfDoc.getData(), pages);
+          SHARED_PAGE_CLIP_LOOK.current = pages.map((p) => ({ img: thumbsRef.current[p], label: pageLabelOf(p) || undefined, sheet: sheetFor(p) ?? undefined }));
           if (key === 'cut') await runPageEdit({ kind: 'delete', pages }, 'pages cut');
           else addToast({ type: 'success', title: `${pages.length} page${pages.length === 1 ? '' : 's'} copied`, message: 'Right-click a page > Paste Pages to put them after it.' });
           break;
         }
         case 'paste':
-          if (pageClipRef.current) await runPageEdit({ kind: 'insertPdf', after: last, other: pageClipRef.current }, 'pages pasted');
+          if (pageClipRef.current) await runPageEdit({ kind: 'insertPdf', after: last, other: pageClipRef.current }, 'pages pasted', undefined, undefined, SHARED_PAGE_CLIP_LOOK.current);
           break;
         case 'snapshot': {
           const png = await renderPagePng(first, 2);
@@ -20730,6 +20828,31 @@ export default function TakeoffViewerModule({
       {/* Landing (BIM-style) — when no PDF loaded */}
       {!pdfDoc && (!initialPdfUrl || urlLoadFailed) && (
         <div className="-mx-4 sm:-mx-7 -mt-6 -mb-6 min-h-full bg-gradient-to-br from-slate-50 via-white to-blue-50/50 dark:from-gray-900 dark:via-gray-900 dark:to-blue-950/20">
+          {/* The menu bar is there before any PDF too (OE-DELIVERY
+              2026-11-30-fsftm-blank): File > New PDF makes blank pages to
+              work on when a project has no drawings yet. */}
+          <div data-testid="landing-menubar">
+            <FSFTMMenuBar
+              title={
+                <span className="mr-1 flex items-center gap-1 rounded bg-oe-blue px-1.5 py-0.5 text-[11px] font-bold text-white">
+                  <Ruler size={12} /> Takeoff
+                </span>
+              }
+              menus={[
+                {
+                  label: 'File',
+                  items: [
+                    { label: 'New PDF…', onClick: () => setNewPdfOpen(true), icon: <FilePlus2 size={12} />, testId: 'landing-file-new-pdf' },
+                    { label: 'Open PDF…', onClick: () => landingFileRef.current?.click(), testId: 'landing-file-open' },
+                  ],
+                },
+                ...['Edit', 'View', 'Document', 'Measure', 'Markup', 'Tools', 'Window', 'Help'].map((label) => ({
+                  label,
+                  items: [{ label: 'Open or create a PDF first', disabled: true }],
+                })),
+              ]}
+            />
+          </div>
           <div className="max-w-7xl mx-auto px-6 pt-8 pb-6">
 
             {/* Row 1: Upload card (left) + Hero text (right) */}
@@ -20780,8 +20903,19 @@ export default function TakeoffViewerModule({
                     <p className="text-[10px] text-content-quaternary leading-relaxed mt-1 text-center">
                       {t('takeoff.landing_dropzone_hint', { defaultValue: 'Architectural drawings \u00B7 floor plans \u00B7 sections \u00B7 scans' })}
                     </p>
-                    <input type="file" accept="application/pdf" onChange={handleFileUpload} className="hidden" />
+                    <input ref={landingFileRef} type="file" accept="application/pdf" onChange={handleFileUpload} className="hidden" data-testid="landing-file-input" />
                   </label>
+                  {/* No drawings yet: start from blank sheets (OE-DELIVERY 2026-11-30-fsftm-blank). */}
+                  <button
+                    type="button"
+                    onClick={() => setNewPdfOpen(true)}
+                    className="mt-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-border bg-surface-primary px-3 py-2 text-xs font-medium text-content-secondary hover:border-oe-blue/50 hover:text-oe-blue"
+                    title="Create a PDF of blank pages (a preset or custom size, portrait or landscape) and work on it"
+                    data-testid="landing-new-blank"
+                  >
+                    <FilePlus2 size={14} />
+                    Or start with blank pages
+                  </button>
                 </div>
 
                 {/* Recent drawings — previously uploaded PDFs for this
@@ -21495,7 +21629,14 @@ export default function TakeoffViewerModule({
               style={{ gridTemplateColumns: `repeat(auto-fill, minmax(${thumbSize}px, 1fr))` }}
               data-testid="thumbnail-strip"
             >
-              {Array.from({ length: totalPages }, (_, i) => i + 1).map((n) => (
+              {Array.from({ length: thumbPreview ? thumbPreview.length : totalPages }, (_, i) => i + 1).map((n) => {
+                // While page edits save, position n shows page `src` of the
+                // loaded drawing, or a new page (`look`) - see thumbPreview.
+                const slot: ThumbSlot = thumbPreview ? (thumbPreview[n - 1] ?? {}) : n;
+                const src = typeof slot === 'number' ? slot : 0;
+                const img = typeof slot === 'number' ? thumbs[slot] : slot.img;
+                const label = typeof slot === 'number' ? pageLabelOf(slot) : (slot.label ?? '');
+                return (
                 <button
                   key={n}
                   type="button"
@@ -21527,6 +21668,7 @@ export default function TakeoffViewerModule({
                   data-selected={thumbSel.has(n) ? 'true' : undefined}
                   data-testid="thumbnail-item"
                   data-page={n}
+                  data-src-page={src || undefined}
                   data-current={n === currentPage}
                   aria-current={n === currentPage ? 'page' : undefined}
                   className={clsx(
@@ -21560,7 +21702,7 @@ export default function TakeoffViewerModule({
                     setThumbDrag(null);
                     setThumbDrop(null);
                     if (!moving || moving.includes(n)) return;
-                    const rest = Array.from({ length: totalPages }, (_, i) => i + 1).filter((p) => !moving.includes(p));
+                    const rest = Array.from({ length: thumbPreview ? thumbPreview.length : totalPages }, (_, i) => i + 1).filter((p) => !moving.includes(p));
                     const at = rest.indexOf(n) + (side === 'after' ? 1 : 0);
                     const order = [...rest.slice(0, at), ...moving, ...rest.slice(at)];
                     if (order.every((p, i) => p === i + 1)) return;
@@ -21586,8 +21728,8 @@ export default function TakeoffViewerModule({
                           : 'outline outline-1 outline-neutral-400/70 group-hover:outline-2 group-hover:outline-[#1f6fd1]/70',
                     )}
                   >
-                    {thumbs[n] ? (
-                      <img src={thumbs[n]} alt={sheetFor(n)?.num || `Page ${n}`} className="block w-full bg-white" style={{ imageRendering: 'auto' }} draggable={false} />
+                    {img ? (
+                      <img src={img} alt={label || `Page ${n}`} className="block w-full bg-white" style={{ imageRendering: 'auto' }} draggable={false} />
                     ) : (
                       <span className="flex items-center justify-center bg-white text-content-tertiary" style={{ aspectRatio: pageSizePdfRef.current ? `${pageSizePdfRef.current.w} / ${pageSizePdfRef.current.h}` : "3 / 2" }}>
                         <Loader2 size={16} className="animate-spin" />
@@ -21618,16 +21760,16 @@ export default function TakeoffViewerModule({
                         onClick={(ev) => { ev.stopPropagation(); setEditingThumb(n); }}
                         className={clsx(
                           'min-w-0 truncate rounded px-1 text-[12px] font-semibold leading-[16px] hover:ring-1 hover:ring-sky-400/60',
-                          pageLabelOf(n) ? 'text-[#1f5fa8] dark:text-sky-300' : 'font-normal text-[#1f5fa8] dark:text-sky-300',
+                          label ? 'text-[#1f5fa8] dark:text-sky-300' : 'font-normal text-[#1f5fa8] dark:text-sky-300',
                         )}
                         data-testid="thumb-sheet-label"
                       >
-                        {pageLabelOf(n) || `Page ${n}`}
+                        {label || `Page ${n}`}
                       </span>
                     )}
-                    {countsByPage[n] ? (
+                    {countsByPage[src] ? (
                       <span className="tabular-nums rounded-full bg-purple-500/15 px-1 text-purple-500" data-testid="thumbnail-badge">
-                        {countsByPage[n]}
+                        {countsByPage[src]}
                       </span>
                     ) : null}
                   </span>
@@ -21637,17 +21779,18 @@ export default function TakeoffViewerModule({
                     onClick={(ev) => { ev.stopPropagation(); goToPage(n); setSetScaleDlg({ pages: [n] }); }}
                     className={clsx(
                       '-mt-1 max-w-full truncate rounded px-1 text-[11px] leading-4 hover:underline',
-                      pageIsCalibrated(pageScales, n) ? 'text-emerald-700 dark:text-emerald-300' : 'text-content-secondary dark:text-neutral-200',
+                      pageIsCalibrated(pageScales, src) ? 'text-emerald-700 dark:text-emerald-300' : 'text-content-secondary dark:text-neutral-200',
                     )}
                     title={`Page ${n} - click to set the scale`}
                     data-testid="thumb-scale"
                   >
-                    {pageIsCalibrated(pageScales, n)
-                      ? (DRAWING_SCALE_PRESETS.find((sp) => sameScale(scaleForPage(pageScales, n), sp.scale))?.label ?? formatScaleRatio(scaleForPage(pageScales, n)))
+                    {pageIsCalibrated(pageScales, src)
+                      ? (DRAWING_SCALE_PRESETS.find((sp) => sameScale(scaleForPage(pageScales, src), sp.scale))?.label ?? formatScaleRatio(scaleForPage(pageScales, src)))
                       : 'Scale Not Set'}
                   </span>
                 </button>
-              ))}
+                );
+              })}
             </div>
             <div className="flex shrink-0 items-center gap-2 border-t border-border/60 px-2 py-1.5" data-testid="thumb-size-bar">
               <button type="button" onClick={() => setThumbSize((v) => Math.max(THUMB_SIZE_MIN, v - 20))} className="text-content-secondary hover:text-content-primary" aria-label="Smaller thumbnails" title="Smaller thumbnails">

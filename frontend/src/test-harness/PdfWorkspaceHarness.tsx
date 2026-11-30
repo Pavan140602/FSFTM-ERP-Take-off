@@ -25,9 +25,12 @@ const mk = (n: number, name: string): WorkspaceDoc => {
 };
 const DOCS = [mk(1, 'Set A.pdf'), mk(2, 'Set B.pdf'), mk(3, 'Set C.pdf')];
 
+/** `?empty=1`: start with no drawing open (the first screen). */
+const EMPTY = new URLSearchParams(window.location.search).has('empty');
+
 function Harness() {
-  const [alive, setAlive] = useState<WorkspaceDoc[]>([DOCS[0]!, DOCS[2]!]);
-  const [tabs, setTabs] = useState<WorkspaceDoc[]>([DOCS[0]!, DOCS[2]!]);
+  const [alive, setAlive] = useState<WorkspaceDoc[]>(EMPTY ? [] : [DOCS[0]!, DOCS[2]!]);
+  const [tabs, setTabs] = useState<WorkspaceDoc[]>(EMPTY ? [] : [DOCS[0]!, DOCS[2]!]);
   const [shown, setShown] = useState(DOCS[0]!.id);
   const open = (d: WorkspaceDoc) => {
     setAlive((p) => (p.some((x) => x.id === d.id) ? p : [...p, d]));
@@ -44,6 +47,22 @@ function Harness() {
   w.__open = (i: number) => open(DOCS[i]!);
   w.__shown = shown;
   w.__tabs = tabs.map((t) => t.name);
+  const openGenerated = (file: File) => {
+    // A new unsaved document opens as a tab (TakeoffPage also asks to save).
+    const gen = { name: file.name, size: file.size, pages: 0 };
+    w.__generated = gen;
+    void file.arrayBuffer().then((b) => PDFDocument.load(b)).then((d) => { gen.pages = d.getPageCount(); });
+    open({ id: `local:${Date.now()}`, name: `${file.name} (unsaved)`, url: URL.createObjectURL(file) });
+  };
+  if (alive.length === 0) {
+    return (
+      <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }} className="bg-surface-primary p-6">
+        <Suspense fallback={null}>
+          <Viewer onOpenGeneratedPdf={openGenerated} recentDocuments={[]} />
+        </Suspense>
+      </div>
+    );
+  }
   return (
     <div style={{ height: '100vh', display: 'flex', flexDirection: 'column' }} className="bg-surface-primary">
       <Suspense fallback={null}>
@@ -60,13 +79,7 @@ function Harness() {
               initialPdfUrl={doc.url}
               initialPdfName={doc.name}
               initialDocumentId={doc.id.startsWith('local:') ? null : doc.id}
-              onOpenGeneratedPdf={(file) => {
-                // A new unsaved document opens as a tab (TakeoffPage also asks to save).
-                const gen = { name: file.name, size: file.size, pages: 0 };
-                w.__generated = gen;
-                void file.arrayBuffer().then((b) => PDFDocument.load(b)).then((d) => { gen.pages = d.getPageCount(); });
-                open({ id: `local:${Date.now()}`, name: `${file.name} (unsaved)`, url: URL.createObjectURL(file) });
-              }}
+              onOpenGeneratedPdf={openGenerated}
               recentDocuments={DOCS.map((d) => ({ id: d.id, filename: d.name, pages: 1, size_bytes: 1, uploaded_at: null }))}
               openDocuments={tabs.map((d) => ({ id: d.id, name: d.name }))}
               onSwitchDocument={(id) => open(DOCS.find((d) => d.id === id)!)}

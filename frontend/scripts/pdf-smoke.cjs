@@ -638,6 +638,92 @@ const check = (name, ok, detail = '') => {
   } catch (e) {
     check('smoke run finished', false, e.message.slice(0, process.env.PDF_SMOKE_DEBUG ? 1500 : 200));
   }
+
+  // ── First screen (no drawing yet) and thumbnail page edits on a local file ──
+  try {
+    const pg = await browser.newPage({ viewport: { width: 1900, height: 1000 } });
+    pg.on('pageerror', (e) => errors.push(String(e).slice(0, 300)));
+    await pg.route('**/api/**', (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{"detail":"smoke"}' }));
+    await pg.goto(`${BASE}/pdf-workspace-harness.html?empty=1`, { waitUntil: 'load', timeout: 120000 });
+    await pg.waitForSelector('[data-testid="landing-menubar"]', { timeout: 120000 });
+    const menuTitles = await pg.locator('[data-testid="landing-menubar"] button').allInnerTexts();
+    check('first screen: the menu bar shows before any PDF', ['File', 'Edit', 'View', 'Document', 'Measure', 'Markup', 'Tools', 'Window', 'Help'].every((m) => menuTitles.some((x) => x.trim() === m)), menuTitles.join(' | '));
+    check('first screen: a "start with blank pages" button', (await pg.locator('[data-testid="landing-new-blank"]').count()) === 1);
+    await pg.locator('[data-testid="landing-menubar"] button', { hasText: /^File$/ }).first().click();
+    await pg.locator('[data-testid="landing-file-new-pdf"]').click();
+    await pg.waitForSelector('[data-testid="newpdf-ok"]', { timeout: 5000 });
+    await pg.locator('[data-testid="newpdf-pages"]').fill('3');
+    await pg.locator('[data-testid="newpdf-ok"]').click();
+    await pg.waitForSelector('[data-viewer-host] canvas', { timeout: 60000 });
+    await pg.waitForTimeout(2500);
+    const gen = await pg.evaluate(() => window.__generated || null);
+    check('File > New PDF on the first screen opens 3 blank pages to work on', !!gen && gen.pages === 3 && (await pg.locator('[data-testid="thumbnail-item"]').count()) === 3, JSON.stringify(gen));
+
+    // A local drawing with different pages: page edits from the thumbnails.
+    await pg.goto(`${BASE}/pdf-workspace-harness.html?empty=1`, { waitUntil: 'load', timeout: 120000 });
+    await pg.waitForSelector('[data-testid="landing-menubar"]', { timeout: 120000 });
+    await pg.locator('[data-testid="landing-file-input"]').setInputFiles({ name: 'Set B.pdf', mimeType: 'application/pdf', buffer: PDF[2] });
+    await pg.waitForSelector('[data-testid="thumbnail-item"]', { timeout: 60000 });
+    const thumbImgs = async () => pg.evaluate(() => [...document.querySelectorAll('[data-testid="thumbnail-item"]')].map((b) => b.querySelector('img')?.getAttribute('src') || ''));
+    for (let w = 0; w < 40 && (await thumbImgs()).filter(Boolean).length < 3; w++) await pg.waitForTimeout(250);
+    // Name the sheets like a real set: S-0.1, S-0.2, S-0.3.
+    for (let n = 1; n <= 3; n++) {
+      await pg.locator(`[data-testid="thumbnail-item"][data-page="${n}"] [data-testid="thumb-sheet-label"]`).click();
+      await pg.locator('[data-testid="thumb-sheet-input"]').fill(`S-0.${n}`);
+      await pg.keyboard.press('Enter');
+    }
+    const labels = async () => (await pg.locator('[data-testid="thumb-sheet-label"]').allInnerTexts()).map((x) => x.trim());
+    /** How alike two thumbnail pictures are (0 = the same). */
+    const imgDiff = (a, b) => pg.evaluate(async ([a, b]) => {
+      const px = async (src) => {
+        const im = new Image();
+        im.src = src;
+        await im.decode();
+        const c = document.createElement('canvas');
+        c.width = 200; c.height = 134;
+        const x = c.getContext('2d');
+        x.drawImage(im, 0, 0, 200, 134);
+        return x.getImageData(0, 0, 200, 134).data;
+      };
+      const [p, q] = await Promise.all([px(a), px(b)]);
+      let d = 0;
+      for (let i = 0; i < p.length; i += 4) d += Math.abs(p[i] - q[i]);
+      return d / (p.length / 4);
+    }, [a, b]);
+    const before = await thumbImgs();
+    // Copy S-0.3 and paste it after S-0.1: S-0.1, S-0.3, S-0.2, S-0.3.
+    await pg.locator('[data-testid="thumbnail-item"][data-page="3"]').click({ button: 'right' });
+    await pg.locator('[data-testid="thumb-menu-copy"]').click();
+    await pg.waitForTimeout(400);
+    await pg.locator('[data-testid="thumbnail-item"][data-page="1"]').click({ button: 'right' });
+    await pg.locator('[data-testid="thumb-menu-paste"]').click();
+    await pg.waitForTimeout(150);
+    const fastLabels = await labels();
+    const fastImgs = await thumbImgs();
+    check('paste a page: the thumbnails show the new order at once, picture and sheet number', fastLabels.length === 4 && fastLabels[1] === 'S-0.3' && fastLabels[2] === 'S-0.2' && !!fastImgs[1], fastLabels.join(' | '));
+    for (let w = 0; w < 40 && (await pg.locator('[data-testid="page-edit-busy"]').count()) > 0; w++) await pg.waitForTimeout(250);
+    await pg.waitForTimeout(1500);
+    for (let w = 0; w < 40 && (await thumbImgs()).filter(Boolean).length < 4; w++) await pg.waitForTimeout(250);
+    const after = await thumbImgs();
+    const okPic = after[1] && before[2] && before[1] ? (await imgDiff(after[1], before[2])) < (await imgDiff(after[1], before[1])) : false;
+    check('paste a page: the pasted page shows its own picture (not the page that was there before)', okPic && (await labels()).length === 4);
+    check('paste a page: after saving, the pasted page keeps its sheet number', JSON.stringify(await labels()) === JSON.stringify(['S-0.1', 'S-0.3', 'S-0.2', 'S-0.3']), (await labels()).join(' | '));
+    // Drag the last thumbnail to the front: the grid changes at once.
+    const last = pg.locator('[data-testid="thumbnail-item"][data-page="4"]');
+    const first = pg.locator('[data-testid="thumbnail-item"][data-page="1"]');
+    const preDrag = await labels();
+    await last.dragTo(first, { targetPosition: { x: 4, y: 20 } });
+    await pg.waitForTimeout(150);
+    const dragLabels = await labels();
+    check('drag a thumbnail: the new order shows at once', dragLabels[0] === preDrag[3] && dragLabels[1] === preDrag[0], `${preDrag.join(' | ')} -> ${dragLabels.join(' | ')}`);
+    for (let w = 0; w < 40 && (await pg.locator('[data-testid="page-edit-busy"]').count()) > 0; w++) await pg.waitForTimeout(250);
+    await pg.waitForTimeout(800);
+    check('drag a thumbnail: the order stays after saving', JSON.stringify(await labels()) === JSON.stringify(dragLabels), (await labels()).join(' | '));
+    if (SHOTS) await pg.screenshot({ path: path.join(SHOTS, 'smoke_thumbs.png') });
+    await pg.close();
+  } catch (e) {
+    check('first screen / thumbnail checks finished', false, e.message.slice(0, process.env.PDF_SMOKE_DEBUG ? 1500 : 200));
+  }
   check('no browser errors', errors.length === 0, errors.slice(0, 2).join(' | '));
   await browser.close();
   const failed = results.filter((r) => !r.ok).length;
