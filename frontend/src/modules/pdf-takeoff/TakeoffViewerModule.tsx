@@ -3939,6 +3939,14 @@ export default function TakeoffViewerModule({
    *  round for drawing and are turned back on finish, so the line keeps its
    *  direction (start / end arrowheads) (OE-DELIVERY 2026-11-30-fsftm-resume). */
   const resumeReversedRef = useRef(false);
+  /** The tool in use before Resume markup: finishing the resumed markup goes
+   *  back to it, so the polyline tool does not stay on (user report 2026-11-30). */
+  const resumePrevToolRef = useRef<MeasureTool | null>(null);
+  const endResumeTool = () => {
+    const prev = resumePrevToolRef.current;
+    resumePrevToolRef.current = null;
+    if (prev) window.setTimeout(() => selectToolRef.current?.(prev), 0);
+  };
   // Single ordered projection (issue #379): every paint-order consumer - the
   // canvas paint pass, the click hit-test, the sidebar list and the PDF export
   // - reads measurements through this so they always agree on which shape is on
@@ -3974,6 +3982,10 @@ export default function TakeoffViewerModule({
   // Esc, a tool change or a finished line ends a "Resume markup" session.
   useEffect(() => {
     if (activePoints.length === 0 || (activeTool !== 'polyline' && activeTool !== 'polylineMarkup')) {
+      // Cancelled with Esc (points gone, tool still on): back to the tool
+      // used before Resume. Another tool picked by hand: keep that one.
+      if (resumeTargetRef.current && activePoints.length === 0 && (activeTool === 'polyline' || activeTool === 'polylineMarkup')) endResumeTool();
+      else if (resumeTargetRef.current) resumePrevToolRef.current = null;
       resumeTargetRef.current = null;
       resumeReversedRef.current = false;
     }
@@ -8506,10 +8518,28 @@ export default function TakeoffViewerModule({
     // Draw completed measurements on current page (respecting group visibility).
     // Iterate the ordered projection (issue #379) so an explicit z-order drives
     // which shape paints on top; un-ordered rows keep creation order (#375).
-    for (const rawM of orderedMeasurements.filter((m) => m.page === currentPage && m.id !== resumeTargetRef.current && !hiddenGroups.has(m.group) && !hiddenMeasurements.has(m.id) && !hiddenTypes.has(m.type) && !(isAnnotationType(m.type) && hiddenGroups.has('__annotations__')) && !(m.auto?.cat === 'columns' && !autoShowColumns) && !(autoRoleFilter && m.auto?.cat === 'walls' && !wallPassesFilter(m.auto, autoRoleFilter)))) {
+    // Resume markup: the markup stays on the sheet exactly as it looks - its
+    // colour, width, caption, arrowheads - and grows with the new points and
+    // the cursor while it is continued; the length updates live
+    // (OE-DELIVERY 2026-11-30-fsftm-resume).
+    const resumeLive: Measurement | null = (() => {
+      const rid = resumeTargetRef.current;
+      if (!rid || activePoints.length === 0) return null;
+      const base = measurements.find((x) => x.id === rid);
+      if (!base || base.page !== currentPage) return null;
+      const pts = liveCursor && !panning ? [...activePoints, liveCursor] : [...activePoints];
+      if (pts.length < 2) return null;
+      const ordered = resumeReversedRef.current ? [...pts].reverse() : pts;
+      if (base.type === 'line') return { ...base, points: ordered };
+      let px = 0;
+      for (let i = 0; i < ordered.length - 1; i++) px += pixelDistance(ordered[i]!.x, ordered[i]!.y, ordered[i + 1]!.x, ordered[i + 1]!.y);
+      const real = toRealDistance(px, scale);
+      return { ...base, type: 'polyline', points: ordered, value: real, unit: scale.unitLabel, label: formatMeasurement(real, scale.unitLabel) };
+    })();
+    for (const rawM of orderedMeasurements.filter((m) => m.page === currentPage && (m.id !== resumeTargetRef.current || !!resumeLive) && !hiddenGroups.has(m.group) && !hiddenMeasurements.has(m.id) && !hiddenTypes.has(m.type) && !(isAnnotationType(m.type) && hiddenGroups.has('__annotations__')) && !(m.auto?.cat === 'columns' && !autoShowColumns) && !(autoRoleFilter && m.auto?.cat === 'walls' && !wallPassesFilter(m.auto, autoRoleFilter)))) {
       // Repoint the dragged measurement to its live geometry (#357); the rest of
       // the loop then draws the band / labels / dots from the cursor position.
-      const m = previewMeasurement && previewMeasurement.id === rawM.id ? previewMeasurement : rawM;
+      const m = resumeLive && resumeLive.id === rawM.id ? resumeLive : previewMeasurement && previewMeasurement.id === rawM.id ? previewMeasurement : rawM;
       // A per-measurement colour (set via the properties swatch) wins over the
       // group default so a recoloured measurement paints in its chosen colour
       // (issue #299); annotation markups already resolve `m.color` below.
@@ -9347,8 +9377,8 @@ export default function TakeoffViewerModule({
     // over their markups in the markup's own colour and width.
     for (const em of measurements) {
       if (em.page !== currentPage || (!em.lineStart && !em.lineEnd) || em.points.length < 2) continue;
-      if (hiddenGroups.has(em.group) || hiddenMeasurements.has(em.id) || hiddenTypes.has(em.type) || em.id === resumeTargetRef.current) continue;
-      const src = previewMeasurement && previewMeasurement.id === em.id ? previewMeasurement : em;
+      if (hiddenGroups.has(em.group) || hiddenMeasurements.has(em.id) || hiddenTypes.has(em.type) || (em.id === resumeTargetRef.current && !resumeLive)) continue;
+      const src = resumeLive && resumeLive.id === em.id ? resumeLive : previewMeasurement && previewMeasurement.id === em.id ? previewMeasurement : em;
       const ec = resolveMeasurementColor(src, groupColorMap);
       const sw = (src.strokeWidth ?? 2) * dpr * zoom;
       ctx.save();
@@ -9361,22 +9391,14 @@ export default function TakeoffViewerModule({
     }
 
     // Draw active points (in-progress measurement)
-    if (activePoints.length > 0) {
-      // A resumed markup shows every earlier vertex clearly, in its own colour
-      // (OE-DELIVERY 2026-11-25-fsftm-pdf).
-      const resumedM = resumeTargetRef.current ? measurements.find((x) => x.id === resumeTargetRef.current) : undefined;
-      if (resumedM) {
-        const rc = resolveMeasurementColor(resumedM, groupColorMap);
+    // A resumed markup draws itself above (resumeLive); its vertices show
+    // clearly in its own colour (OE-DELIVERY 2026-11-25-fsftm-pdf).
+    if (resumeLive) {
+      {
+        const rc = resolveMeasurementColor(resumeLive, groupColorMap);
         ctx.save();
         ctx.strokeStyle = rc;
-        ctx.lineWidth = Math.max(2, (resumedM.strokeWidth ?? 2) * zoom) * dpr;
         ctx.setLineDash([]);
-        ctx.beginPath();
-        activePoints.forEach((q, qi) => {
-          if (qi === 0) ctx.moveTo(q.x * dpr * zoom, q.y * dpr * zoom);
-          else ctx.lineTo(q.x * dpr * zoom, q.y * dpr * zoom);
-        });
-        ctx.stroke();
         for (const q of activePoints) {
           ctx.beginPath();
           ctx.arc(q.x * dpr * zoom, q.y * dpr * zoom, 5 * dpr, 0, Math.PI * 2);
@@ -9387,6 +9409,8 @@ export default function TakeoffViewerModule({
         }
         ctx.restore();
       }
+    }
+    if (activePoints.length > 0 && !resumeLive) {
       ctx.strokeStyle = '#ef4444';
       ctx.fillStyle = '#ef4444';
       // A live pen stroke is hundreds of samples; it draws as a line only.
@@ -9512,6 +9536,7 @@ export default function TakeoffViewerModule({
       !settingScale &&
       liveCursor &&
       !panning &&
+      !resumeLive &&
       activePoints.length > 0 &&
       (activeTool === 'distance' ||
         activeTool === 'polyline' ||
@@ -11711,6 +11736,7 @@ export default function TakeoffViewerModule({
         setMeasurements((prev) => prev.map((x) => (x.id === resumed.id ? next : x)));
         setActivePoints([]);
         setSelectedMeasurementId(resumed.id);
+        endResumeTool();
         return;
       }
       const newMeasurement: Measurement = {
@@ -11840,6 +11866,7 @@ export default function TakeoffViewerModule({
         setMeasurements((prev) => prev.map((x) => (x.id === resumed.id ? next : x)));
         setActivePoints([]);
         setSelectedMeasurementId(resumed.id);
+        endResumeTool();
         return;
       }
       if (clean.length >= 2) {
@@ -27864,6 +27891,7 @@ export default function TakeoffViewerModule({
                   type="button"
                   onClick={() => {
                     setContextMenu(null);
+                    resumePrevToolRef.current = activeToolRef.current === resumeTool ? null : activeToolRef.current;
                     selectTool(resumeTool);
                     resumeTargetRef.current = rm.id;
                     // Continue from the END THE USER PICKED - the end nearer
