@@ -37,6 +37,9 @@ export interface ChestSet {
   name: string;
   mode: 'drawing' | 'properties';
   collapsed?: boolean;
+  /** How this set lists its tools: Symbol (icon tiles) or Detail (rows with
+   *  names). Unset = the chest's default view (OE-DELIVERY 2026-11-30-fsftm-chest-view). */
+  view?: 'icons' | 'list';
   /** The automatic Recent Tools set. */
   recent?: boolean;
   items: ChestItem[];
@@ -90,6 +93,7 @@ export function parseSets(raw: string | null): ChestSet[] {
           name: o.name.slice(0, 80),
           mode: o.mode === 'properties' ? 'properties' : 'drawing',
           collapsed: o.collapsed === true,
+          ...(o.view === 'icons' || o.view === 'list' ? { view: o.view } : {}),
           recent: o.id === RECENT_ID,
           items: Array.isArray(o.items) ? (o.items.map(cleanItem).filter(Boolean) as ChestItem[]) : [],
         });

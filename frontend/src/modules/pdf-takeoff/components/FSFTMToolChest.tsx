@@ -226,7 +226,11 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
   const setViewMode = (v: 'icons' | 'list') => {
     setView(v);
     try { localStorage.setItem('takeoff.toolChest.view', v); } catch { /* ignore */ }
+    // The top switch changes every set; each set's own menu changes just it.
+    if (sets.some((s) => s.view && s.view !== v)) onChange(sets.map((s) => (s.view ? { ...s, view: v } : s)));
   };
+  /** Which set's Symbol / Detail menu is open. */
+  const [viewMenuFor, setViewMenuFor] = useState<string | null>(null);
 
   const nameInput = (id: string, value: string, commit: (v: string) => void) => (
     <input
@@ -279,7 +283,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                 type="button"
                 onClick={() => setViewMode(v)}
                 aria-pressed={view === v}
-                title={v === 'icons' ? 'Icon view' : 'Detail view'}
+                title={v === 'icons' ? 'Symbol view (every set): tool icons' : 'Detail view (every set): tools as a list with names'}
                 className={clsx('flex h-6 w-6 items-center justify-center', view === v ? 'bg-oe-blue text-white' : 'text-content-secondary hover:bg-surface-tertiary')}
                 data-testid={`chest-view-${v}`}
               >
@@ -335,6 +339,46 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                 {set.mode === 'properties' ? <Paintbrush size={10} /> : <PenTool size={10} />}
                 {set.mode === 'properties' ? 'Properties' : 'Drawing'}
               </button>
+              {/* Symbol / Detail view of THIS set (OE-DELIVERY 2026-11-30-fsftm-chest-view). */}
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setViewMenuFor((v) => (v === set.id ? null : set.id))}
+                  className="flex h-5 w-5 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
+                  title={`View: ${(set.view ?? view) === 'icons' ? 'Symbol' : 'Detail'} - change how this set lists its tools`}
+                  aria-label="Change view"
+                  aria-haspopup="menu"
+                  aria-expanded={viewMenuFor === set.id}
+                  data-testid={`chest-set-view-${set.id}`}
+                >
+                  {(set.view ?? view) === 'icons' ? <LayoutGrid size={12} /> : <List size={12} />}
+                </button>
+                {viewMenuFor === set.id && (
+                  <>
+                    <div className="fixed inset-0 z-40" onClick={() => setViewMenuFor(null)} aria-hidden="true" />
+                    <div role="menu" className="absolute right-0 top-6 z-50 w-32 rounded-md border border-border bg-surface-primary py-1 shadow-xl" data-testid={`chest-set-view-menu-${set.id}`}>
+                      {(['icons', 'list'] as const).map((v) => {
+                        const VIcon = v === 'icons' ? LayoutGrid : List;
+                        const on = (set.view ?? view) === v;
+                        return (
+                          <button
+                            key={v}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={on}
+                            onClick={() => { onChange(patchSet(sets, set.id, { view: v, collapsed: false })); setViewMenuFor(null); }}
+                            className={clsx('flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px]', on ? 'bg-oe-blue/15 text-oe-blue' : 'text-content-primary hover:bg-oe-blue hover:text-white')}
+                            data-testid={`chest-set-view-${v}-${set.id}`}
+                          >
+                            <VIcon size={13} />
+                            {v === 'icons' ? 'Symbol' : 'Detail'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </>
+                )}
+              </div>
               {!set.recent && (
                 <button
                   type="button"
@@ -408,7 +452,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                 <p className="px-2 py-2 text-[10px] italic text-content-tertiary">
                   {set.recent ? 'Tools you draw with appear here.' : 'Press the new-tool button to make a tool, select markups and press + to add them, or drag a tool here.'}
                 </p>
-              ) : view === 'icons' ? (
+              ) : (set.view ?? view) === 'icons' ? (
                 <div className="grid grid-cols-[repeat(auto-fill,minmax(58px,1fr))] gap-1 p-1.5">
                   {set.items.map((item) => (
                     <div key={item.id} className="group relative">
