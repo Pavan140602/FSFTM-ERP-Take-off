@@ -1939,6 +1939,13 @@ function composeThumbPreview(plans: readonly ThumbPlan[], n: number): ThumbSlot[
   }
   return cur;
 }
+/** The name a downloaded copy of the drawing gets: the PDF's own name as it
+ *  was uploaded, without ".pdf" or the " (unsaved)" tab tag
+ *  (OE-DELIVERY 2026-11-30-fsftm-names). */
+function drawingBaseName(fileName: string | null | undefined, fallback?: string | null): string {
+  const raw = (fileName || fallback || 'drawing').trim();
+  return raw.replace(/\s*\(unsaved\)\s*$/i, '').replace(/\.pdf$/i, '').trim() || 'drawing';
+}
 /** Editors per drawing (owner + mirrors sharing its markups). */
 const docEditors = new Map<string, number>();
 
@@ -3921,6 +3928,10 @@ export default function TakeoffViewerModule({
    *  being continued. While set, the polyline tool's finish updates that
    *  markup instead of creating a new one, and the original is not drawn. */
   const resumeTargetRef = useRef<string | null>(null);
+  /** The line is being continued from its FIRST point: its points were turned
+   *  round for drawing and are turned back on finish, so the line keeps its
+   *  direction (start / end arrowheads) (OE-DELIVERY 2026-11-30-fsftm-resume). */
+  const resumeReversedRef = useRef(false);
   // Single ordered projection (issue #379): every paint-order consumer - the
   // canvas paint pass, the click hit-test, the sidebar list and the PDF export
   // - reads measurements through this so they always agree on which shape is on
@@ -3955,7 +3966,10 @@ export default function TakeoffViewerModule({
   drawIdleRef.current = activePoints.length === 0;
   // Esc, a tool change or a finished line ends a "Resume markup" session.
   useEffect(() => {
-    if (activePoints.length === 0 || (activeTool !== 'polyline' && activeTool !== 'polylineMarkup')) resumeTargetRef.current = null;
+    if (activePoints.length === 0 || (activeTool !== 'polyline' && activeTool !== 'polylineMarkup')) {
+      resumeTargetRef.current = null;
+      resumeReversedRef.current = false;
+    }
   }, [activePoints, activeTool]);
 
   /** This page's measurements for the split pane's read-only overlay.
@@ -11681,7 +11695,7 @@ export default function TakeoffViewerModule({
         const next: Measurement = {
           ...resumed,
           type: 'polyline',
-          points: [...pts],
+          points: resumeReversedRef.current ? [...pts].reverse() : [...pts],
           value: totalReal,
           unit: scale.unitLabel,
           label: formatMeasurement(totalReal, scale.unitLabel),
@@ -11814,7 +11828,7 @@ export default function TakeoffViewerModule({
       const resumed = resumeId ? measurementsRef.current.find((x) => x.id === resumeId) : undefined;
       resumeTargetRef.current = null;
       if (resumed && clean.length >= 2) {
-        const next: Measurement = { ...resumed, points: clean };
+        const next: Measurement = { ...resumed, points: resumeReversedRef.current ? [...clean].reverse() : clean };
         pushUndo({ kind: 'edit_geometry', measurementId: resumed.id, previousMeasurement: { ...resumed, points: [...resumed.points] }, nextMeasurement: { ...next, points: [...next.points] } });
         setMeasurements((prev) => prev.map((x) => (x.id === resumed.id ? next : x)));
         setActivePoints([]);
@@ -15582,7 +15596,8 @@ export default function TakeoffViewerModule({
         measurementSystem,
       });
       const blob = pdf.output('blob');
-      triggerDownload(blob, buildExportFilename(exportProjectName, 'pdf'));
+      // Same name as the PDF that was uploaded (not takeoff-<project>-<date>).
+      triggerDownload(blob, `${drawingBaseName(fileName, exportProjectName)}.pdf`);
       addToast({
         type: 'success',
         title: t('takeoff_viewer.pdf_export_success', {
@@ -15601,7 +15616,7 @@ export default function TakeoffViewerModule({
     } finally {
       setIsExportingPdf(false);
     }
-  }, [pdfDoc, measurements, hiddenGroups, hiddenMeasurements, scale, exportProjectName, addToast, t, measurementSystem, groupColorMap]);
+  }, [pdfDoc, measurements, hiddenGroups, hiddenMeasurements, scale, exportProjectName, fileName, addToast, t, measurementSystem, groupColorMap]);
 
   /* ── FSFTM page tools + vector Save PDF (update 15) ───────────────── */
   const [thumbSel, setThumbSel] = useState<Set<number>>(new Set());
@@ -15612,7 +15627,7 @@ export default function TakeoffViewerModule({
   const pageClipRef = SHARED_PAGE_CLIP;
   const filePickRef = useRef<HTMLInputElement | null>(null);
   const filePickActionRef = useRef<((bytes: Uint8Array) => void) | null>(null);
-  const baseName = (fileName || exportProjectName || 'drawing').replace(/\.pdf$/i, '');
+  const baseName = drawingBaseName(fileName, exportProjectName);
   const download = (bytes: Uint8Array | Blob, name: string) => {
     const blob = bytes instanceof Blob ? bytes : new Blob([bytes as BlobPart], { type: 'application/pdf' });
     triggerDownload(blob, name);
@@ -15807,9 +15822,16 @@ export default function TakeoffViewerModule({
       }
       const outName = `${o.name.replace(/\.pdf$/i, '')}.pdf`;
       const okMsg = `New PDF: ${o.label}, ${o.pages} page${o.pages === 1 ? '' : 's'}`;
-      // No project to save it in: open the blank pages at once to work on
-      // (the page offers to save them to a project) instead of downloading.
-      if (!(selectedProjectId || activeProjectId) && onOpenGeneratedPdf) {
+      // A new PDF always OPENS in PDF Measurements to work on - never only a
+      // download (user report 2026-11-30). In a project it is saved there
+      // and opened; with no project, or when saving fails, it opens as a new
+      // document (the page offers to save it to a project).
+      const saved = (selectedProjectId || activeProjectId) ? await uploadPdf(bytes, outName).catch(() => null) : null;
+      if (saved && onOpenUploadedDocument) {
+        try { saveNow(); } catch { /* ignore */ }
+        addToast({ type: 'success', title: okMsg, message: `${saved.filename} added to the drawings and opened.` });
+        onOpenUploadedDocument(saved);
+      } else if (onOpenGeneratedPdf) {
         onOpenGeneratedPdf(new File([bytes as unknown as BlobPart], outName, { type: 'application/pdf' }));
         addToast({ type: 'success', title: okMsg, message: `${outName} is open as a new document.` });
       } else {
@@ -27801,8 +27823,20 @@ export default function TakeoffViewerModule({
                     setContextMenu(null);
                     selectTool(resumeTool);
                     resumeTargetRef.current = rm.id;
-                    setActivePoints(rm.points.map((q) => ({ ...q })));
-                    addToast({ type: 'info', title: 'Resume markup', message: 'Keep clicking to add points from the end of the line. Double-click, right-click or Enter to finish; Esc cancels.' });
+                    // Continue from the END THE USER PICKED - the end nearer
+                    // where they right-clicked (or the end vertex they
+                    // grabbed), not always the line's last point.
+                    const first = rm.points[0]!;
+                    const lastPt = rm.points[rm.points.length - 1]!;
+                    const at = contextMenu.fromList ? null : pasteAnchorRef.current;
+                    const av = activeVertexRef.current;
+                    let fromStart = false;
+                    if (at) fromStart = Math.hypot(at.x - first.x, at.y - first.y) < Math.hypot(at.x - lastPt.x, at.y - lastPt.y);
+                    else if (av && av.measurementId === rm.id) fromStart = av.index === 0;
+                    resumeReversedRef.current = fromStart;
+                    const pts = rm.points.map((q) => ({ ...q }));
+                    setActivePoints(fromStart ? pts.reverse() : pts);
+                    addToast({ type: 'info', title: 'Resume markup', message: `Keep clicking to add points from the ${fromStart ? 'start' : 'end'} of the line you picked. Double-click, right-click or Enter to finish; Esc cancels.` });
                   }}
                   className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors"
                   role="menuitem"
