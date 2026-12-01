@@ -20277,7 +20277,7 @@ export default function TakeoffViewerModule({
       T('rectangle', 'Rectangle', FSFTMRectangle, 'markup'),
       T('ellipse', 'Ellipse', FSFTMEllipse, 'markup'),
       T('polygon', 'Polygon', FSFTMPolygon, 'markup'),
-      T('distance', 'Length', FSFTMLength, 'measure'),
+      T('distance', 'Distance', FSFTMLength, 'measure'),
       T('polyline', 'Polylength', FSFTMPolylength, 'measure'),
       T('area', 'Area', FSFTMArea, 'measure'),
       T('rectarea', 'Rectangle Area', FSFTMRectArea, 'measure'),

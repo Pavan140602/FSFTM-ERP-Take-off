@@ -144,7 +144,7 @@ export function styleFieldsFor(styles: ToolStyles, tool: string): ToolStyle {
 
 /** Human names for the show/hide-by-type list, FSFTM wording. */
 export const TYPE_LABELS: Record<string, string> = {
-  distance: 'Length',
+  distance: 'Distance',
   polyline: 'Polylength',
   polylineMarkup: 'Polyline',
   cloudPlus: 'Cloud+',
