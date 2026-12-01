@@ -10441,27 +10441,48 @@ export default function TakeoffViewerModule({
 
   /** Generate a default annotation for a new measurement (e.g. "Distance 1", "Area 2"). */
   const findParentArea = useCallback((pt: Point): Measurement | null => {
-    // Prefer the selected area; otherwise find the topmost area containing the point.
-    const selected = measurements.find((m) => m.id === selectedMeasurementId && (m.type === 'area' || m.type === 'volume'));
-    if (selected) return selected;
-    // Point-in-polygon test
+    // Only an area the cut-out is actually drawn INSIDE takes it. The
+    // selected area wins when it contains the point; a cut-out drawn on
+    // empty sheet never links to an old (selected) area somewhere else.
+    const isHost = (m: Measurement) =>
+      (m.type === 'area' || m.type === 'volume') && m.page === currentPage && !m.locked && !m.flattened &&
+      m.points.length >= 3 && pointInRing(pt.x, pt.y, m.points);
+    const selected = measurements.find((m) => m.id === selectedMeasurementId);
+    if (selected && isHost(selected)) return selected;
+    // Otherwise the topmost area containing the point.
     for (let i = measurements.length - 1; i >= 0; i--) {
       const m = measurements[i]!;
-      if ((m.type !== 'area' && m.type !== 'volume') || m.page !== currentPage) continue;
-      if (m.points.length < 3) continue;
-      let inside = false;
-      for (let j = 0, k = m.points.length - 1; j < m.points.length; k = j++) {
-        const pj = m.points[j]!;
-        const pk = m.points[k]!;
-        if (((pj.y > pt.y) !== (pk.y > pt.y)) &&
-            (pt.x < (pk.x - pj.x) * (pt.y - pj.y) / (pk.y - pj.y) + pj.x)) {
-          inside = !inside;
-        }
-      }
-      if (inside) return m;
+      if (isHost(m)) return m;
     }
     return null;
   }, [measurements, selectedMeasurementId, currentPage]);
+
+  /** A cut-out drawn outside every area stands on its own: an independent
+   *  subtract (deduction) area with its own value and label, linked to
+   *  nothing. */
+  const addStandaloneCutout = (ring: Point[], scale: ScaleConfig) => {
+    const pixArea = polygonAreaPixels(ring);
+    const realArea = toRealArea(pixArea, scale);
+    const realPerim = toRealDistance(polygonPerimeterPixels(ring), scale);
+    const m: Measurement = {
+      id: `m_${Date.now()}`,
+      type: 'area',
+      points: [...ring],
+      value: realArea,
+      unit: `${scale.unitLabel}²`,
+      label: `${formatMeasurement(realArea, scale.unitLabel + '²')} (P: ${formatMeasurement(realPerim, scale.unitLabel)})`,
+      annotation: nextAnnotation('polygonCutout'),
+      ...toolFieldSpread(),
+      page: currentPage,
+      group: activeGroup,
+      isDeduction: true,
+    };
+    pushUndo({ kind: 'complete_measurement', measurement: m, previousActivePoints: [...ring] });
+    setMeasurements((prev) => [...prev, m]);
+    addToast({ type: 'info', title: 'Subtract area added on its own', message: 'It was drawn outside every area, so it is not linked to any area. Draw it inside an area to cut a hole in that area.' });
+  };
+  const addStandaloneCutoutRef = useRef(addStandaloneCutout);
+  addStandaloneCutoutRef.current = addStandaloneCutout;
 
   const nextAnnotation = useCallback(
     (type: string) => {
@@ -11444,11 +11465,6 @@ export default function TakeoffViewerModule({
           const rxPx = Math.abs(ep.x - cp.x);
           const ryPx = Math.abs(ep.y - cp.y);
           setActivePoints([]);
-          const parent = findParentArea(cp);
-          if (!parent) {
-            addToast({ type: 'info', title: 'Draw the cut-out inside an area', message: 'Select the area first, or start the cut-out on top of it.' });
-            return;
-          }
           if (rxPx < 0.5 || ryPx < 0.5) return;
           // Round hole: kept as a fine polygon so it fills, moves and
           // measures exactly like any other hole.
@@ -11457,7 +11473,16 @@ export default function TakeoffViewerModule({
             const a = (i / 72) * Math.PI * 2;
             ring.push({ x: cp.x + rxPx * Math.cos(a), y: cp.y + ryPx * Math.sin(a) });
           }
+          // Inside an area: a hole in it. Outside every area: its own
+          // subtract area, linked to nothing (it then ends the tool itself).
+          const parent = findParentArea(cp);
+          if (!parent) {
+            addStandaloneCutoutRef.current(ring, scale);
+            return;
+          }
           addHoleToAreaRef.current(parent, ring);
+          // Done: back to Select, like every finished markup (unless locked).
+          if (!toolLockRef.current) setTimeout(() => exitToolRef.current?.(), 0);
         } else {
           pushUndo({ kind: 'add_point', tool: 'ellipseCutout', point });
         }
@@ -11887,10 +11912,14 @@ export default function TakeoffViewerModule({
       const parent = findParentArea({ x: cx, y: cy });
       setActivePoints([]);
       if (!parent) {
-        addToast({ type: 'info', title: 'Draw the cut-out inside an area', message: 'Select the area first, or start the cut-out on top of it.' });
+        // Drawn outside every area: an independent subtract area, never
+        // linked to an old area (it ends the tool like any new markup).
+        addStandaloneCutoutRef.current([...pts], scale);
         return;
       }
       addHoleToAreaRef.current(parent, [...pts]);
+      // Done: back to Select, like every finished markup (unless locked).
+      if (!toolLockRef.current) setTimeout(() => exitToolRef.current?.(), 0);
       return;
     }
 
@@ -28068,7 +28097,7 @@ export default function TakeoffViewerModule({
               const start = (tool: MeasureTool, how: string) => {
                 setContextMenu(null);
                 selectTool(tool);
-                addToast({ type: 'info', title: 'Cut out a hole', message: `${how} inside "${am.annotation || 'the area'}". It is subtracted from the area and shown as a hole.` });
+                addToast({ type: 'info', title: 'Cut out a hole', message: `${how} inside "${am.annotation || 'the area'}". It is subtracted from the area and shown as a hole. Drawn outside every area, it becomes its own subtract area.` });
               };
               return (
                 <>

@@ -888,6 +888,49 @@ const check = (name, ok, detail = '') => {
         check('Resume markup: continues the same markup', false, 'no Resume item in the right-click menu');
       }
     }
+    // Area and Subtract (cut-out): finishing goes back to Select; a cut-out
+    // drawn outside every area stands on its own (never joins the selected area).
+    {
+      await pg.keyboard.press('Escape');
+      await pg.locator('[data-strip-tool="select"]').first().click();
+      await pg.waitForTimeout(200);
+      b = await ov();
+      const at = (fx, fy) => [b.x + b.w * fx, b.y + b.h * fy];
+      const tap = async (fx, fy) => { const [x, y] = at(fx, fy); await pg.mouse.click(x, y); await pg.waitForTimeout(200); };
+      const pressedTool = () => pg.evaluate(() => [...document.querySelectorAll('[data-strip-tool][aria-pressed="true"]')].map((e) => e.getAttribute('data-strip-tool')).join(','));
+      const ids0 = new Set((await allMarks()).map((m) => m.id));
+      await pg.locator('[data-strip-tool="area"]').first().click();
+      await pg.waitForTimeout(200);
+      for (const [fx, fy] of [[0.08, 0.08], [0.22, 0.08], [0.22, 0.28], [0.08, 0.28]]) await tap(fx, fy);
+      await pg.keyboard.press('Enter');
+      await pg.waitForTimeout(700);
+      const apA = pg.locator('button', { hasText: 'Apply Scale' }).first();
+      if (await apA.count()) { await apA.click(); await pg.waitForTimeout(600); }
+      const area = (await allMarks()).find((m) => !ids0.has(m.id) && m.type === 'area');
+      const afterArea = await pressedTool();
+      check('Area: finishing the area goes back to Select', !!area && afterArea === 'select', `area ${area ? 'drawn' : 'missing'}, tool ${afterArea || 'none'}`);
+      if (area) {
+        await tap(0.15, 0.18); // select the area
+        const cut = pg.locator('[data-strip-tool="polygonCutout"]').first();
+        if (await cut.count()) {
+          await cut.click();
+          await pg.waitForTimeout(200);
+          for (const [fx, fy] of [[0.6, 0.1], [0.75, 0.1], [0.68, 0.25]]) await tap(fx, fy);
+          await pg.keyboard.press('Enter');
+          await pg.waitForTimeout(700);
+          const all = await allMarks();
+          const own = all.find((m) => !ids0.has(m.id) && m.id !== area.id && m.type === 'area' && m.isDeduction);
+          const host = all.find((m) => m.id === area.id);
+          const afterCut = await pressedTool();
+          check('Subtract drawn outside every area stands on its own (old area untouched)', !!own && !!host && !(host.holes && host.holes.length), `own ${own ? 'yes' : 'no'}, old area holes ${host?.holes?.length ?? 0}`);
+          check('Subtract: finishing goes back to Select', afterCut === 'select', `tool ${afterCut || 'none'}`);
+        } else check('Subtract drawn outside every area stands on its own (old area untouched)', false, 'Polygon Cutout tool not in the strip');
+      }
+      for (let i = 0; i < 4 && (await allMarks()).some((m) => !ids0.has(m.id)); i++) {
+        await pg.keyboard.press('Control+z');
+        await pg.waitForTimeout(300);
+      }
+    }
     await pg.close();
   } catch (e) {
     check('first screen / thumbnail checks finished', false, e.message.slice(0, process.env.PDF_SMOKE_DEBUG ? 1500 : 200));
