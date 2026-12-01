@@ -340,7 +340,10 @@ const check = (name, ok, detail = '') => {
           }
           const d1 = await box('[data-testid="multiply-dialog"]');
           check('Multiply dialog moves when its title bar is dragged', !!d0 && !!d1 && Math.abs(d1.x - (d0.x - 160)) < 4 && Math.abs(d1.y - (d0.y + 120)) < 4, `${d0 ? `${Math.round(d0.x)},${Math.round(d0.y)}` : '-'} -> ${d1 ? `${Math.round(d1.x)},${Math.round(d1.y)}` : '-'}`);
-          await page.keyboard.press('Escape');
+          // Close it with Cancel (Esc in its text field does not reach the viewer).
+          await page.locator('[data-testid="multiply-dialog"] button', { hasText: 'Cancel' }).first().click();
+          await page.waitForTimeout(200);
+          check('(cleanup) Multiply dialog closed', (await page.locator('[data-testid="multiply-dialog"]').count()) === 0);
           await page.evaluate(() => { try { localStorage.removeItem('takeoff.multiplyPos'); } catch { /* ignore */ } });
           await page.waitForTimeout(300);
           await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.8);
@@ -908,12 +911,17 @@ const check = (name, ok, detail = '') => {
       await pg.waitForTimeout(200);
       b = await ov();
       const at = (fx, fy) => [b.x + b.w * fx, b.y + b.h * fy];
-      const tap = async (fx, fy) => { const [x, y] = at(fx, fy); await pg.mouse.click(x, y); await pg.waitForTimeout(200); };
+      const tap = async (fx, fy) => {
+        const [x, y] = at(fx, fy);
+        if (process.env.PDF_SMOKE_DEBUG) console.log('   debug tap', fx, fy, await pg.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y); return e ? `${e.tagName}.${String(e.className).slice(0, 50)} ${e.getAttribute('data-testid') || ''}` : 'none'; }, [x, y]));
+        await pg.mouse.click(x, y);
+        await pg.waitForTimeout(200);
+      };
       const pressedTool = () => pg.evaluate(() => [...document.querySelectorAll('[data-strip-tool][aria-pressed="true"]')].map((e) => e.getAttribute('data-strip-tool')).join(','));
       const ids0 = new Set((await allMarks()).map((m) => m.id));
       await pg.locator('[data-strip-tool="area"]').first().click();
       await pg.waitForTimeout(200);
-      for (const [fx, fy] of [[0.08, 0.08], [0.22, 0.08], [0.22, 0.28], [0.08, 0.28]]) await tap(fx, fy);
+      for (const [fx, fy] of [[0.05, 0.3], [0.18, 0.3], [0.18, 0.45], [0.05, 0.45]]) await tap(fx, fy);
       await pg.keyboard.press('Enter');
       await pg.waitForTimeout(700);
       const apA = pg.locator('button', { hasText: 'Apply Scale' }).first();
@@ -923,32 +931,37 @@ const check = (name, ok, detail = '') => {
       check('Area: finishing the area goes back to Select', !!area && afterArea === 'select', `area ${area ? 'drawn' : 'missing'}, tool ${afterArea || 'none'}`);
       if (area) {
         // "+" add-point handles are off normally; right-click > Add points turns them on.
-        await tap(0.15, 0.18); // select the area
-        await tap(0.15, 0.08); // click the middle of its top edge
+        await tap(0.115, 0.375); // select the area
+        await tap(0.115, 0.3); // click the middle of its top edge
         const plain = (await allMarks()).find((m) => m.id === area.id);
         check('Add points is off by default: clicking an edge adds no point', !!plain && plain.points.length === 4, `${plain?.points.length ?? 0} points`);
         {
-          const [x, y] = at(0.15, 0.18);
+          const [x, y] = at(0.115, 0.375);
+          // Hover first, as a user does: the menu opens for the markup under the cursor.
+          await pg.mouse.move(x - 6, y);
+          await pg.mouse.move(x, y, { steps: 3 });
+          await pg.waitForTimeout(250);
           await pg.mouse.click(x, y, { button: 'right' });
           await pg.waitForTimeout(300);
         }
+        if (process.env.PDF_SMOKE_DEBUG) console.log('   debug menu', await pg.evaluate(() => [...document.querySelectorAll('[role="menuitem"]')].map((e) => e.getAttribute('data-testid') || e.textContent.trim().slice(0, 20)).join(' | ')));
         const addItem = pg.locator('[data-testid="context-add-points"]');
         if (await addItem.count()) {
           await addItem.first().click();
           await pg.waitForTimeout(300);
-          await tap(0.15, 0.08);
+          await tap(0.115, 0.3);
           await pg.waitForTimeout(300);
           const grown = (await allMarks()).find((m) => m.id === area.id);
           check('right-click > Add points: clicking an edge adds a point there', !!grown && grown.points.length === 5, `${grown?.points.length ?? 0} points`);
           await pg.keyboard.press('Escape');
           await pg.waitForTimeout(200);
         } else check('right-click > Add points: clicking an edge adds a point there', false, 'no Add points item in the right-click menu');
-        await tap(0.15, 0.18); // select the area
+        await tap(0.115, 0.375); // select the area
         const cut = pg.locator('[data-strip-tool="polygonCutout"]').first();
         if (await cut.count()) {
           await cut.click();
           await pg.waitForTimeout(200);
-          for (const [fx, fy] of [[0.6, 0.1], [0.75, 0.1], [0.68, 0.25]]) await tap(fx, fy);
+          for (const [fx, fy] of [[0.8, 0.3], [0.92, 0.3], [0.86, 0.42]]) await tap(fx, fy);
           await pg.keyboard.press('Enter');
           await pg.waitForTimeout(700);
           const all = await allMarks();

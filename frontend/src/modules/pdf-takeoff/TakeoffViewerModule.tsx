@@ -6637,6 +6637,8 @@ export default function TakeoffViewerModule({
   const labelDragRef = useRef<{ id: string; startX: number; startY: number; dx0: number; dy0: number; before: Measurement } | null>(null);
   /** Label under the pointer / being moved: drawn with a move box + grip. */
   const [labelHoverId, setLabelHoverId] = useState<string | null>(null);
+  /** The caption under the mouse, for the right-click menu. */
+  const labelHoverIdRef = useRef<string | null>(null);
   const [labelDragId, setLabelDragId] = useState<string | null>(null);
   /** Label rotate knobs from the last paint (device px): knob + label centre. */
   const labelKnobRef = useRef<Map<string, { kx: number; ky: number; cx: number; cy: number }>>(new Map());
@@ -12223,6 +12225,12 @@ export default function TakeoffViewerModule({
         // Open a context menu for the measurement under the cursor. The hover
         // hit-test (mouse move) already tracks it, so no re-hit-test is needed.
         let targetId = hoverInfoRef.current?.measurementId;
+        // Right-click on a caption opens its markup's menu (an area's caption
+        // sits in the middle of the area, where people right-click).
+        if (!targetId && labelHoverIdRef.current) {
+          const lid = labelHoverIdRef.current;
+          if (measurementsRef.current.some((x) => x.id === lid && x.page === currentPageRef.current)) targetId = lid;
+        }
         // A placed legend under the cursor (OE-DELIVERY 2026-11-12-fsftm-ui).
         if (!targetId) {
           const lp = pointerToPdfRef.current?.(e) ?? null;
@@ -13751,6 +13759,7 @@ export default function TakeoffViewerModule({
           }
         }
       }
+      labelHoverIdRef.current = overLabel;
       setLabelHoverId((prev) => (prev === overLabel ? prev : overLabel));
       if (activeTool !== 'select') {
         // Drawing tools: a hand over a caption, the crosshair elsewhere.
@@ -16459,7 +16468,6 @@ export default function TakeoffViewerModule({
     if (m.type === 'volume') {
       if (P.length < 3) return undefined;
       const c = centroid();
-      const isVoid = m.type === 'area' && m.isDeduction;
       const lines: pdfPages.CaptionLine[] = [];
       const lf = flags(labelStyle === 'fsftm' ? labelFontStyle : '');
       if (showLabels && m.labelMode !== 'none' && m.labelMode !== 'value' && m.annotation?.trim()) {
@@ -16467,7 +16475,7 @@ export default function TakeoffViewerModule({
       }
       if (showDimensions) {
         const v = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
-        if (v) lines.push({ text: isVoid ? `- ${v}` : v, size: 12, color: isVoid ? '#ef4444' : markupColor, ...lf, y: 0, align: 'left' });
+        if (v) lines.push({ text: v, size: 12, color: markupColor, ...lf, y: 0, align: 'left' });
       }
       return lines.length ? { center: c, angle: 0, lines } : undefined;
     }
