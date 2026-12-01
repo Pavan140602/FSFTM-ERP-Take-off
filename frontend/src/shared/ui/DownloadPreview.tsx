@@ -28,7 +28,7 @@ export function DownloadPreviewHost() {
     setText(null);
     if (!file || kind !== 'text') return;
     let live = true;
-    void file.blob.text().then((s) => { if (live) setText(s.replace(/^﻿/, '')); });
+    void file.blob.text().then((s) => { if (live) setText((s.charCodeAt(0) === 0xfeff ? s.slice(1) : s)); });
     return () => { live = false; };
   }, [file, kind]);
   useEffect(() => {
