@@ -855,7 +855,7 @@ export async function fetchWithAuth(input: string, init: RequestInit = {}): Prom
  * to start the download before the blob URL is revoked.
  */
 export function triggerDownload(blob: Blob, filename: string): void {
-  noteDownload(filename);
+  noteDownload(filename, blob);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.style.display = 'none';

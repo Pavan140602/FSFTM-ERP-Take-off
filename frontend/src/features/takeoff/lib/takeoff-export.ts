@@ -1299,7 +1299,7 @@ export async function buildTakeoffWorkbook(
  * to spy on inside async test harnesses).
  */
 export function triggerDownload(blob: Blob, filename: string): void {
-  noteDownload(filename);
+  noteDownload(filename, blob);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

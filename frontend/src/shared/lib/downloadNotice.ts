@@ -2,11 +2,42 @@
  * In full screen the browser hides its own download bar, so a user cannot
  * see that a file was saved. Every download the app starts calls
  * {@link noteDownload}; in full screen it shows an in-app message naming the
- * file (outside full screen the browser's own download bar does the job).
+ * file with an "Open" button that shows the file right there, over the
+ * workspace (outside full screen the browser's own download bar does the job).
  */
 import { useToastStore } from '@/stores/useToastStore';
 
-export function noteDownload(fileName: string): void {
+export interface DownloadedFile {
+  name: string;
+  blob: Blob;
+}
+
+type Listener = (file: DownloadedFile | null) => void;
+const listeners = new Set<Listener>();
+let current: DownloadedFile | null = null;
+
+/** The preview host (mounted on pages that want in-app previews) listens here. */
+export function subscribeDownloadPreview(fn: Listener): () => void {
+  listeners.add(fn);
+  fn(current);
+  return () => {
+    listeners.delete(fn);
+  };
+}
+
+/** Show a downloaded file in the app, or in a new tab when no host is mounted. */
+export function openDownloadPreview(file: DownloadedFile | null): void {
+  if (file && listeners.size === 0) {
+    const url = URL.createObjectURL(file.blob);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    return;
+  }
+  current = file;
+  for (const fn of listeners) fn(file);
+}
+
+export function noteDownload(fileName: string, file?: Blob): void {
   if (typeof document === 'undefined' || !document.fullscreenElement) return;
   try {
     useToastStore.getState().addToast(
@@ -14,8 +45,9 @@ export function noteDownload(fileName: string): void {
         type: 'success',
         title: 'Downloaded',
         message: `${fileName} - saved to your Downloads folder.`,
+        ...(file ? { action: { label: 'Open', onClick: () => openDownloadPreview({ name: fileName, blob: file }) } } : {}),
       },
-      { duration: 6000 },
+      { duration: 10_000 },
     );
   } catch {
     /* a notice must never break the download */

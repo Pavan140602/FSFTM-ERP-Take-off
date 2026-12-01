@@ -77,7 +77,7 @@ export function ManageColumnsDialog({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'markups-custom-columns.json';
-    noteDownload(a.download);
+    noteDownload(a.download, blob);
     a.click();
     URL.revokeObjectURL(url);
   };

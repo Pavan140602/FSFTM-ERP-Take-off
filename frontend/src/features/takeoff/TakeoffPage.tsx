@@ -2,6 +2,7 @@
 // Copyright (c) 2026 Artem Boiko / DataDrivenConstruction
 import { useState, useCallback, useRef, useMemo, useEffect, useId, lazy, Suspense } from 'react';
 import { noteDownload } from '@/shared/lib/downloadNotice';
+import { DownloadPreviewHost } from '@/shared/ui/DownloadPreview';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -1490,7 +1491,7 @@ export function TakeoffPage() {
     const a = document.createElement('a');
     a.href = it.url;
     a.download = it.file.name;
-    noteDownload(it.file.name);
+    noteDownload(it.file.name, it.file);
     a.click();
   };
   const closeTab = (id: string) => {
@@ -3057,6 +3058,8 @@ export function TakeoffPage() {
               </div>
             ) : (
               <>
+              {/* A file downloaded in full screen opens here (its message's Open button). */}
+              <DownloadPreviewHost />
               <Suspense
                 fallback={
                   <div className="flex items-center justify-center py-20">

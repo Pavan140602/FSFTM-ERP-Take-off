@@ -12997,7 +12997,7 @@ export default function TakeoffViewerModule({
           const py = (e.clientY - r.top) * k;
           // Rotate knob first.
           for (const [id, kb] of labelKnobRef.current) {
-            if (Math.hypot(px - kb.kx, py - kb.ky) > 9 * k) continue;
+            if (Math.hypot(px - kb.kx, py - kb.ky) > 12 * k) continue;
             const km = measurementsRef.current.find((x) => x.id === id);
             if (!km || km.locked || km.page !== currentPageRef.current) continue;
             const base = (Math.atan2(kb.ky - kb.cy, kb.kx - kb.cx) * 180) / Math.PI;
@@ -13795,10 +13795,18 @@ export default function TakeoffViewerModule({
           }
           overKnob = false;
           for (const [id, kb] of labelKnobRef.current) {
-            if (Math.hypot(px - kb.kx, py - kb.ky) <= 9 * k) {
+            if (Math.hypot(px - kb.kx, py - kb.ky) <= 12 * k) {
               overLabel = id;
               overKnob = true;
             }
+          }
+          // On the way from a caption to its rotate knob the mouse crosses a
+          // small gap: keep that caption hovered there, or the knob would
+          // vanish before it can be reached (it shows only while hovered).
+          if (!overLabel && labelHoverIdRef.current) {
+            const prevId = labelHoverIdRef.current;
+            const pb = labelHitRef.current.get(prevId);
+            if (pb && onLabelBox(px, py, pb, 28 * k)) overLabel = prevId;
           }
           if (overLabel) {
             const lm = measurementsRef.current.find((x) => x.id === overLabel);
@@ -15878,7 +15886,7 @@ export default function TakeoffViewerModule({
     const link = document.createElement('a');
     link.href = url;
     link.download = `takeoff-measurements-${new Date().toISOString().slice(0, 10)}.csv`;
-    noteDownload(link.download);
+    noteDownload(link.download, blob);
     link.click();
     URL.revokeObjectURL(url);
     addToast({ type: 'success', title: t('takeoff.csv_exported', { defaultValue: 'Measurements exported to CSV' }) });
@@ -25406,6 +25414,7 @@ export default function TakeoffViewerModule({
                     onToggleSelect={toggleLedgerSelect}
                     onToggleSelectAll={toggleLedgerSelectAll}
                     checkboxes={false}
+                    showTotals={false}
                     onSetSelection={(ids) => {
                       // Excel-style list selection: exactly these rows.
                       setSelectedLedgerIds(new Set(ids));
@@ -27391,7 +27400,7 @@ export default function TakeoffViewerModule({
             const a = document.createElement('a');
             a.href = URL.createObjectURL(file);
             a.download = file.name;
-            noteDownload(file.name);
+            noteDownload(file.name, file);
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
           }}

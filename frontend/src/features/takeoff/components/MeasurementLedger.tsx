@@ -87,6 +87,8 @@ export interface MeasurementLedgerProps {
   /** Tick boxes in front of each row (default on). Off: rows are selected
    *  by clicking them - plain, Ctrl and Shift - like a spreadsheet. */
   checkboxes?: boolean;
+  /** Group subtotal rows and the per-type total rows (default on). */
+  showTotals?: boolean;
   /** Per-measurement "Add to BOQ" action. When provided, a trailing
    *  action column appears on measurable rows (distance / polyline /
    *  area / volume / count) so a calibrated measurement can be pushed
@@ -291,6 +293,7 @@ export function MeasurementLedger({
   onToggleSelectAll,
   onSetSelection,
   checkboxes = true,
+  showTotals = true,
   onAddToBoq,
   onAddAllToBoq,
   onCreateRfi,
@@ -578,7 +581,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
     const link = document.createElement('a');
     link.href = url;
     link.download = `takeoff-markups-${new Date().toISOString().slice(0, 10)}.csv`;
-    noteDownload(link.download);
+    noteDownload(link.download, blob);
     link.click();
     URL.revokeObjectURL(url);
   };
@@ -989,7 +992,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 group={group}
                 groupRows={groupRows}
                 color={color}
-                subtotal={sub}
+                subtotal={showTotals ? sub : undefined}
                 selectedId={selectedMeasurementId ?? null}
                 selectedIds={selectedIds}
                 onToggleSelect={checkboxes ? onToggleSelect : undefined}
@@ -1011,7 +1014,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
             );
           })}
         </tbody>
-        {footers.length > 0 && (
+        {showTotals && footers.length > 0 && (
           <tfoot className="border-t-2 border-border bg-surface-secondary/40">
             {footers.map((gt) => {
               const disp = convertQuantity(gt.total, gt.unit, measurementSystem);
