@@ -72,6 +72,17 @@ export function degreesFromSlopeFactor(factor: number): number {
 }
 
 /**
+ * A sloped area's slope the way US drawings write it: roof pitch over 12 and
+ * degrees, e.g. "4/12 (18.4°)". Empty for a flat area (no factor, or 1).
+ */
+export function slopePitchText(slopeFactor: number | undefined): string {
+  if (slopeFactor == null || !(slopeFactor > 1.0001)) return '';
+  const deg = degreesFromSlopeFactor(slopeFactor);
+  const rise = Math.round(12 * Math.tan((deg * Math.PI) / 180) * 100) / 100;
+  return `${rise}/12 (${Math.round(deg * 10) / 10}°)`;
+}
+
+/**
  * Normalize the typical-multiplier to a positive integer count of repeats.
  * Non-finite or < 1 falls back to 1; a fractional value is floored (you cannot
  * have 2.5 typical floors).

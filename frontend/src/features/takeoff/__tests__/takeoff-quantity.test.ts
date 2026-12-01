@@ -12,6 +12,7 @@ import {
   normalizeSlopeFactor,
   slopeFactorFromDegrees,
   degreesFromSlopeFactor,
+  slopePitchText,
   normalizeMultiplier,
   normalizeWastagePct,
   quantityFactor,
@@ -200,5 +201,21 @@ describe('quantityAdjustmentLabel', () => {
 
   it('ignores slope on a non-area type', () => {
     expect(quantityAdjustmentLabel(mk({ type: 'distance', unit: 'm', slopeFactor: 2 }))).toBe('');
+  });
+});
+
+describe('slopePitchText (area label slope line)', () => {
+  it('writes a 4/12 roof as pitch over 12 and degrees', () => {
+    const f = 1 / Math.cos(Math.atan(4 / 12));
+    expect(slopePitchText(f)).toBe('4/12 (18.4°)');
+  });
+
+  it('writes a slope entered in degrees as its pitch too', () => {
+    expect(slopePitchText(slopeFactorFromDegrees(30))).toBe('6.93/12 (30°)');
+  });
+
+  it('is empty for a flat area', () => {
+    expect(slopePitchText(undefined)).toBe('');
+    expect(slopePitchText(1)).toBe('');
   });
 });

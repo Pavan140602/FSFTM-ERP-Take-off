@@ -467,6 +467,7 @@ import {
   reportingType,
   slopeFactorFromDegrees,
   degreesFromSlopeFactor,
+  slopePitchText,
 } from '../../features/takeoff/lib/takeoff-quantity';
 import type { WallOpening, Measurement as BaseMeasurement } from '../../features/takeoff/lib/takeoff-types';
 import { WallAreaPanel } from '../../features/takeoff/components/WallAreaPanel';
@@ -8409,8 +8410,13 @@ export default function TakeoffViewerModule({
       const material = second ?? (m.auto ? '' : (m.customFields?.Material?.trim() || ''));
       const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
       // An opening deduction reads as a subtraction.
-      const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
-      // Per-markup label mode narrows the global switches (OE-DELIVERY 2026-11-02-fsftm-properties).
+      const slope = m.type === 'area' ? slopePitchText(m.slopeFactor) : '';
+      // A sloped area says so: its value is the true (sloped) surface, and a
+      // second line gives the slope and the flat plan area it came from.
+      const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : slope && rawValue ? `${rawValue} (sloped)` : rawValue;
+      const valueLines = slope && value
+        ? [value, `Slope ${slope} · Plan ${measurementLabel({ ...m, slopeFactor: undefined, captions: undefined }, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator)}`]
+        : [value];
       const parts = labelParts(m.labelMode);
       // Caption pick list (FSFTM Properties toolbar): 'label' / 'subject' show the name line.
       // A markup's own Caption choice wins over the global switches (FSFTM):
@@ -8535,13 +8541,13 @@ export default function TakeoffViewerModule({
       ctx.font = `${matStyle}${fsMat}px ${fontFamily}`;
       const matW = showMaterial ? ctx.measureText(material).width : 0;
       ctx.font = `${weight}${fsDim}px ${fontFamily}`;
-      const valueW = showValue ? ctx.measureText(value).width : 0;
+      const valueW = showValue ? Math.max(...valueLines.map((v) => ctx.measureText(v).width)) : 0;
       const lineHName = fsName * 1.25;
       const lineHMat = fsMat * 1.25;
       const lineHDim = fsDim * 1.25;
-      const lineCount = (showName ? 1 : 0) + (showMaterial ? 1 : 0) + (showValue ? 1 : 0);
+      const lineCount = (showName ? 1 : 0) + (showMaterial ? 1 : 0) + (showValue ? valueLines.length : 0);
       const boxH =
-        (showName ? lineHName : 0) + (showMaterial ? lineHMat : 0) + (showValue ? lineHDim : 0) +
+        (showName ? lineHName : 0) + (showMaterial ? lineHMat : 0) + (showValue ? lineHDim * valueLines.length : 0) +
         gap * (lineCount - 1) + padY * 2;
       const boxW = Math.max(nameW, matW, valueW, 1) + padX * 2;
       // Pixel-snap the pill and text for crisp edges (fractional coordinates
@@ -8606,9 +8612,12 @@ export default function TakeoffViewerModule({
       if (showValue) {
         ctx.font = `${weight}${fsDim}px ${fontFamily}`;
         ctx.fillStyle = colDim;
-        ty += fsDim;
-        ctx.fillText(value, tx, Math.round(ty));
-        underline(value, tx, ty, fsDim);
+        valueLines.forEach((v, i) => {
+          if (i > 0) ty += lineHDim - fsDim + gap;
+          ty += fsDim;
+          ctx.fillText(v, tx, Math.round(ty));
+          underline(v, tx, ty, fsDim);
+        });
       }
       ctx.textAlign = 'left';
       ctx.restore(); // matches the save before rotation
@@ -16500,7 +16509,11 @@ export default function TakeoffViewerModule({
     const { name, labelText, second } = sheetNameOf(m); // as on the sheet: Subject / Label / dimension when Subject is ticked
     const material = second ?? (m.auto ? '' : (m.customFields?.Material?.trim() || ''));
     const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
-    const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
+    const slope = m.type === 'area' ? slopePitchText(m.slopeFactor) : '';
+    const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : slope && rawValue ? `${rawValue} (sloped)` : rawValue;
+    const valueLines = slope && value
+      ? [value, `Slope ${slope} · Plan ${measurementLabel({ ...m, slopeFactor: undefined, captions: undefined }, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current)}`]
+      : [value];
     const parts = labelParts(m.labelMode);
     const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
     const showMaterial = second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
@@ -16548,9 +16561,9 @@ export default function TakeoffViewerModule({
     const lineHName = fsName * 1.25;
     const lineHMat = fsMat * 1.25;
     const lineHDim = fsDim * 1.25;
-    const count = (showName ? 1 : 0) + (showMaterial ? 1 : 0) + (showValue ? 1 : 0);
-    const boxH = (showName ? lineHName : 0) + (showMaterial ? lineHMat : 0) + (showValue ? lineHDim : 0) + gap * (count - 1) + padY * 2;
-    const approxW = Math.max(showName ? name.length * fsName : 0, showMaterial ? material.length * fsMat : 0, showValue ? value.length * fsDim : 0) * 0.56;
+    const count = (showName ? 1 : 0) + (showMaterial ? 1 : 0) + (showValue ? valueLines.length : 0);
+    const boxH = (showName ? lineHName : 0) + (showMaterial ? lineHMat : 0) + (showValue ? lineHDim * valueLines.length : 0) + gap * (count - 1) + padY * 2;
+    const approxW = Math.max(showName ? name.length * fsName : 0, showMaterial ? material.length * fsMat : 0, showValue ? Math.max(...valueLines.map((v) => v.length)) * fsDim : 0) * 0.56;
     const boxW = approxW + padX * 2;
     const off = lift + boxH / 2;
     const center = { x: at.x - Math.sin(angle) * off, y: at.y - Math.cos(angle) * off };
@@ -16572,8 +16585,11 @@ export default function TakeoffViewerModule({
       ty += lineHMat - fsMat + gap;
     }
     if (showValue) {
-      ty += fsDim;
-      lines.push({ text: value, size: fsDim, color: colDim, ...wf, underline: !!m.labelUnderline, y: ty });
+      valueLines.forEach((v, i) => {
+        if (i > 0) ty += lineHDim - fsDim + gap;
+        ty += fsDim;
+        lines.push({ text: v, size: fsDim, color: colDim, ...wf, underline: !!m.labelUnderline, y: ty });
+      });
     }
     return { center, angle, lines, ...(fsftm ? {} : { bg: { color: labelBgColor, w: boxW, h: boxH } }) };
   };
