@@ -39,7 +39,9 @@ export function openDownloadPreview(file: DownloadedFile | null): void {
 }
 
 export function noteDownload(fileName: string, file?: Blob): void {
-  if (typeof document === 'undefined' || !document.fullscreenElement) return;
+  if (typeof document === 'undefined') return;
+  // Full screen, or the takeoff workspace: the browser's download bar is out of sight.
+  if (!document.fullscreenElement && document.documentElement.dataset.oeWorkspace !== '1') return;
   try {
     useToastStore.getState().addToast(
       {

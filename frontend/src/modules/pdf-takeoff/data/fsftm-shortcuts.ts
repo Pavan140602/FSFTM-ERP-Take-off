@@ -144,17 +144,95 @@ export function comboOf(e: KeyLike): string {
   return parts.join('+');
 }
 
-const BY_COMBO = new Map(FSFTM_SHORTCUTS.map((s) => [s.keys, s]));
+const BY_COMBO = new WeakMap<readonly FSFTMShortcut[], Map<string, FSFTMShortcut>>();
 
-/** The FSFTM shortcut a key event triggers, or null. */
-export function matchFSFTMShortcut(e: KeyLike): FSFTMShortcut | null {
-  return BY_COMBO.get(comboOf(e)) ?? null;
+/** The shortcut a key event triggers in ``list`` (the user's own keys, or the
+ *  FSFTM defaults), or null. */
+export function matchFSFTMShortcut(e: KeyLike, list: readonly FSFTMShortcut[] = FSFTM_SHORTCUTS): FSFTMShortcut | null {
+  let map = BY_COMBO.get(list);
+  if (!map) {
+    map = new Map();
+    for (const s of list) if (s.keys && !map.has(s.keys)) map.set(s.keys, s);
+    BY_COMBO.set(list, map);
+  }
+  return map.get(comboOf(e)) ?? null;
 }
 
-/** FSFTM key for a tool, for tooltips ("Length (Shift+Alt+L)"). Measure keys
- *  win over the markup alias where a tool has both. */
-export function fsftmKeyForTool(tool: string): string | undefined {
-  const hits = FSFTM_SHORTCUTS.filter((s) => s.action.kind === 'tool' && s.action.tool === tool);
+/** Key for a tool, for tooltips ("Length (Shift+Alt+L)"). Measure keys win
+ *  over the markup alias where a tool has both. */
+export function fsftmKeyForTool(tool: string, list: readonly FSFTMShortcut[] = FSFTM_SHORTCUTS): string | undefined {
+  const hits = list.filter((s) => s.keys && s.action.kind === 'tool' && s.action.tool === tool);
   const measure = hits.find((s) => s.section === 'Measure');
-  return (measure ?? hits[0])?.keys;
+  return (measure ?? hits[0])?.keys || undefined;
+}
+
+/* ── Each person's own keys (user request 2026-12-01) ─────────────────── */
+
+/** Stable id of a shortcut ("Measure:Length"). */
+export function shortcutId(s: FSFTMShortcut): string {
+  return `${s.section}:${s.label}`;
+}
+
+/** The user's changes: shortcut id -> keys ('' = no key). */
+export type ShortcutOverrides = Record<string, string>;
+
+/** The FSFTM list with the user's keys in place. */
+export function applyShortcutOverrides(o: ShortcutOverrides, base: readonly FSFTMShortcut[] = FSFTM_SHORTCUTS): FSFTMShortcut[] {
+  return base.map((s) => {
+    const id = shortcutId(s);
+    return Object.prototype.hasOwnProperty.call(o, id) ? { ...s, keys: o[id] ?? '' } : s;
+  });
+}
+
+/** Give ``keys`` to shortcut ``id``. Any other shortcut that had the same keys
+ *  loses them (one key, one action); their labels are returned. */
+export function assignShortcut(
+  o: ShortcutOverrides,
+  id: string,
+  keys: string,
+  base: readonly FSFTMShortcut[] = FSFTM_SHORTCUTS,
+): { overrides: ShortcutOverrides; moved: string[] } {
+  const next: ShortcutOverrides = { ...o, [id]: keys };
+  const moved: string[] = [];
+  if (keys) {
+    for (const s of applyShortcutOverrides(o, base)) {
+      const sid = shortcutId(s);
+      if (sid !== id && s.keys === keys) {
+        next[sid] = '';
+        moved.push(s.label);
+      }
+    }
+  }
+  // Back to its default: no override needed.
+  const def = base.find((s) => shortcutId(s) === id);
+  if (def && def.keys === keys) delete next[id];
+  return { overrides: next, moved };
+}
+
+/** A key press that is only a modifier (Ctrl, Shift ...) is not a shortcut yet. */
+export function isModifierOnly(e: { key: string }): boolean {
+  return e.key === 'Control' || e.key === 'Shift' || e.key === 'Alt' || e.key === 'Meta' || e.key === 'AltGraph';
+}
+
+const STORE = (user: string) => `oe-shortcuts.${user || 'default'}`;
+
+export function loadShortcutOverrides(user: string): ShortcutOverrides {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STORE(user)) || '{}') as unknown;
+    if (!raw || typeof raw !== 'object') return {};
+    const out: ShortcutOverrides = {};
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) if (typeof v === 'string' && v.length <= 40) out[k] = v;
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+export function saveShortcutOverrides(user: string, o: ShortcutOverrides): void {
+  try {
+    if (Object.keys(o).length === 0) localStorage.removeItem(STORE(user));
+    else localStorage.setItem(STORE(user), JSON.stringify(o));
+  } catch {
+    /* storage full / blocked: keys apply for this session only */
+  }
 }

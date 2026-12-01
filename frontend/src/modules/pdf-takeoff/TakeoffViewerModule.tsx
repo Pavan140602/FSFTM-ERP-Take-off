@@ -352,7 +352,20 @@ import { FSFTMMenuBar } from './components/FSFTMMenuBar';
 // FSFTM Properties toolbar + FSFTM shortcuts (OE-DELIVERY 2026-11-02-fsftm-properties-bar).
 import { FSFTMPropertiesBar, type PropsBarPatch } from './components/FSFTMPropertiesBar';
 import { FSFTMToolStrip, type StripTool } from './components/FSFTMToolStrip';
-import { FSFTM_SHORTCUTS, FSFTM_EXTRA_HELP, matchFSFTMShortcut, fsftmKeyForTool } from './data/fsftm-shortcuts';
+import {
+  FSFTM_SHORTCUTS,
+  FSFTM_EXTRA_HELP,
+  matchFSFTMShortcut,
+  fsftmKeyForTool,
+  applyShortcutOverrides,
+  assignShortcut,
+  comboOf,
+  isModifierOnly,
+  loadShortcutOverrides,
+  saveShortcutOverrides,
+  shortcutId,
+  type ShortcutOverrides,
+} from './data/fsftm-shortcuts';
 import { fontPrefix, selectionTotals, TEXT_CAPTIONS } from '../../features/takeoff/lib/takeoff-fsftm-props';
 import { formatInUnits, formatMarkupQuantity, splitQuantityText } from '../../features/takeoff/lib/takeoff-display-units';
 import { FSFTMToolChest } from './components/FSFTMToolChest';
@@ -390,14 +403,6 @@ import {
 } from '../../features/takeoff/lib/takeoff-shortcuts';
 /** Local shortcut letters (inlined to avoid type-sync issues with the
  *  external shortcuts file). */
-const SHORTCUT_LETTER: Record<string, string> = {
-  // FSFTM default keys (OE-DELIVERY 2026-11-02-fsftm-shortcuts).
-  select: 'V', distance: 'Shift+Alt+L', polyline: 'Shift+Alt+Q', area: 'Shift+Alt+A',
-  volume: 'Shift+Alt+V', count: 'Shift+Alt+C', perimeter: 'Shift+Alt+P', diameter: 'Shift+Alt+D',
-  radiusCenter: 'Shift+Alt+U', angle: 'Shift+Alt+G', dynamicFill: 'J', arc: 'Shift+C',
-  rectangle: 'R', text: 'T', highlight: 'H', cloud: 'C', arrow: 'A',
-  line: 'L', polygon: 'Shift+P', ellipse: 'E', pen: 'P', callout: 'Q', stamp: 'S',
-};
 import {
   clampZoom,
   CONTINUOUS_ZOOM_MAX,
@@ -20337,9 +20342,56 @@ export default function TakeoffViewerModule({
     },
     [propsSelectedIds],
   );
+  /** Each person's own keyboard shortcuts (user request 2026-12-01): the FSFTM
+   *  defaults with the user's changes, saved per user on this computer. */
+  const shortcutUser = useAuthStore((st) => st.userId) || 'default';
+  const [shortcutOverrides, setShortcutOverrides] = useState<ShortcutOverrides>(() => loadShortcutOverrides(useAuthStore.getState().userId || 'default'));
+  useEffect(() => { setShortcutOverrides(loadShortcutOverrides(shortcutUser)); }, [shortcutUser]);
+  const myShortcuts = useMemo(() => applyShortcutOverrides(shortcutOverrides), [shortcutOverrides]);
+  const myShortcutsRef = useRef(myShortcuts);
+  myShortcutsRef.current = myShortcuts;
+  /** The shortcut waiting for its new keys (sheet: "Press keys..."), or null. */
+  const [recordingShortcut, setRecordingShortcut] = useState<string | null>(null);
+  const recordingShortcutRef = useRef<string | null>(null);
+  recordingShortcutRef.current = recordingShortcut;
+  const setMyShortcut = useCallback((id: string, keys: string) => {
+    setShortcutOverrides((prev) => {
+      const { overrides, moved } = assignShortcut(prev, id, keys);
+      saveShortcutOverrides(shortcutUser, overrides);
+      if (moved.length) addToast({ type: 'info', title: `${keys} moved`, message: `${moved.join(', ')} no longer ${moved.length === 1 ? 'has' : 'have'} a key.` });
+      return overrides;
+    });
+  }, [shortcutUser, addToast]);
+  const resetMyShortcuts = useCallback((id?: string) => {
+    setShortcutOverrides((prev) => {
+      const next = { ...prev };
+      if (id) delete next[id];
+      else for (const k of Object.keys(next)) delete next[k];
+      saveShortcutOverrides(shortcutUser, next);
+      return next;
+    });
+  }, [shortcutUser]);
+  // While a shortcut is being recorded, the next key press is its new key.
+  useEffect(() => {
+    if (!recordingShortcut) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (isModifierOnly(e)) return;
+      const id = recordingShortcutRef.current;
+      if (!id) return;
+      if (e.key === 'Escape') { setRecordingShortcut(null); return; }
+      if (e.key === 'Backspace' || e.key === 'Delete') { setMyShortcut(id, ''); setRecordingShortcut(null); return; }
+      setMyShortcut(id, comboOf(e));
+      setRecordingShortcut(null);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [recordingShortcut, setMyShortcut]);
+
   /** Every tool for the right-hand vertical strip, FSFTM order. */
   const stripTools = useMemo<StripTool[]>(() => {
-    const T = (tool: string, label: string, icon: StripTool['icon'], kind: StripTool['kind']): StripTool => ({ tool, label, icon, kind, shortcut: SHORTCUT_LETTER[tool] });
+    const T = (tool: string, label: string, icon: StripTool['icon'], kind: StripTool['kind']): StripTool => ({ tool, label, icon, kind, shortcut: fsftmKeyForTool(tool, myShortcuts) });
     return [
       // FSFTM order: markups, shapes, then measurements (update 7).
       T('select', 'Select', FSFTMSelect, 'select'),
@@ -20372,7 +20424,7 @@ export default function TakeoffViewerModule({
       T('ellipseCutout', 'Ellipse Cutout', FSFTMEllipseCutout, 'measure'),
       T('dynamicFill', 'Dynamic Fill', FSFTMDynamicFill, 'measure'),
     ];
-  }, []);
+  }, [myShortcuts]);
 
   /** Recent Tools: fold in the tools that just drew markups. */
   useEffect(() => {
@@ -20562,8 +20614,9 @@ export default function TakeoffViewerModule({
   const [showShortcutSheet, setShowShortcutSheet] = useState(false);
   const fsftmKeyRef = useRef<(e: KeyboardEvent) => boolean>(() => false);
   fsftmKeyRef.current = (e: KeyboardEvent): boolean => {
+    if (recordingShortcutRef.current) return false;
     if (!shouldHandleShortcut(e.target)) return false;
-    const sc = matchFSFTMShortcut(e);
+    const sc = matchFSFTMShortcut(e, myShortcutsRef.current);
     if (!sc) return false;
     if (sc.action.kind === 'tool') {
       e.preventDefault();
@@ -21831,7 +21884,7 @@ export default function TakeoffViewerModule({
                 ['Perimeter', 'perimeter'], ['Count', 'count'], ['Volume', 'volume'], ['Diameter', 'diameter'],
                 ['Radius (centre)', 'radiusCenter'], ['Radius (3 points)', 'radius3Point'], ['Angle', 'angle'], ['Arc', 'arc'],
                 ['Polygon Cutout', 'polygonCutout'], ['Ellipse Cutout', 'ellipseCutout'], ['Dynamic Fill', 'dynamicFill'],
-              ] as [string, MeasureTool][]).map(([label, tool]) => ({ label, shortcut: fsftmKeyForTool(tool), checked: activeTool === tool, onClick: () => selectTool(tool) })),
+              ] as [string, MeasureTool][]).map(([label, tool]) => ({ label, shortcut: fsftmKeyForTool(tool, myShortcuts), checked: activeTool === tool, onClick: () => selectTool(tool) })),
             },
             {
               label: 'Markup',
@@ -21842,7 +21895,7 @@ export default function TakeoffViewerModule({
                   ['Line', 'line'], ['Polyline', 'polylineMarkup'], ['Arrow', 'arrow'], ['Text Box', 'text'], ['Callout', 'callout'], ['Cloud', 'cloud'], ['Cloud+', 'cloudPlus'],
                   ['Rectangle', 'rectangle'], ['Ellipse', 'ellipse'], ['Polygon', 'polygon'], ['Pen', 'pen'],
                   ['Highlight', 'highlight'], ['Stamp', 'stamp'],
-                ] as [string, MeasureTool][]).map(([label, tool]) => ({ label, shortcut: fsftmKeyForTool(tool), checked: activeTool === tool, onClick: () => selectTool(tool) })),
+                ] as [string, MeasureTool][]).map(([label, tool]) => ({ label, shortcut: fsftmKeyForTool(tool, myShortcuts), checked: activeTool === tool, onClick: () => selectTool(tool) })),
               ],
             },
             {
@@ -21891,7 +21944,7 @@ export default function TakeoffViewerModule({
             {
               label: 'Help',
               items: [
-                { label: 'Keyboard Shortcuts (FSFTM)', onClick: () => setShowShortcutSheet(true), testId: 'fsftm-help-shortcuts' },
+                { label: 'Keyboard Shortcuts (change your keys)', onClick: () => setShowShortcutSheet(true), testId: 'fsftm-help-shortcuts' },
               ],
             },
           ]}
@@ -21928,22 +21981,49 @@ export default function TakeoffViewerModule({
         />
       )}
       {showShortcutSheet && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4" onClick={() => setShowShortcutSheet(false)} data-testid="fsftm-shortcut-sheet">
-          <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-lg border border-border bg-surface-elevated p-4 shadow-xl" onClick={(e) => e.stopPropagation()}>
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-bold text-content-primary">Keyboard Shortcuts (FSFTM defaults)</h2>
-              <button type="button" onClick={() => setShowShortcutSheet(false)} className="text-content-tertiary hover:text-content-primary" aria-label="Close"><X size={14} /></button>
+        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/40 p-4" onClick={() => { setRecordingShortcut(null); setShowShortcutSheet(false); }} data-testid="fsftm-shortcut-sheet">
+          <div className="max-h-[85vh] w-full max-w-3xl overflow-y-auto rounded-lg border border-border bg-surface-elevated p-4 shadow-xl" onClick={(e) => { e.stopPropagation(); setRecordingShortcut(null); }}>
+            <div className="mb-1 flex items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-content-primary">Keyboard Shortcuts (yours)</h2>
+              <div className="flex items-center gap-2">
+                {Object.keys(shortcutOverrides).length > 0 && (
+                  <button type="button" onClick={() => resetMyShortcuts()} className="rounded border border-border px-2 py-0.5 text-[11px] text-content-secondary hover:bg-surface-secondary" data-testid="shortcut-reset-all">Reset all</button>
+                )}
+                <button type="button" onClick={() => { setRecordingShortcut(null); setShowShortcutSheet(false); }} className="text-content-tertiary hover:text-content-primary" aria-label="Close"><X size={14} /></button>
+              </div>
             </div>
+            <p className="mb-3 text-[11px] text-content-tertiary">Click a key, then press the new keys. Backspace removes the key, Esc cancels. Your keys are kept for you on this computer.</p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
               {(['Markup', 'Measure', 'View', 'Panels', 'Edit'] as const).map((sec) => (
                 <div key={sec}>
                   <p className="mb-1 text-[10px] font-bold uppercase tracking-wider text-content-tertiary">{sec}</p>
-                  {FSFTM_SHORTCUTS.filter((x) => x.section === sec).map((x) => (
-                    <div key={x.keys} className="flex justify-between gap-2 py-0.5 text-[11px]">
-                      <span className="text-content-primary">{x.label}</span>
-                      <kbd className="rounded border border-border bg-surface-secondary px-1 font-mono text-[10px]">{x.keys}</kbd>
-                    </div>
-                  ))}
+                  {myShortcuts.filter((x) => x.section === sec).map((x) => {
+                    const id = shortcutId(x);
+                    const changed = Object.prototype.hasOwnProperty.call(shortcutOverrides, id);
+                    const rec = recordingShortcut === id;
+                    return (
+                      <div key={id} className="flex items-center justify-between gap-2 py-0.5 text-[11px]">
+                        <span className="text-content-primary">{x.label}</span>
+                        <span className="flex items-center gap-1">
+                          {changed && !rec && (
+                            <button type="button" onClick={(e) => { e.stopPropagation(); resetMyShortcuts(id); }} className="text-[10px] text-content-tertiary underline hover:text-content-primary" title={`Back to ${FSFTM_SHORTCUTS.find((d) => shortcutId(d) === id)?.keys || 'no key'}`}>reset</button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) => { e.stopPropagation(); setRecordingShortcut(rec ? null : id); }}
+                            className={clsx(
+                              'min-w-[52px] rounded border px-1 font-mono text-[10px]',
+                              rec ? 'animate-pulse border-oe-blue bg-oe-blue/15 text-oe-blue' : changed ? 'border-oe-blue/60 bg-surface-secondary text-oe-blue' : 'border-border bg-surface-secondary text-content-primary hover:border-oe-blue',
+                            )}
+                            title="Click, then press the new keys"
+                            data-testid={`shortcut-key-${id}`}
+                          >
+                            {rec ? 'Press keys...' : x.keys || '\u2014'}
+                          </button>
+                        </span>
+                      </div>
+                    );
+                  })}
                 </div>
               ))}
               <div>
@@ -22300,12 +22380,12 @@ export default function TakeoffViewerModule({
                         aria-label={labelWithShortcut(label, tool)}
                         aria-pressed={activeTool === tool}
                         data-tool={tool}
-                        data-shortcut={SHORTCUT_LETTER[tool]}
+                        data-shortcut={fsftmKeyForTool(tool, myShortcuts)}
                       >
                         <Icon size={15} className="shrink-0" />
                         <span className="min-w-0 flex-1 truncate">{label}</span>
-                        {SHORTCUT_LETTER[tool] && (
-                          <span className={clsx('shrink-0 font-mono text-[9px]', activeTool === tool ? 'text-white/80' : 'text-content-tertiary')}>{SHORTCUT_LETTER[tool]}</span>
+                        {fsftmKeyForTool(tool, myShortcuts) && (
+                          <span className={clsx('shrink-0 font-mono text-[9px]', activeTool === tool ? 'text-white/80' : 'text-content-tertiary')}>{fsftmKeyForTool(tool, myShortcuts)}</span>
                         )}
                       </button>
                     ))}

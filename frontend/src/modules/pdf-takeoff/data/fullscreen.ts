@@ -59,6 +59,9 @@ function setPref(pref: ViewPref) {
 
 export function setWorkspace(on: boolean) {
   setShared<boolean>(WORKSPACE_KEY, () => on);
+  // Marks the page so app-wide helpers (download notices) know the
+  // workspace covers the browser's own bars.
+  try { if (on) document.documentElement.dataset.oeWorkspace = '1'; else delete document.documentElement.dataset.oeWorkspace; } catch { /* no DOM */ }
   try { localStorage.setItem('takeoff.fsftmWorkspace', on ? '1' : '0'); } catch { /* ignore */ }
 }
 
