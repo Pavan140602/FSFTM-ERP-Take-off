@@ -3926,7 +3926,9 @@ export default function TakeoffViewerModule({
    *  Shown when the Area tool is active; depth/slope are stamped onto new
    *  area measurements. */
   const [areaLengthUnit, setAreaLengthUnit] = useState('mm');
-  const [areaAreaUnit, setAreaAreaUnit] = useState('sf');
+  // US only: the area popup offers imperial area units (sf, sq in, sq yd, sq mi, ac).
+  const [areaAreaUnitPick, setAreaAreaUnit] = useState('sf');
+  const areaAreaUnit = ['sf', 'sq in', 'sq yd', 'sq mi', 'ac'].includes(areaAreaUnitPick) ? areaAreaUnitPick : 'sf';
   const areaAreaUnitRef = useRef(areaAreaUnit);
   areaAreaUnitRef.current = areaAreaUnit;
   /** Anchor the area popup under the Area tool button. */
@@ -8750,9 +8752,33 @@ export default function TakeoffViewerModule({
     // length in feet-inches - instead of a generic dashed preview line.
     const draftLive: Measurement | null = (() => {
       if (resumeLive || settingScale || activePoints.length === 0) return null;
-      if (activeTool !== 'distance' && activeTool !== 'polyline') return null;
+      const closedTool = activeTool === 'area' || activeTool === 'volume' || activeTool === 'perimeter';
+      if (activeTool !== 'distance' && activeTool !== 'polyline' && !closedTool) return null;
       const pts = liveCursor && !panning ? [...activePoints, liveCursor] : [...activePoints];
-      if (pts.length < 2) return null;
+      if (pts.length < (closedTool ? 3 : 2)) return null;
+      if (closedTool) {
+        // The area as it will be: its colour on every edge - the closing one
+        // too - its fill and its caption (Label / Slope / area), in sq ft.
+        const subjectA = (toolSubjectRef.current || '').trim();
+        const materialA = (toolLabelRef.current || '').trim();
+        const perim = activeTool === 'perimeter';
+        const real = perim ? toRealDistance(polygonPerimeterPixels(pts), scale) : toRealArea(polygonAreaPixels(pts), scale);
+        return {
+          ...styleFieldsFor(toolStylesRef.current, activeTool),
+          ...(chestStyleRef.current ?? {}),
+          id: '__draft__',
+          type: perim ? 'perimeter' : 'area',
+          points: pts,
+          value: real,
+          unit: perim ? scale.unitLabel : `${scale.unitLabel}\u00B2`,
+          label: formatMeasurement(real, perim ? scale.unitLabel : `${scale.unitLabel}\u00B2`),
+          annotation: materialA,
+          ...(subjectA || materialA ? { customFields: { ...(subjectA ? { Subject: subjectA } : {}), ...(materialA ? { Material: materialA } : {}) } } : {}),
+          ...(perim ? {} : { slopeFactor: areaSlopeFactor(), slopeText: areaSlopeText(), depth: areaDepthMeters() }),
+          page: currentPage,
+          group: activeGroup,
+        } as Measurement;
+      }
       let px = 0;
       for (let i = 0; i < pts.length - 1; i++) px += pixelDistance(pts[i]!.x, pts[i]!.y, pts[i + 1]!.x, pts[i + 1]!.y);
       const real = toRealDistance(px, scale);
@@ -9842,7 +9868,7 @@ export default function TakeoffViewerModule({
     }
 
     // Live tracing (update 9): the shape follows the mouse as in FSFTM.
-    if (!settingScale && liveCursor && !panning && activePoints.length > 0) {
+    if (!settingScale && liveCursor && !panning && activePoints.length > 0 && !liveMarkup) {
       const k = dpr * zoom;
       const P = (q: Point) => ({ x: q.x * k, y: q.y * k });
       const c = P(liveCursor);
@@ -23557,7 +23583,7 @@ export default function TakeoffViewerModule({
                   <div className="flex items-center gap-1.5">
                     <span className="shrink-0 text-xs text-neutral-300">Area:</span>
                     <select value={areaAreaUnit} onChange={(e) => setAreaAreaUnit(e.target.value)} className="w-auto rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100">
-                      {['sq in','sf','sq yd','sq mi','sq mm','sq cm','sq m','sq km','ac','ha','tsubo (\u5733)'].map((u) => (<option key={u} value={u}>{u}</option>))}
+                      {['sf','sq in','sq yd','sq mi','ac'].map((u) => (<option key={u} value={u}>{u}</option>))}
                     </select>
                   </div>
                   <div className="flex items-center gap-1.5">

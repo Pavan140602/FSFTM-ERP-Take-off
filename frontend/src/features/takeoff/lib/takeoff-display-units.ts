@@ -141,6 +141,17 @@ export function getGlobalDisplayUnit(): DisplayUnitPref {
   return globalDisplayUnit;
 }
 
+/** Metric picks that US (imperial) work never shows. */
+const METRIC_LENGTH_UNITS = new Set(['mm', 'cm', 'm', 'km']);
+const METRIC_AREA_UNITS = new Set(['sq mm', 'sq cm', 'sq m', 'sq km', 'ha', 'tsubo (圳)']);
+
+/** Under the imperial system an area-unit pick of the area popup is used only
+ *  when it is an imperial unit (sf, sq in, sq yd, sq mi, ac). */
+export function usableAreaUnit(areaUnit: string | undefined, system: MeasurementSystem): string | undefined {
+  if (!areaUnit) return undefined;
+  return system === 'imperial' && METRIC_AREA_UNITS.has(areaUnit) ? undefined : areaUnit;
+}
+
 function formatWithDisplayUnit(
   metricValue: number,
   metricUnit: string,
@@ -150,6 +161,13 @@ function formatWithDisplayUnit(
   markupAreaUnit?: AreaDispUnit,
   imperialDenominator?: number,
 ): string {
+  // US only (user request 2026-12-01): under the imperial system a metric
+  // choice - a markup's own unit, the display-unit menu or the unit a page
+  // was calibrated in - still reads in feet / square feet.
+  if (system === 'imperial') {
+    if (markupUnit && METRIC_LENGTH_UNITS.has(markupUnit)) markupUnit = undefined;
+    if (markupAreaUnit && METRIC_AREA_UNITS.has(markupAreaUnit)) markupAreaUnit = undefined;
+  }
   const isArea = metricUnit.includes('²') || metricUnit === 'm2';
   const isVol = metricUnit.includes('³') || metricUnit === 'm3';
   // FSFTM Properties toolbar (OE-DELIVERY 2026-11-02-fsftm-properties-bar): the
@@ -167,7 +185,8 @@ function formatWithDisplayUnit(
     const u = isArea ? `${markupUnit}²` : isVol ? `${markupUnit}³` : markupUnit;
     return formatMeasurement(metricValue / per ** exp, u);
   }
-  const forced = globalDisplayUnit !== 'auto' ? globalDisplayUnit : null;
+  const forcedPick = globalDisplayUnit !== 'auto' ? globalDisplayUnit : null;
+  const forced = system === 'imperial' && (forcedPick === 'm' || forcedPick === 'cm') ? null : forcedPick;
   if (forced === 'm') {
     return formatMeasurement(metricValue, isArea ? 'm²' : isVol ? 'm³' : 'm');
   }
@@ -176,7 +195,7 @@ function formatWithDisplayUnit(
     return formatMeasurement(metricValue * 100 ** exp, isArea ? 'cm²' : isVol ? 'cm³' : 'cm');
   }
   const du = forced ?? scale.displayUnit;
-  if (!du || du === 'm') return formatQuantity(metricValue, metricUnit, system);
+  if (!du || du === 'm' || (system === 'imperial' && du === 'mm')) return formatQuantity(metricValue, metricUnit, system);
   if (du === 'ftin') {
     // Architectural feet+inches only reads for linear dimensions; area
     // and volume fall back to decimal ft² / ft³.
@@ -269,8 +288,9 @@ export function measurementLabel(
       // Use the slope-adjusted true area so the PDF label matches the ledger's
       // Area column (both reflect Depth/Slope from the area popup).
       const trueArea = (m.value || 0) * quantityFactor(m);
-      const areaStr = areaUnitOverride && !m.dispAreaUnit
-        ? formatAreaWithUnit(trueArea, m.unit || 'm²', areaUnitOverride)
+      const areaPick = usableAreaUnit(areaUnitOverride, system);
+      const areaStr = areaPick && !m.dispAreaUnit
+        ? formatAreaWithUnit(trueArea, m.unit || 'm²', areaPick)
         : fmt(trueArea, m.unit || 'm²');
       // Area only on the sheet (user rule, OE-DELIVERY 2026-11-12-fsftm-ui u25);
       // the perimeter is still there through the Caption option (P).
@@ -315,7 +335,7 @@ export function captionValueText(
   const fmt = (v: number, u: string) =>
     formatWithDisplayUnit(v, u, scale, system, m.dispUnit, m.dispAreaUnit, imperialDenominator);
   const fmtArea = (v: number) =>
-    areaUnitOverride && !m.dispAreaUnit ? formatAreaWithUnit(v, 'm²', areaUnitOverride) : fmt(v, 'm²');
+    usableAreaUnit(areaUnitOverride, system) && !m.dispAreaUnit ? formatAreaWithUnit(v, 'm²', usableAreaUnit(areaUnitOverride, system)!) : fmt(v, 'm²');
   const caps = (m.captions ?? []) as CaptionKey[];
   const out: string[] = [];
   const linear = m.type !== 'area' && m.type !== 'volume' && m.type !== 'count';
@@ -381,7 +401,8 @@ export function formatMarkupQuantity(
   areaUnitOverride?: string,
 ): string {
   if (kind === 'area') {
-    if (areaUnitOverride && !m.dispAreaUnit) return formatAreaWithUnit(metricValue, 'm²', areaUnitOverride);
+    const areaPick = usableAreaUnit(areaUnitOverride, system);
+    if (areaPick && !m.dispAreaUnit) return formatAreaWithUnit(metricValue, 'm²', areaPick);
     return formatWithDisplayUnit(metricValue, 'm²', scale, system, m.dispUnit, m.dispAreaUnit);
   }
   return formatWithDisplayUnit(metricValue, kind === 'length' ? 'm' : 'm³', scale, system, m.dispUnit, m.dispAreaUnit);
