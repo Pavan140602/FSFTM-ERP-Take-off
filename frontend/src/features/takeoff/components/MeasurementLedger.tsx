@@ -28,7 +28,6 @@ import {
   emptyFilter,
   filterMeasurements,
   groupSubtotals,
-  ledgerToCsv,
   sortMeasurements,
   typeGrandTotals,
   uniqueFilterOptions,
@@ -76,6 +75,9 @@ export interface MeasurementLedgerProps {
   onToggleSelect?: (id: string) => void;
   /** Toggle select-all / clear over the currently filtered rows. */
   onToggleSelectAll?: () => void;
+  /** Replace the whole selection (Excel-style list selection: a plain click
+   *  selects one row, Shift+click the run from the last row clicked). */
+  onSetSelection?: (ids: string[]) => void;
   /** Per-measurement "Add to BOQ" action. When provided, a trailing
    *  action column appears on measurable rows (distance / polyline /
    *  area / volume / count) so a calibrated measurement can be pushed
@@ -276,6 +278,7 @@ export function MeasurementLedger({
   selectedIds,
   onToggleSelect,
   onToggleSelectAll,
+  onSetSelection,
   onAddToBoq,
   onAddAllToBoq,
   onCreateRfi,
@@ -299,6 +302,25 @@ export function MeasurementLedger({
    *  listed (OE-DELIVERY 2026-11-07-multi-select). A plain click opens the
    *  markup as before. */
   const handleRowClickEvent = (e: React.MouseEvent, m: Measurement) => {
+    // Excel-style (user request 2026-12-01): Shift+click selects exactly the
+    // run from the last row clicked to this one (Ctrl+Shift adds the run to
+    // the selection); a plain click selects just this row.
+    if (onSetSelection && e.shiftKey) {
+      e.preventDefault();
+      window.getSelection?.()?.removeAllRanges();
+      const order = rowsByGroup.flatMap(([, gr]) => gr.map((r) => r.measurement.id));
+      const from = anchorRef.current ?? selectedMeasurementId ?? null;
+      const a = from ? order.indexOf(from) : -1;
+      const b = order.indexOf(m.id);
+      if (b >= 0) {
+        const [lo, hi] = a >= 0 ? (a < b ? [a, b] : [b, a]) : [b, b];
+        const run = order.slice(lo, hi + 1);
+        const keep = e.ctrlKey || e.metaKey ? [...(selectedIds ?? [])].filter((id) => !run.includes(id)) : [];
+        onSetSelection([...keep, ...run]);
+        if (!anchorRef.current) anchorRef.current = m.id;
+        return;
+      }
+    }
     if (onToggleSelect && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
       e.preventDefault();
       // The row picked with a plain click stays in the selection when Ctrl
@@ -325,6 +347,7 @@ export function MeasurementLedger({
       }
     }
     anchorRef.current = m.id;
+    onSetSelection?.([m.id]);
     onRowClick?.(m);
   };
   /** Check if a built-in column key is visible. */
@@ -340,13 +363,86 @@ export function MeasurementLedger({
   const [showFilters, setShowFilters] = useState(false);
   /** New custom-column name draft (null = the add-column input is hidden). */
   const [newColumnDraft, setNewColumnDraft] = useState<string | null>(null);
+  /** Text filter: rows whose chosen column (or any column) contains it. */
+  const [textFilter, setTextFilter] = useState('');
+  const [textFilterCol, setTextFilterCol] = useState<string>('all');
+  /** CSV export: the column picker (null = closed) and its ticked columns. */
+  const [csvCols, setCsvCols] = useState<Set<string> | null>(null);
+
+  /** Every column shown at the bottom, in order: built-in ones not hidden,
+   *  then the user's own columns. */
+  const listColumns = useMemo(
+    () => [
+      ...COLUMNS.filter((c) => !hiddenColumns?.has(c.key)).map((c) => ({ key: c.key as string, label: t(c.i18nKey, { defaultValue: c.fallback }) })),
+      ...customColumns.map((name) => ({ key: `custom:${name}`, label: name })),
+    ],
+    [hiddenColumns, customColumns, t],
+  );
+
+  /** A row's quantity cells as the list shows them (Length, Unit, Area). */
+  const quantityCells = (m: Measurement): { length: string; unit: string; area: string } => {
+    const signed = effectiveQuantity(m);
+    const disp = convertQuantity(signed, effectiveUnit(m) || '', measurementSystem);
+    if (formatQuantityCell && m.type !== 'count' && !ANNOTATION_KINDS.has(m.type)) {
+      const sign = signed < 0 ? '-' : '';
+      const fmt = (kind: 'length' | 'area' | 'volume', v: number) => {
+        const r = formatQuantityCell(m, kind, Math.abs(v));
+        return { num: sign && Math.abs(v) > 0 ? `${sign}${r.num}` : r.num, unit: r.unit };
+      };
+      const trueArea = (m.value || 0) * quantityFactor(m);
+      if (m.type === 'area' || m.type === 'rectangle') {
+        const a = fmt('area', signed < 0 ? -trueArea : trueArea);
+        return { length: a.num, unit: a.unit, area: `${a.num} ${a.unit}` };
+      }
+      if (m.type === 'volume') {
+        const v = fmt('volume', signed);
+        return { length: v.num, unit: v.unit, area: '' };
+      }
+      if (isWallMeasurement(m)) {
+        const l = fmt('length', m.value || 0);
+        const a = fmt('area', signed);
+        return { length: l.num, unit: l.unit, area: `${a.num} ${a.unit}` };
+      }
+      const l = fmt('length', signed);
+      return { length: l.num, unit: l.unit, area: '' };
+    }
+    if (m.type === 'count') return { length: formatCountQuantity(disp.value), unit: disp.unit, area: '' };
+    return { length: formatQuantity(disp.value), unit: disp.unit, area: '' };
+  };
+
+  /** The text of one cell, as listed (used by the text filter and the CSV). */
+  const cellText = (m: Measurement, key: string, ordinal?: number): string => {
+    if (key.startsWith('custom:')) return m.customFields?.[key.slice(7)] ?? '';
+    switch (key) {
+      case 'ordinal': return ordinal != null ? String(ordinal) : '';
+      case 'type': return m.isDeduction ? `${m.type} (deduction)` : m.type;
+      case 'subject': return m.customFields?.Subject ?? '';
+      case 'label': return m.annotation ?? '';
+      case 'material': return m.customFields?.Material ?? '';
+      case 'length': return quantityCells(m).length;
+      case 'qty': return String(m.multiplier ?? 1);
+      case 'area': return quantityCells(m).area;
+      case 'slope': return m.slopeFactor != null && m.slopeFactor > 1 ? slopeDisplayText(m.slopeFactor, m.slopeText) : '';
+      case 'unit': return quantityCells(m).unit;
+      case 'page': return shortPageLabel(pageLabels?.[m.page - 1], `p.${m.page}`);
+      case 'author': return m.author ?? '';
+      case 'date': return m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '';
+      case 'group': return displayGroupName(m.group || 'General');
+      default: return '';
+    }
+  };
 
   const options = useMemo(() => uniqueFilterOptions(measurements), [measurements]);
 
-  const filtered = useMemo(
-() => filterMeasurements(measurements, filter),
-[measurements, filter],
-  );
+  const filtered = useMemo(() => {
+    const base = filterMeasurements(measurements, filter);
+    const q = textFilter.trim().toLowerCase();
+    if (!q) return base;
+    const keys = textFilterCol === 'all' ? listColumns.map((c) => c.key).filter((k) => k !== 'ordinal') : [textFilterCol];
+    return base.filter((m) => keys.some((k) => cellText(m, k).toLowerCase().includes(q)));
+    // cellText reads the props it formats with; the list re-renders with them.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [measurements, filter, textFilter, textFilterCol, listColumns, pageLabels, formatQuantityCell, measurementSystem]);
 
   const sorted = useMemo(
 () => sortMeasurements(filtered, sortCol, sortDir),
@@ -422,21 +518,35 @@ else next.add(value);
 return next;
   };
 
-  const clearFilters = () =>
-setFilter({ groups: new Set(), types: new Set(), pages: new Set() });
+  const clearFilters = () => {
+    setFilter({ groups: new Set(), types: new Set(), pages: new Set() });
+    setTextFilter('');
+  };
 
   const hasFilters =
-filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0;
+filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || textFilter.trim() !== '';
 
-  const handleExport = () => {
-const csv = ledgerToCsv(sorted, measurementSystem);
-const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
-const url = URL.createObjectURL(blob);
-const link = document.createElement('a');
-link.href = url;
-link.download = `takeoff-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
-link.click();
-URL.revokeObjectURL(url);
+  /** CSV of the listed (filtered, sorted) rows with the chosen columns, in
+   *  the list's order and wording. */
+  const handleExport = (keys: string[]) => {
+    const cols = listColumns.filter((c) => keys.includes(c.key));
+    if (cols.length === 0) return;
+    const esc = (v: string) => {
+      // A cell starting with = + @ would run as a formula in a spreadsheet.
+      const safe = /^[=+@\t\r]/.test(v) ? `'${v}` : v;
+      return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+    };
+    const lines = [cols.map((c) => esc(c.label)).join(',')];
+    rows.forEach(({ ordinal, measurement }) => {
+      lines.push(cols.map((c) => esc(cellText(measurement, c.key, ordinal))).join(','));
+    });
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `takeoff-markups-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -453,6 +563,33 @@ URL.revokeObjectURL(url);
     </p>
     {headerExtra}
     <div className="flex items-center gap-1">
+      {/* Filter by any column (Label, Subject, ...), user request 2026-12-01. */}
+      <div className="flex items-center rounded border border-border bg-surface-primary" data-testid="ledger-text-filter">
+        <select
+          value={textFilterCol}
+          onChange={(e) => setTextFilterCol(e.target.value)}
+          className="max-w-[92px] bg-transparent px-1 py-0.5 text-[10px] text-content-secondary focus:outline-none"
+          title="Column to filter on"
+          data-testid="ledger-text-filter-column"
+        >
+          <option value="all">All columns</option>
+          {listColumns.filter((c) => c.key !== 'ordinal').map((c) => (
+            <option key={c.key} value={c.key}>{c.label}</option>
+          ))}
+        </select>
+        <input
+          value={textFilter}
+          onChange={(e) => setTextFilter(e.target.value)}
+          placeholder="Filter..."
+          className="w-24 border-l border-border bg-transparent px-1.5 py-0.5 text-[10px] text-content-primary focus:outline-none"
+          data-testid="ledger-text-filter-input"
+        />
+        {textFilter && (
+          <button type="button" onClick={() => setTextFilter('')} className="px-1 text-content-tertiary hover:text-content-primary" aria-label="Clear the text filter">
+            <X size={10} />
+          </button>
+        )}
+      </div>
       <button
         type="button"
         onClick={() => setShowFilters((v) => !v)}
@@ -493,24 +630,25 @@ URL.revokeObjectURL(url);
             onBlur={() => setNewColumnDraft(null)}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
-                const name = newColumnDraft.trim();
-                if (name && !customColumns.includes(name)) onAddCustomColumn(name);
+                // Several columns at once: "Cost code, Phase, Notes".
+                const names = [...new Set(newColumnDraft.split(',').map((x) => x.trim()).filter(Boolean))];
+                for (const name of names) if (!customColumns.includes(name)) onAddCustomColumn(name);
                 setNewColumnDraft(null);
               } else if (e.key === 'Escape') {
                 setNewColumnDraft(null);
               }
             }}
-            placeholder={t('takeoff_viewer.ledger_column_name', {
-              defaultValue: 'Column name…',
+            placeholder={t('takeoff_viewer.ledger_column_names', {
+              defaultValue: 'Names, comma separated…',
             })}
             data-testid="ledger-add-column-input"
-            className="w-28 rounded-sm border border-oe-blue bg-surface-elevated px-1.5 py-1 text-[10px] text-content-primary focus:outline-none"
+            className="w-40 rounded-sm border border-oe-blue bg-surface-elevated px-1.5 py-1 text-[10px] text-content-primary focus:outline-none"
           />
         )
       )}
       <button
         type="button"
-        onClick={handleExport}
+        onClick={() => setCsvCols(new Set(listColumns.map((c) => c.key)))}
         disabled={rows.length === 0}
         className="flex items-center gap-1 px-1.5 py-1 rounded text-[10px] hover:bg-surface-secondary text-content-tertiary disabled:opacity-40 disabled:pointer-events-none transition-colors"
         title={t('takeoff_viewer.export_filtered_csv', {
@@ -588,6 +726,58 @@ URL.revokeObjectURL(url);
           {t('takeoff_viewer.clear_filters', { defaultValue: 'Clear filters' })}
         </button>
       )}
+    </div>
+  )}
+
+  {csvCols && (
+    <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30" onMouseDown={() => setCsvCols(null)}>
+      <div
+        className="w-[300px] rounded-lg border border-border bg-surface-elevated p-3 shadow-2xl"
+        onMouseDown={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-label="Export to CSV"
+        data-testid="ledger-csv-dialog"
+      >
+        <p className="text-xs font-semibold text-content-primary">Export to CSV</p>
+        <p className="mb-2 text-[10px] text-content-tertiary">
+          Columns to export ({rows.length} row{rows.length === 1 ? '' : 's'}, as listed):
+        </p>
+        <div className="mb-2 flex gap-2 text-[10px]">
+          <button type="button" className="text-oe-blue hover:underline" onClick={() => setCsvCols(new Set(listColumns.map((c) => c.key)))}>All</button>
+          <button type="button" className="text-oe-blue hover:underline" onClick={() => setCsvCols(new Set())}>None</button>
+        </div>
+        <div className="max-h-60 space-y-0.5 overflow-y-auto">
+          {listColumns.map((c) => (
+            <label key={c.key} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-[11px] text-content-primary hover:bg-surface-secondary">
+              <input
+                type="checkbox"
+                checked={csvCols.has(c.key)}
+                onChange={() => setCsvCols((prev) => {
+                  const next = new Set(prev ?? []);
+                  if (next.has(c.key)) next.delete(c.key);
+                  else next.add(c.key);
+                  return next;
+                })}
+                className="accent-oe-blue"
+                data-testid={`ledger-csv-col-${c.key}`}
+              />
+              {c.label}
+            </label>
+          ))}
+        </div>
+        <div className="mt-3 flex justify-end gap-2">
+          <button type="button" onClick={() => setCsvCols(null)} className="rounded border border-border px-3 py-1 text-[11px] text-content-secondary hover:bg-surface-secondary">Cancel</button>
+          <button
+            type="button"
+            disabled={csvCols.size === 0}
+            onClick={() => { handleExport(listColumns.map((c) => c.key).filter((k) => csvCols.has(k))); setCsvCols(null); }}
+            className="rounded bg-oe-blue px-3 py-1 text-[11px] font-semibold text-white hover:bg-oe-blue-dark disabled:opacity-40"
+            data-testid="ledger-csv-export"
+          >
+            Export
+          </button>
+        </div>
+      </div>
     </div>
   )}
 
@@ -890,7 +1080,8 @@ function GroupRows({
   return (
 <>
   {groupRows.map(({ ordinal, measurement }) => {
-    const selected = selectedId === measurement.id;
+    const primary = selectedId === measurement.id;
+    const selected = primary || Boolean(selectedIds?.has(measurement.id));
     // Reported (effective) quantity: folds slope / wastage / typical-
     // multiplier and the opening-deduction sign, so the row reconciles with
     // the net subtotal below and matches the export.
@@ -923,6 +1114,7 @@ function GroupRows({
     return (
       <tr
         key={measurement.id}
+        onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
         onClick={(e) => (onRowClickEvent ? onRowClickEvent(e, measurement) : onRowClick?.(measurement))}
         onContextMenu={onRowContextMenu ? (e) => { e.preventDefault(); onRowContextMenu(e, measurement); } : undefined}
         onKeyDown={(e) => {
@@ -937,7 +1129,11 @@ function GroupRows({
         className={clsx(
           'border-b border-border-light cursor-pointer transition-colors',
           'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40 focus-visible:ring-inset',
-          selected ? 'bg-oe-blue/10' : 'hover:bg-surface-secondary/60',
+          // Selected rows stand out: a solid tint and a blue bar on the left
+          // (the row last clicked a little stronger).
+          selected
+            ? clsx('text-content-primary shadow-[inset_3px_0_0_0_#2563EB]', primary ? 'bg-oe-blue/25' : 'bg-oe-blue/15')
+            : 'hover:bg-surface-secondary/60',
         )}
         data-testid="ledger-row"
         data-measurement-id={measurement.id}

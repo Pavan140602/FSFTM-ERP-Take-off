@@ -69,3 +69,68 @@ describe('Markups list: multi-select', () => {
     expect(screen.getByTestId('sel').textContent).toBe('m01,m02,m03,m04,m05,m06,m07,m08,m09,m10');
   });
 });
+
+function ExcelHarness() {
+  const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <>
+      <MeasurementLedger
+        measurements={ms}
+        groupColorMap={{ Columns: '#16A34A' }}
+        selectedIds={sel}
+        onToggleSelect={(id) =>
+          setSel((prev) => {
+            const next = new Set(prev);
+            if (next.has(id)) next.delete(id);
+            else next.add(id);
+            return next;
+          })
+        }
+        onToggleSelectAll={() => {}}
+        onSetSelection={(ids) => setSel(new Set(ids))}
+      />
+      <output data-testid="sel">{[...sel].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join(',')}</output>
+    </>
+  );
+}
+
+describe('Markups list: Excel-style selection, filter and CSV columns', () => {
+  it('a plain click selects one row; Shift+click selects exactly the run', () => {
+    render(<ExcelHarness />);
+    const r = rowsOf();
+    fireEvent.click(r[0]!, { ctrlKey: true });
+    fireEvent.click(r[6]!, { ctrlKey: true });
+    fireEvent.click(r[1]!);
+    expect(screen.getByTestId('sel').textContent).toBe('m02');
+    fireEvent.click(r[4]!, { shiftKey: true });
+    expect(screen.getByTestId('sel').textContent).toBe('m02,m03,m04,m05');
+    fireEvent.click(r[2]!, { shiftKey: true });
+    expect(screen.getByTestId('sel').textContent).toBe('m02,m03');
+  });
+
+  it('every selected row is highlighted', () => {
+    render(<ExcelHarness />);
+    const r = rowsOf();
+    fireEvent.click(r[0]!);
+    fireEvent.click(r[2]!, { shiftKey: true });
+    const on = rowsOf().filter((row) => row.getAttribute('aria-selected') === 'true').length;
+    expect(on).toBe(3);
+  });
+
+  it('filters the list on a chosen column', () => {
+    render(<ExcelHarness />);
+    fireEvent.change(screen.getByTestId('ledger-text-filter-column'), { target: { value: 'label' } });
+    fireEvent.change(screen.getByTestId('ledger-text-filter-input'), { target: { value: 'Column 1' } });
+    // Labels are "Column 01" .. "Column 12": only 10, 11 and 12 contain "Column 1".
+    expect(rowsOf().map((row) => row.getAttribute('data-measurement-id'))).toEqual(['m10', 'm11', 'm12']);
+  });
+
+  it('CSV export first asks which columns, all ticked by default', () => {
+    render(<ExcelHarness />);
+    fireEvent.click(screen.getByTestId('ledger-export-csv'));
+    const dlg = screen.getByTestId('ledger-csv-dialog');
+    const boxes = dlg.querySelectorAll('input[type="checkbox"]');
+    expect(boxes.length).toBeGreaterThan(5);
+    expect([...boxes].every((b) => (b as HTMLInputElement).checked)).toBe(true);
+  });
+});

@@ -25409,6 +25409,11 @@ export default function TakeoffViewerModule({
                     selectedIds={selectedLedgerIds}
                     onToggleSelect={toggleLedgerSelect}
                     onToggleSelectAll={toggleLedgerSelectAll}
+                    onSetSelection={(ids) => {
+                      // Excel-style list selection: exactly these rows.
+                      setSelectedLedgerIds(new Set(ids));
+                      if (ids.length > 0) setSelectedMeasurementId(ids[ids.length - 1]!);
+                    }}
                     onAddToBoq={handleLedgerAddToBoq}
                     onCreateRfi={openRfiForMeasurement}
                     customColumns={customColumns}
