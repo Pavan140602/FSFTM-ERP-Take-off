@@ -566,17 +566,20 @@ import {
 
 const ADD_POINT_TYPES = new Set(['area', 'volume', 'perimeter', 'polygon', 'cloud', 'cloudPlus', 'polygonCutout']);
 
-/** The name line a markup prints on the sheet (and in an exported PDF).
- *  `labelText` is its Label; `name` is what is printed: the Label, with the
- *  Subject in front when the user ticked "Subject" in the Caption pick list
- *  ("Subject" alone shows just the Subject). An auto markup reads as its
- *  profile. */
-function sheetNameOf(m: Measurement): { name: string; labelText: string } {
+/** The text lines a markup prints on the sheet (and in an exported PDF),
+ *  top to bottom: `name`, then `second` (when not null), then the value.
+ *  `labelText` is the markup's Label. Normally the first line is the Label
+ *  and the second slot is left to the Material field. With "Subject" ticked
+ *  in the Caption pick list the caption stacks Subject / Label / dimension,
+ *  one per line ("Subject" alone: Subject / dimension). An auto markup reads
+ *  as its profile. */
+function sheetNameOf(m: Measurement): { name: string; labelText: string; second: string | null } {
   const labelText = m.auto ? displayDesignation(m.annotation?.trim() || m.auto.des) : (m.annotation?.trim() || '');
-  if (m.auto || !m.captions?.includes('subject')) return { name: labelText, labelText };
+  if (m.auto || !m.captions?.includes('subject')) return { name: labelText, labelText, second: null };
   const subject = m.customFields?.Subject?.trim() || '';
-  const parts = [subject, m.captions.includes('label') ? labelText : ''].filter(Boolean);
-  return { name: parts.join(' '), labelText };
+  const showLabel = m.captions.includes('label');
+  if (!subject) return { name: showLabel ? labelText : '', labelText, second: '' };
+  return { name: subject, labelText, second: showLabel ? labelText : '' };
 }
 
 function pointInRing(x: number, y: number, ring: { x: number; y: number }[]): boolean {
@@ -8384,8 +8387,9 @@ export default function TakeoffViewerModule({
       // The sheet shows the markup's Label. Subject is the comment / category
       // field; it joins the name line only when the user ticks "Subject" in
       // the Caption pick list.
-      const { name, labelText } = sheetNameOf(m);
-      const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
+      const { name, labelText, second } = sheetNameOf(m);
+      // Line 2: the Label under the Subject (Subject ticked), else Material.
+      const material = second ?? (m.auto ? '' : (m.customFields?.Material?.trim() || ''));
       const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
       // An opening deduction reads as a subtraction.
       const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
@@ -8397,7 +8401,7 @@ export default function TakeoffViewerModule({
       // Values / Colours dimension switches are off (update 23).
       const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
       // A tool's Label is also kept as the Material field; don't print it twice.
-      const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
+      const showMaterial = second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
       const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
       // Label rotation: for linear measurements (distance, polyline), rotate
       // the pill to match the line direction — horizontal line → horizontal
@@ -8491,7 +8495,9 @@ export default function TakeoffViewerModule({
       const fsftm = labelStyle === 'fsftm';
       const zs = fsftm ? zoom : 1;
       const fsName = (m.labelTextSize ?? labelTextSize) * dpr * zs;
-      const fsMat = (m.labelMaterialSize ?? labelMaterialSize) * dpr * zs;
+      // Line 2 carrying the Label (under the Subject) reads like a name line.
+      const labelOnLine2 = second !== null;
+      const fsMat = (labelOnLine2 ? m.labelTextSize ?? labelTextSize : m.labelMaterialSize ?? labelMaterialSize) * dpr * zs;
       const fsDim = (m.labelDimSize ?? labelDimSize) * dpr * zs;
       const gap = (fsftm ? 1 : 4) * dpr * zs;
       const lift = 2 * dpr * zs; // stack bottom sits tight above the line (no floating gap)
@@ -8499,7 +8505,7 @@ export default function TakeoffViewerModule({
       const padY = (fsftm ? 0 : 4) * dpr * zs;
       const fontFamily = m.labelFont ? `"${m.labelFont}", Arial, Helvetica, sans-serif` : fsftm ? labelFontCss : 'sans-serif';
       const weight = fsftm ? fontPrefix(m, labelBold, labelItalic) : fontPrefix(m, true, false);
-      const matStyle = m.labelItalic ? 'italic ' : '';
+      const matStyle = labelOnLine2 ? weight : m.labelItalic ? 'italic ' : '';
       const underline = (text: string, x: number, y: number, fs: number) => {
         if (!m.labelUnderline) return;
         const w = ctx.measureText(text).width;
@@ -8561,7 +8567,7 @@ export default function TakeoffViewerModule({
       // to the markup's own colour.
       const markupColor = resolveMeasurementColor(m, groupColorMap);
       const colName = m.labelNameColor ?? (fsftm ? markupColor : labelNameColor);
-      const colMat = m.labelMaterialColor ?? (fsftm ? markupColor : labelMaterialColor);
+      const colMat = labelOnLine2 ? colName : m.labelMaterialColor ?? (fsftm ? markupColor : labelMaterialColor);
       const colDim = m.labelDimColor ?? (fsftm ? markupColor : labelDimColor);
       let ty = by + padY;
       if (showName) {
@@ -16468,13 +16474,13 @@ export default function TakeoffViewerModule({
     } else if (m.type === 'angle' && P.length === 3) at = { x: P[0]!.x + 40, y: P[0]!.y };
     else if (m.type === 'arc') at = fsftmLabelAnchor(m);
     if (!at) return undefined;
-    const { name, labelText } = sheetNameOf(m); // as on the sheet: Label, plus Subject when ticked in Caption
-    const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
+    const { name, labelText, second } = sheetNameOf(m); // as on the sheet: Subject / Label / dimension when Subject is ticked
+    const material = second ?? (m.auto ? '' : (m.customFields?.Material?.trim() || ''));
     const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
     const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
     const parts = labelParts(m.labelMode);
     const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
-    const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
+    const showMaterial = second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
     const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
     if (!showName && !showMaterial && !showValue) return undefined;
     let angle = 0;
@@ -16509,7 +16515,7 @@ export default function TakeoffViewerModule({
     }
     const fsftm = labelStyle === 'fsftm';
     const fsName = m.labelTextSize ?? labelTextSize;
-    const fsMat = m.labelMaterialSize ?? labelMaterialSize;
+    const fsMat = second !== null ? m.labelTextSize ?? labelTextSize : m.labelMaterialSize ?? labelMaterialSize;
     const fsDim = m.labelDimSize ?? labelDimSize;
     const gap = fsftm ? 1 : 4;
     const lift = 2;
@@ -16526,7 +16532,7 @@ export default function TakeoffViewerModule({
     const off = lift + boxH / 2;
     const center = { x: at.x - Math.sin(angle) * off, y: at.y - Math.cos(angle) * off };
     const colName = m.labelNameColor ?? (fsftm ? markupColor : labelNameColor);
-    const colMat = m.labelMaterialColor ?? (fsftm ? markupColor : labelMaterialColor);
+    const colMat = second !== null ? colName : m.labelMaterialColor ?? (fsftm ? markupColor : labelMaterialColor);
     const colDim = m.labelDimColor ?? (fsftm ? markupColor : labelDimColor);
     const lines: pdfPages.CaptionLine[] = [];
     let ty = -boxH / 2 + padY;
@@ -16537,7 +16543,9 @@ export default function TakeoffViewerModule({
     }
     if (showMaterial) {
       ty += fsMat;
-      lines.push({ text: material, size: fsMat, color: colMat, bold: false, italic: !!m.labelItalic, underline: !!m.labelUnderline, y: ty });
+      lines.push(second !== null
+        ? { text: material, size: fsMat, color: colMat, ...wf, underline: !!m.labelUnderline, y: ty }
+        : { text: material, size: fsMat, color: colMat, bold: false, italic: !!m.labelItalic, underline: !!m.labelUnderline, y: ty });
       ty += lineHMat - fsMat + gap;
     }
     if (showValue) {
