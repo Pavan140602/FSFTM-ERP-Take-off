@@ -526,7 +526,8 @@ async function hideEmbeddedMarkupLayer(doc: PDFDocumentProxy): Promise<void> {
 
 /** Shapes that get the "+" add-point handles on their edges: closed shapes
  *  (area tool and friends). Lines and polylines do not show them; extend a
- *  line with Resume markup instead (user request, OE-DELIVERY 2026-11-26-fsftm-pdf). */
+ *  line with Resume markup instead (user request, OE-DELIVERY 2026-11-26-fsftm-pdf).
+ *  Hidden until the user turns on right-click > Add points for the markup. */
 import { createPortal } from 'react-dom';
 import { retainPdf, releasePdf as releasePooledPdf } from './data/pdf-doc-pool';
 import { useSharedState, getShared, setShared, clearShared } from './data/shared-state';
@@ -5091,6 +5092,22 @@ export default function TakeoffViewerModule({
 
   // Selected measurement (drives the right-side Properties panel).
   const [selectedMeasurementId, setSelectedMeasurementId] = useState<string | null>(null);
+  /** "+" add-point handles on a shape's edges: hidden normally. The user
+   *  turns them on for one markup (right-click > Add points) to put extra
+   *  points exactly where needed. Id of that markup, or null. */
+  const [addPointsFor, setAddPointsFor] = useState<string | null>(null);
+  const addPointsForRef = useRef<string | null>(null);
+  addPointsForRef.current = addPointsFor;
+  useEffect(() => {
+    // Picking another markup (or none) ends Add points.
+    if (addPointsFor && selectedMeasurementId !== addPointsFor) setAddPointsFor(null);
+  }, [selectedMeasurementId, addPointsFor]);
+  useEffect(() => {
+    if (!addPointsFor) return;
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAddPointsFor(null); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [addPointsFor]);
   /** Whether the area popup should be visible. */
   const showAreaPopup = !areaPopupDismissed && (activeTool === 'area' || activeTool === 'volume' || (() => {
     const m = measurements.find((x) => x.id === selectedMeasurementId);
@@ -10088,8 +10105,9 @@ export default function TakeoffViewerModule({
           ctx.setLineDash([]);
         }
 
-        // Midpoint "+" add-vertex handles (variable-vertex types only).
-        if (supportsVariableVertices(selected.type) && ADD_POINT_TYPES.has(selected.type) && pts.length >= 2 && !preview) {
+        // Midpoint "+" add-vertex handles (variable-vertex types only), shown
+        // only while the user has Add points on for this markup.
+        if (supportsVariableVertices(selected.type) && ADD_POINT_TYPES.has(selected.type) && addPointsFor === selected.id && pts.length >= 2 && !preview) {
           const closed = selected.type === 'area' || selected.type === 'volume' || selected.type === 'cloud';
           const segCount = closed ? pts.length : pts.length - 1;
           ctx.strokeStyle = accent;
@@ -10405,7 +10423,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive]);
+  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -13210,7 +13228,7 @@ export default function TakeoffViewerModule({
             moved: false,
             lastPoints: [...m.points],
           };
-        } else if (hit.kind === 'edge' && supportsVariableVertices(m.type) && ADD_POINT_TYPES.has(m.type)) {
+        } else if (hit.kind === 'edge' && supportsVariableVertices(m.type) && ADD_POINT_TYPES.has(m.type) && addPointsForRef.current === m.id) {
           // Insert a vertex at the segment midpoint and immediately drag it.
           const grown = insertVertexAt(m.points, hit.index);
           const newIndex = hit.index + 1;
@@ -13707,7 +13725,9 @@ export default function TakeoffViewerModule({
         if (foundId) {
           const fm = onPage.find((x) => x.id === foundId);
           const fh = fm ? hitTest(pt, fm, z, fm.id === selectedMeasurementIdRef.current) : null;
-          cur = fm?.locked ? null : fh && (fh.kind === 'vertex' || fh.kind === 'edge' || fh.kind === 'text-resize') ? 'crosshair' : 'move';
+          // An edge only adds a point while Add points is on for this markup.
+          const edgeAdds = !!fh && fh.kind === 'edge' && addPointsForRef.current === fm?.id;
+          cur = fm?.locked ? null : fh && (fh.kind === 'vertex' || edgeAdds || fh.kind === 'text-resize') ? 'crosshair' : 'move';
         }
         setSelectHoverCursor((prev) => (prev === cur ? prev : cur));
         if (foundId) {
@@ -28085,6 +28105,35 @@ export default function TakeoffViewerModule({
                 >
                   <Spline size={13} />
                   <span className="flex-1">Resume markup</span>
+                </button>
+              );
+            })()}
+            {(() => {
+              // Add points: show the "+" handles on this shape's edges so the
+              // user can add points where needed (hidden the rest of the time).
+              const pm = measurements.find((x) => x.id === contextMenu.measurementId);
+              if (!pm || pm.locked || pm.flattened || !supportsVariableVertices(pm.type) || !ADD_POINT_TYPES.has(pm.type)) return null;
+              const on = addPointsFor === pm.id;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setContextMenu(null);
+                    if (on) {
+                      setAddPointsFor(null);
+                      return;
+                    }
+                    if (activeToolRef.current !== 'select') selectTool('select');
+                    setSelectedMeasurementId(pm.id);
+                    setAddPointsFor(pm.id);
+                    addToast({ type: 'info', title: 'Add points', message: 'Click a + on any edge to add a point there, then drag it into place. Esc or clicking another markup ends Add points.' });
+                  }}
+                  className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors"
+                  role="menuitem"
+                  data-testid="context-add-points"
+                >
+                  <Plus size={13} />
+                  <span className="flex-1">{on ? 'Stop adding points' : 'Add points'}</span>
                 </button>
               );
             })()}

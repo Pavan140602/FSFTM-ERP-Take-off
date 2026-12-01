@@ -910,6 +910,27 @@ const check = (name, ok, detail = '') => {
       const afterArea = await pressedTool();
       check('Area: finishing the area goes back to Select', !!area && afterArea === 'select', `area ${area ? 'drawn' : 'missing'}, tool ${afterArea || 'none'}`);
       if (area) {
+        // "+" add-point handles are off normally; right-click > Add points turns them on.
+        await tap(0.15, 0.18); // select the area
+        await tap(0.15, 0.08); // click the middle of its top edge
+        const plain = (await allMarks()).find((m) => m.id === area.id);
+        check('Add points is off by default: clicking an edge adds no point', !!plain && plain.points.length === 4, `${plain?.points.length ?? 0} points`);
+        {
+          const [x, y] = at(0.15, 0.18);
+          await pg.mouse.click(x, y, { button: 'right' });
+          await pg.waitForTimeout(300);
+        }
+        const addItem = pg.locator('[data-testid="context-add-points"]');
+        if (await addItem.count()) {
+          await addItem.first().click();
+          await pg.waitForTimeout(300);
+          await tap(0.15, 0.08);
+          await pg.waitForTimeout(300);
+          const grown = (await allMarks()).find((m) => m.id === area.id);
+          check('right-click > Add points: clicking an edge adds a point there', !!grown && grown.points.length === 5, `${grown?.points.length ?? 0} points`);
+          await pg.keyboard.press('Escape');
+          await pg.waitForTimeout(200);
+        } else check('right-click > Add points: clicking an edge adds a point there', false, 'no Add points item in the right-click menu');
         await tap(0.15, 0.18); // select the area
         const cut = pg.locator('[data-strip-tool="polygonCutout"]').first();
         if (await cut.count()) {
