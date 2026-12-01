@@ -582,6 +582,12 @@ function sheetNameOf(m: Measurement): { name: string; labelText: string; second:
   return { name: subject, labelText, second: showLabel ? labelText : '' };
 }
 
+/** Multiply's live direction as words: "Up-right (45°)", or "37°". */
+function multiplyDirName(deg: number): string {
+  const names: Record<number, string> = { 0: 'Right', 45: 'Up-right', 90: 'Up', 135: 'Up-left', 180: 'Left', 225: 'Down-left', 270: 'Down', 315: 'Down-right' };
+  return names[deg] ? `${names[deg]} (${deg}°)` : `${deg}°`;
+}
+
 function pointInRing(x: number, y: number, ring: { x: number; y: number }[]): boolean {
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
@@ -4802,11 +4808,20 @@ export default function TakeoffViewerModule({
    *  mouse at the set spacing (e.g. 2'-0" o.c.); a click places them. */
   const [multiplyTrack, setMultiplyTrack] = useState(true);
   const multiplyTrackRef = useRef(false);
-  const trackPlanRef = useRef<{ dir: Point; copies: number } | null>(null);
+  const trackPlanRef = useRef<{ dir: Point; copies: number; distPdf?: number } | null>(null);
   const trackMultiplyRef = useRef<(pt: Point) => void>(() => {});
   const multiplyConfirmRef = useRef<() => void>(() => {});
   const multiplyCopiesRef = useRef(multiplyCopies);
   multiplyCopiesRef.current = multiplyCopies;
+  /** Track with mouse: the copy count follows how far the mouse moves (at the
+   *  set spacing) and shows live in the dialog. Typing a quantity turns this
+   *  off: that many copies, the mouse then only sets the direction. */
+  const [multiplyAutoCopies, setMultiplyAutoCopies] = useState(true);
+  const multiplyAutoCopiesRef = useRef(true);
+  multiplyAutoCopiesRef.current = multiplyAutoCopies;
+  /** Live direction of the tracked copies (degrees, counter-clockwise from
+   *  right, as on the sheet); null until the mouse has set one. */
+  const [multiplyTrackAngle, setMultiplyTrackAngle] = useState<number | null>(null);
   const multiplyDirectionRef = useRef(multiplyDirection);
   multiplyDirectionRef.current = multiplyDirection;
   /** Unit pick list for the multiply distance (FSFTM-style). */
@@ -17239,6 +17254,24 @@ export default function TakeoffViewerModule({
   }, []);
 
   multiplyTrackRef.current = multiplyTrack && !!multiplyDialog;
+  // A freshly opened Multiply starts counting copies from the mouse again.
+  useEffect(() => {
+    if (!multiplyDialog) return;
+    setMultiplyAutoCopies(true);
+    multiplyAutoCopiesRef.current = true;
+    setMultiplyTrackAngle(null);
+    trackPlanRef.current = null;
+  }, [multiplyDialog]);
+  /** After a dialog edit (spacing, unit, quantity): re-run the live tracking
+   *  from where the mouse is, or redraw the fixed-direction preview. */
+  const retrackMultiply = () => {
+    if (multiplyTrackRef.current && lastPointerPdfRef.current) {
+      trackPlanRef.current = null;
+      trackMultiplyRef.current(lastPointerPdfRef.current);
+    } else {
+      drawGhostNow();
+    }
+  };
   trackMultiplyRef.current = (pt: Point) => {
     const dlg = multiplyDialogRef.current;
     if (!dlg) return;
@@ -17254,10 +17287,13 @@ export default function TakeoffViewerModule({
     const vx = pt.x - cx;
     const vy = pt.y - cy;
     const len = Math.hypot(vx, vy);
-    if (len < distPdf * 0.5) {
+    const auto = multiplyAutoCopiesRef.current;
+    // A fixed quantity only needs a direction, so a short move is enough.
+    if (len < (auto ? distPdf * 0.5 : Math.max(2, distPdf * 0.25))) {
       trackPlanRef.current = null;
       setMultiplyGhosts(null);
       multiplyPreviewRef.current = null;
+      setMultiplyTrackAngle(null);
       return;
     }
     // Free direction, snapped to straight / 45 deg when close (8 deg).
@@ -17265,10 +17301,18 @@ export default function TakeoffViewerModule({
     const snapped = Math.round(ang / (Math.PI / 4)) * (Math.PI / 4);
     if (Math.abs(ang - snapped) < (8 * Math.PI) / 180) ang = snapped;
     const dir = { x: Math.cos(ang), y: Math.sin(ang) };
-    const copies = Math.max(1, Math.min(99, Math.floor((len + distPdf * 0.25) / distPdf)));
+    const copies = auto
+      ? Math.max(1, Math.min(99, Math.floor((len + distPdf * 0.25) / distPdf)))
+      : Math.max(1, Math.min(99, Math.floor(multiplyCopiesRef.current) || 1));
     const prev = trackPlanRef.current;
-    if (prev && prev.copies === copies && Math.abs(prev.dir.x - dir.x) < 1e-6 && Math.abs(prev.dir.y - dir.y) < 1e-6) return;
-    trackPlanRef.current = { dir, copies };
+    if (prev && prev.copies === copies && prev.distPdf === distPdf && Math.abs(prev.dir.x - dir.x) < 1e-6 && Math.abs(prev.dir.y - dir.y) < 1e-6) return;
+    trackPlanRef.current = { dir, copies, distPdf };
+    // The dialog shows what the mouse is doing: the live count and direction.
+    if (auto && multiplyCopiesRef.current !== copies) {
+      multiplyCopiesRef.current = copies;
+      setMultiplyCopies(copies);
+    }
+    setMultiplyTrackAngle(((Math.round((-ang * 180) / Math.PI) % 360) + 360) % 360);
     const arr: Point[][] = [];
     for (let i = 1; i <= copies; i++) arr.push(src.points.map((q) => ({ x: q.x + dir.x * distPdf * i, y: q.y + dir.y * distPdf * i })));
     multiplyPreviewRef.current = arr;
@@ -28693,7 +28737,25 @@ export default function TakeoffViewerModule({
                   <span className="block text-[11px] text-content-tertiary">Set the spacing below (e.g. 2'-0&quot; o.c.), then move the mouse over the sheet: copies follow live in any direction. Click on the sheet to place them, Esc to cancel.</span>
                 </span>
               </label>
-              <div className={multiplyTrack ? 'pointer-events-none opacity-40' : undefined}>
+              {multiplyTrack ? (
+                <div>
+                  <label className="text-[11px] font-semibold text-content-secondary">
+                    {t('takeoff_viewer.multiply_direction', { defaultValue: 'Direction:' })}
+                  </label>
+                  <div className="mt-1 flex items-center gap-2 rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-content-primary" data-testid="multiply-live-direction">
+                    {multiplyTrackAngle == null ? (
+                      <span className="text-content-tertiary">Move the mouse away from the markup</span>
+                    ) : (
+                      <>
+                        <span className="inline-block text-oe-blue" style={{ transform: `rotate(${-multiplyTrackAngle}deg)` }} aria-hidden="true">&#8594;</span>
+                        <span>{multiplyDirName(multiplyTrackAngle)}</span>
+                        <span className="ml-auto text-[10px] text-content-tertiary">follows the mouse</span>
+                      </>
+                    )}
+                  </div>
+                </div>
+              ) : (
+              <div>
                 <label className="text-[11px] font-semibold text-content-secondary">
                   {t('takeoff_viewer.multiply_direction', { defaultValue: 'Direction:' })}
                 </label>
@@ -28715,6 +28777,7 @@ export default function TakeoffViewerModule({
                   ))}
                 </select>
               </div>
+              )}
               <div>
                 <label className="text-[11px] font-semibold text-content-secondary">
                   {t('takeoff_viewer.multiply_distance', { defaultValue: 'Distance:' })}
@@ -28726,7 +28789,7 @@ export default function TakeoffViewerModule({
                     onChange={(e) => {
                       setMultiplyDistance(e.target.value);
                       multiplyDistanceRef.current = e.target.value;
-                      drawGhostNow();
+                      retrackMultiply();
                     }}
                     placeholder={`1'-0", 12'-8", 14", 300mm`}
                     className="flex-1 min-w-0 rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-content-primary"
@@ -28739,7 +28802,7 @@ export default function TakeoffViewerModule({
                       const nv = e.target.value as 'ft' | 'ft-in' | 'in' | 'mm' | 'm';
                       setMultiplyUnit(nv);
                       multiplyUnitRef.current = nv;
-                      drawGhostNow();
+                      retrackMultiply();
                     }}
                     className="w-24 shrink-0 rounded-md border border-border bg-surface-secondary px-1.5 py-1.5 text-sm text-content-primary"
                     data-testid="multiply-unit"
@@ -28757,9 +28820,26 @@ export default function TakeoffViewerModule({
                 </p>
               </div>
               <div>
-                <label className="text-[11px] font-semibold text-content-secondary">
-                  {t('takeoff_viewer.multiply_copies', { defaultValue: 'Copies:' })}
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-[11px] font-semibold text-content-secondary">
+                    {t('takeoff_viewer.multiply_copies', { defaultValue: 'Copies:' })}
+                  </label>
+                  {multiplyTrack && (
+                    <label className="flex items-center gap-1 text-[10px] text-content-secondary" title="On: the number of copies follows how far you move the mouse. Off: always this many copies; the mouse only sets the direction.">
+                      <input
+                        type="checkbox"
+                        checked={multiplyAutoCopies}
+                        onChange={(e) => {
+                          setMultiplyAutoCopies(e.target.checked);
+                          multiplyAutoCopiesRef.current = e.target.checked;
+                          retrackMultiply();
+                        }}
+                        data-testid="multiply-auto-copies"
+                      />
+                      Count from the mouse
+                    </label>
+                  )}
+                </div>
                 <input
                   type="number"
                   min={1}
@@ -28770,8 +28850,13 @@ export default function TakeoffViewerModule({
                     const nv = Number.isFinite(v) ? Math.max(1, Math.min(99, Math.floor(v))) : 1;
                     setMultiplyCopies(nv);
                     multiplyCopiesRef.current = nv;
+                    // A typed quantity is kept: the mouse then only sets the direction.
+                    if (multiplyTrack) {
+                      setMultiplyAutoCopies(false);
+                      multiplyAutoCopiesRef.current = false;
+                    }
                     // Paint the ghost synchronously — no waiting for React.
-                    drawGhostNow();
+                    retrackMultiply();
                   }}
                   className="mt-1 w-full rounded-md border border-border bg-surface-secondary px-2 py-1.5 text-sm text-content-primary"
                   data-testid="multiply-copies"

@@ -322,6 +322,13 @@ const check = (name, ok, detail = '') => {
         if (await mulBtn.count()) {
           await mulBtn.click();
           await page.waitForTimeout(300);
+          // Track with mouse: the dialog shows the live direction and copy count.
+          await page.mouse.move(cb.x + cb.width * 0.7, cb.y + cb.height * 0.8, { steps: 3 });
+          await page.mouse.move(cb.x + cb.width * 0.9, cb.y + cb.height * 0.8, { steps: 6 });
+          await page.waitForTimeout(300);
+          const liveDir = (await page.locator('[data-testid="multiply-live-direction"]').first().innerText().catch(() => '')).trim();
+          const liveCopies = Number(await page.locator('[data-testid="multiply-copies"]').first().inputValue().catch(() => '0'));
+          check('Multiply follows the mouse: the dialog shows the live direction and copy count', /Right/.test(liveDir) && liveCopies >= 1, `direction "${liveDir}", copies ${liveCopies}`);
           const d0 = await box('[data-testid="multiply-dialog"]');
           const hb = await box('[data-testid="multiply-drag-handle"]');
           if (d0 && hb) {
