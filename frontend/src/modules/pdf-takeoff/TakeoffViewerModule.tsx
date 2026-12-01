@@ -182,7 +182,6 @@ import {
   Scissors,
   CircleDashed,
   PaintBucket,
-  Sigma,
   MapPin,
   BookOpen,
   Plus,
@@ -193,6 +192,7 @@ import { useToastStore } from '../../stores/useToastStore';
 import { useProjectContextStore } from '../../stores/useProjectContextStore';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { usePreferencesStore } from '../../stores/usePreferencesStore';
+import { noteDownload } from '../../shared/lib/downloadNotice';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { boqApi, type CreatePositionData, type Position } from '../../features/boq/api';
 import { takeoffApi, type MeasurementResponse } from '../../features/takeoff/api';
@@ -337,7 +337,6 @@ import {
 } from './data/fsftm-markups';
 import {
   filterMarkups,
-  totalsByType,
   type MarkupFilter,
 } from './data/markups-list';
 import {
@@ -4551,10 +4550,18 @@ export default function TakeoffViewerModule({
   /** Cached per-page PDF-content snap indexes. Built lazily on page open. */
   const contentSnapCache = useRef<Map<number, SnapIndex>>(new Map());
 
+  /** A different PDF (page edits, a new version, another file) has other
+   *  lines: drop the snap data of the old one, or points snap to lines that
+   *  are no longer there. */
+  const snapDocRef = useRef<unknown>(null);
   /** Build the PDF-content snap index for the current page (lazily, once per
    *  page). Runs in the background so page open stays snappy. */
   useEffect(() => {
     if (!pdfDoc) return;
+    if (snapDocRef.current !== pdfDoc) {
+      snapDocRef.current = pdfDoc;
+      contentSnapCache.current.clear();
+    }
     if (contentSnapCache.current.has(currentPage)) return;
     let cancelled = false;
     (async () => {
@@ -4567,8 +4574,10 @@ export default function TakeoffViewerModule({
         // .segments / .centers off it threw, so no page ever had a snap index
         // and content snap never fired (update 12).
         contentSnapCache.current.set(currentPage, buildSnapIndex(extracted));
-      } catch {
-        // Content snap is best-effort; a failure just means no content snaps.
+      } catch (err) {
+        // Content snap is best-effort; a failure just means no content snaps
+        // on this page - say so in the console instead of failing silently.
+        console.warn('[takeoff] snap: could not read the drawing lines of page', currentPage, err);
       }
     })();
     return () => { cancelled = true; };
@@ -5163,9 +5172,27 @@ export default function TakeoffViewerModule({
       setAreaDepth(String(Math.round((m.depth / f) * 100) / 100));
     }
     if (typeof m.slopeFactor === 'number' && m.slopeFactor > 1) {
-      const deg = degreesFromSlopeFactor(m.slopeFactor);
-      setAreaSlopeType('Degree');
-      setAreaSlopeValue(String(Math.round(deg * 10) / 10));
+      // Back in the way the user entered it (Pitch 5/12 stays Pitch 5 / 12,
+      // 42% stays Grade 42) - only an unknown entry falls back to degrees.
+      const txt = (m.slopeText || '').trim();
+      const pitch = /^([\d.]+)\s*\/\s*([\d.]+)$/.exec(txt);
+      const grade = /^([\d.]+)\s*%$/.exec(txt);
+      const degm = /^([\d.]+)\s*\u00B0?$/.exec(txt);
+      if (pitch) {
+        setAreaSlopeType('Pitch');
+        setAreaPitchRise(pitch[1]!);
+        setAreaPitchRun(pitch[2]!);
+      } else if (grade) {
+        setAreaSlopeType('Grade');
+        setAreaSlopeValue(grade[1]!);
+      } else if (degm && txt) {
+        setAreaSlopeType('Degree');
+        setAreaSlopeValue(degm[1]!);
+      } else {
+        const deg = degreesFromSlopeFactor(m.slopeFactor);
+        setAreaSlopeType('Degree');
+        setAreaSlopeValue(String(Math.round(deg * 10) / 10));
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedMeasurementId]);
@@ -14872,7 +14899,6 @@ export default function TakeoffViewerModule({
   /** Markups List filter (FSFTM-style). */
   // The list's own filter box replaced the old search field (2026-12-01).
   const [markupFilter] = useState<MarkupFilter>({});
-  const [showTotals, setShowTotals] = useState(true);
 
   /** FSFTM-style legend panel collapsed state (sidebar). */
   const [legendCollapsed, setLegendCollapsed] = useState(false);
@@ -14936,11 +14962,6 @@ export default function TakeoffViewerModule({
     [pageMeasurements, orderedMeasurements, ledgerScope, markupFilter],
   );
 
-  /** Totals by type for the ledger footer. */
-  const ledgerTotals = useMemo(
-    () => totalsByType(filteredLedgerMeasurements),
-    [filteredLedgerMeasurements],
-  );
 
   /** FSFTM-style legend rows: measurements grouped by type (annotations
    *  and placed legends excluded — a legend never lists itself), each with
@@ -15857,6 +15878,7 @@ export default function TakeoffViewerModule({
     const link = document.createElement('a');
     link.href = url;
     link.download = `takeoff-measurements-${new Date().toISOString().slice(0, 10)}.csv`;
+    noteDownload(link.download);
     link.click();
     URL.revokeObjectURL(url);
     addToast({ type: 'success', title: t('takeoff.csv_exported', { defaultValue: 'Measurements exported to CSV' }) });
@@ -25370,16 +25392,6 @@ export default function TakeoffViewerModule({
                         </div>
                         <button
                           type="button"
-                          onClick={() => setShowTotals((v) => !v)}
-                          className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${showTotals ? 'border-oe-blue bg-oe-blue text-white' : 'border-border text-content-secondary hover:bg-surface-secondary'}`}
-                          title={t('takeoff_viewer.totals_hint', { defaultValue: 'Show totals by type' })}
-                          aria-pressed={showTotals}
-                          data-testid="ledger-totals-toggle"
-                        >
-                          <Sigma size={13} />
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => setManageColumnsOpen(true)}
                           className="flex h-6 w-6 items-center justify-center rounded border border-border text-content-secondary transition-colors hover:bg-surface-secondary"
                           title={t('takeoff_viewer.manage_columns', { defaultValue: 'Manage columns (show / hide, your own columns)' })}
@@ -25412,24 +25424,6 @@ export default function TakeoffViewerModule({
                     lengthUnit={displayUnitPref === 'auto' ? areaLengthUnit : displayUnitPref === 'ftin' ? 'ft' : displayUnitPref}
                     formatQuantityCell={formatQuantityCell as never}
                   />
-                  {showTotals && ledgerTotals.length > 0 && (
-                    <div className="mt-1 rounded border border-border bg-surface-secondary/50 px-2 py-1.5" data-testid="ledger-totals">
-                      <p className="mb-1 text-[10px] font-semibold uppercase tracking-widest text-content-tertiary">
-                        {t('takeoff_viewer.totals_title', { defaultValue: 'Totals' })}
-                      </p>
-                      <div className="flex flex-wrap gap-x-4 gap-y-1">
-                        {ledgerTotals.map((tt) => (
-                          <span key={tt.type} className="text-xs">
-                            <span className="font-medium capitalize text-content-secondary">{tt.type}:</span>{' '}
-                            <span className="text-content-primary">{tt.count}×</span>{' '}
-                            <span className="font-semibold text-content-primary">
-                              {formatMeasurement(tt.total, tt.unit)}
-                            </span>
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
                 </div>
               </div>
             ) : (
@@ -27397,6 +27391,7 @@ export default function TakeoffViewerModule({
             const a = document.createElement('a');
             a.href = URL.createObjectURL(file);
             a.download = file.name;
+            noteDownload(file.name);
             a.click();
             window.setTimeout(() => URL.revokeObjectURL(a.href), 4000);
           }}

@@ -1,6 +1,7 @@
 // DDC-CWICR-OE: DataDrivenConstruction · OpenConstructionERP
 // Copyright (c) 2026 Artem Boiko / DataDrivenConstruction
 import { useState, useCallback, useRef, useMemo, useEffect, useId, lazy, Suspense } from 'react';
+import { noteDownload } from '@/shared/lib/downloadNotice';
 import { useTranslation } from 'react-i18next';
 import { useSearchParams, useNavigate, Link } from 'react-router-dom';
 import { useQuery, useMutation } from '@tanstack/react-query';
@@ -1489,6 +1490,7 @@ export function TakeoffPage() {
     const a = document.createElement('a');
     a.href = it.url;
     a.download = it.file.name;
+    noteDownload(it.file.name);
     a.click();
   };
   const closeTab = (id: string) => {

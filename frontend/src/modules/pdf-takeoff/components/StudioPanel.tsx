@@ -20,6 +20,7 @@
  * Server: /v1/takeoff/studio/sessions/...
  */
 import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from 'react';
+import { noteDownload } from '@/shared/lib/downloadNotice';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import clsx from 'clsx';
 import {
@@ -590,6 +591,7 @@ export function StudioPanel({
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
     a.download = `${d.name.replace(/[^\w\- ]+/g, '').trim() || 'session'} report.${ext}`;
+    noteDownload(a.download);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };

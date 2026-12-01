@@ -10,6 +10,7 @@
  * ledger (no JSX structure changes), so it cannot break rendering.
  */
 import { useState } from 'react';
+import { noteDownload } from '@/shared/lib/downloadNotice';
 import { X, Plus, Trash2, Upload, Download } from 'lucide-react';
 
 export interface ManageColumnsDialogProps {
@@ -76,6 +77,7 @@ export function ManageColumnsDialog({
     const a = document.createElement('a');
     a.href = url;
     a.download = 'markups-custom-columns.json';
+    noteDownload(a.download);
     a.click();
     URL.revokeObjectURL(url);
   };

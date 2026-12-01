@@ -10,6 +10,7 @@
  */
 
 import i18next from 'i18next';
+import { noteDownload } from './downloadNotice';
 import { useAuthStore } from '@/stores/useAuthStore';
 import { useDemoReadOnlyStore } from '@/stores/useDemoReadOnlyStore';
 import { useToastStore } from '@/stores/useToastStore';
@@ -854,6 +855,7 @@ export async function fetchWithAuth(input: string, init: RequestInit = {}): Prom
  * to start the download before the blob URL is revoked.
  */
 export function triggerDownload(blob: Blob, filename: string): void {
+  noteDownload(filename);
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.style.display = 'none';

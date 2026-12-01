@@ -27,6 +27,7 @@
  */
 
 import { drawMarkupEndings } from '@/modules/pdf-takeoff/data/line-endings';
+import { noteDownload } from '@/shared/lib/downloadNotice';
 import type { jsPDF as JsPDF } from 'jspdf';
 import type * as ExcelJS from 'exceljs';
 import type * as PdfJsLib from 'pdfjs-dist';
@@ -1298,6 +1299,7 @@ export async function buildTakeoffWorkbook(
  * to spy on inside async test harnesses).
  */
 export function triggerDownload(blob: Blob, filename: string): void {
+  noteDownload(filename);
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;

@@ -39,6 +39,7 @@ import {
   type SortDirection,
 } from '../lib/takeoff-ledger';
 import { usePreferencesStore } from '@/stores/usePreferencesStore';
+import { noteDownload } from '@/shared/lib/downloadNotice';
 import { convertQuantity } from '../lib/takeoff-display-units';
 import { formatCountQuantity, formatQuantity } from '../lib/measurement-format';
 import { displayGroupName } from '../lib/group-labels';
@@ -577,6 +578,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
     const link = document.createElement('a');
     link.href = url;
     link.download = `takeoff-markups-${new Date().toISOString().slice(0, 10)}.csv`;
+    noteDownload(link.download);
     link.click();
     URL.revokeObjectURL(url);
   };
