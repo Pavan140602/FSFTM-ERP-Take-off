@@ -272,6 +272,39 @@ const check = (name, ok, detail = '') => {
     await page.waitForTimeout(400);
     check('Undo brings it back', (await marks(1)).length === 1);
 
+    // ── Tool Subject and Label are independent: the Label alone is the markup's label ──
+    {
+      const before = (await marks(1)).map((m) => m.id);
+      const cb = await visibleCanvas('[data-testid="viewer-active"]');
+      await page.locator('[data-strip-tool="distance"]').first().click();
+      await page.locator('[data-testid="props-tab"]').first().click();
+      await page.locator('[data-testid="pop-subject"]').first().fill('Polylength Measurement');
+      await page.keyboard.press('Enter');
+      await page.locator('[data-testid="pop-label"]').first().fill('362S162-33');
+      await page.keyboard.press('Enter');
+      await page.locator('[data-testid="props-tab"]').first().click();
+      await page.mouse.click(cb.x + cb.width * 0.3, cb.y + cb.height * 0.8);
+      await page.waitForTimeout(250);
+      await page.mouse.click(cb.x + cb.width * 0.6, cb.y + cb.height * 0.8);
+      await page.waitForTimeout(700);
+      const applyS = page.locator('button', { hasText: 'Apply Scale' }).first();
+      if (await applyS.count()) { await applyS.click(); await page.waitForTimeout(600); }
+      await page.keyboard.press('Escape');
+      await page.locator('[data-strip-tool="select"]').first().click();
+      await page.waitForTimeout(300);
+      const made = (await marks(1)).find((m) => !before.includes(m.id));
+      check(
+        'tool Label is the markup label on its own; Subject stays a separate field',
+        !!made && made.annotation === '362S162-33' && (made.customFields || {}).Subject === 'Polylength Measurement',
+        made ? `label "${made.annotation}", subject "${(made.customFields || {}).Subject}"` : 'no markup drawn',
+      );
+      if (made) {
+        await page.keyboard.press('Control+z');
+        await page.waitForTimeout(400);
+      }
+      check('(cleanup) the Subject/Label test markup is undone', (await marks(1)).length === before.length, `${(await marks(1)).length} markups`);
+    }
+
     // ── A caption turned along an angled line: the hand shows all along it ──
     {
       const vb = await visibleCanvas('[data-testid="viewer-active"]');

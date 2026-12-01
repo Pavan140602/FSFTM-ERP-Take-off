@@ -8259,7 +8259,10 @@ export default function TakeoffViewerModule({
       // lives in the Markups list only (OE-DELIVERY 2026-11-02-fsftm-markups-list).
       const name = m.auto
         ? displayDesignation(m.annotation?.trim() || m.auto.des)
-        : (m.customFields?.Subject?.trim() || m.annotation?.trim() || '');
+        // The sheet shows the markup's Label only. Subject is the comment /
+        // category field (Markups list, legend, PDF comment) and never
+        // replaces the Label on the drawing.
+        : (m.annotation?.trim() || '');
       const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
       const value = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
       // Per-markup label mode narrows the global switches (OE-DELIVERY 2026-11-02-fsftm-properties).
@@ -8269,7 +8272,8 @@ export default function TakeoffViewerModule({
       // "Label, Length" on a markup shows its length even when the toolbar
       // Values / Colours dimension switches are off (update 23).
       const showName = (m.captions ? m.captions.includes('label') : labelShowName && parts.name) && name.length > 0;
-      const showMaterial = labelShowMaterial && parts.material && material.length > 0;
+      // A tool's Label is also kept as the Material field; don't print it twice.
+      const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === name);
       const showValue = (m.captions ? m.captions.some((c) => c !== 'label') : showDimensions && labelShowDimension && parts.value) && value.length > 0;
       // Label rotation: for linear measurements (distance, polyline), rotate
       // the pill to match the line direction — horizontal line → horizontal
@@ -10349,16 +10353,11 @@ export default function TakeoffViewerModule({
 
   const nextAnnotation = useCallback(
     (type: string) => {
-      // A chest tool's sticky label wins over the auto "Distance 1" style
-      // annotation, FSFTM-style. Built as "{Type} {Material}" — e.g.
-      // "Howe truss 800S200-33", "CFS joist 800S200-43",
-      // "CFS load bearing wall 600S200-54".
-      if (toolLabelRef.current || toolSubjectRef.current) {
-        const typeDesc = buildToolTypeDescriptor();
-        const material = (toolLabelRef.current || '').trim();
-        const parts = [typeDesc, material].filter(Boolean);
-        if (parts.length > 0) return parts.join(' ');
-      }
+      // The tool's Label is the markup's label, exactly as typed (e.g.
+      // "362S162-33"). It works on its own: the tool's Subject is the
+      // comment / category field and is not mixed into the label.
+      const toolLabel = (toolLabelRef.current || '').trim();
+      if (toolLabel) return toolLabel;
       annotationCounterRef.current[type] = (annotationCounterRef.current[type] || 0) + 1;
       const n = annotationCounterRef.current[type];
       if (type === 'distance') return t('takeoff.distance_n', { defaultValue: 'Distance {{n}}', n });
@@ -16276,12 +16275,12 @@ export default function TakeoffViewerModule({
     if (!at) return undefined;
     const name = m.auto
       ? displayDesignation(m.annotation?.trim() || m.auto.des)
-      : (m.customFields?.Subject?.trim() || m.annotation?.trim() || '');
+      : (m.annotation?.trim() || ''); // Label only, as on the sheet (Subject is the comment field)
     const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
     const value = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
     const parts = labelParts(m.labelMode);
     const showName = (m.captions ? m.captions.includes('label') : labelShowName && parts.name) && name.length > 0;
-    const showMaterial = labelShowMaterial && parts.material && material.length > 0;
+    const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === name);
     const showValue = (m.captions ? m.captions.some((c) => c !== 'label') : showDimensions && labelShowDimension && parts.value) && value.length > 0;
     if (!showName && !showMaterial && !showValue) return undefined;
     let angle = 0;
@@ -19979,7 +19978,16 @@ export default function TakeoffViewerModule({
       const autoIds = propsSelected.filter((m) => m.auto && !m.locked && !m.flattened).map((m) => m.id);
       if (autoIds.length && text) setAutoProfile(autoIds, text);
       setMeasurements((prev) =>
-        prev.map((m) => (ids.includes(m.id) && !m.auto && !m.locked && !m.flattened ? { ...m, annotation: text } : m)),
+        prev.map((m) => {
+          if (!(ids.includes(m.id) && !m.auto && !m.locked && !m.flattened)) return m;
+          // A tool-drawn markup keeps its Label in Material too; move both
+          // together so the old Label does not come back as a second line.
+          const mat = m.customFields?.Material;
+          const syncMaterial = mat !== undefined && mat.trim() === (m.annotation ?? '').trim();
+          return syncMaterial
+            ? { ...m, annotation: text, customFields: { ...m.customFields, Material: text } }
+            : { ...m, annotation: text };
+        }),
       );
     },
     [propsSelectedIds, propsSelected, setAutoProfile],
