@@ -578,6 +578,60 @@ function sheetNameOf(m: Measurement): { name: string; labelText: string } {
   return { name: parts.join(' '), labelText };
 }
 
+function pointInRing(x: number, y: number, ring: { x: number; y: number }[]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i]!;
+    const b = ring[j]!;
+    if ((a.y > y) !== (b.y > y) && x < ((b.x - a.x) * (y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+  }
+  return inside;
+}
+
+/** Where an area's caption goes: its centre of mass when that lies inside
+ *  the shape (and not in a hole), otherwise the middle of the widest inside
+ *  run on a few horizontal lines near the middle - so an L / U shaped area
+ *  never has its caption floating outside it. Page units. */
+function areaLabelPoint(pts: { x: number; y: number }[], holes?: { x: number; y: number }[][]): { x: number; y: number } {
+  const inShape = (x: number, y: number) => pointInRing(x, y, pts) && !(holes ?? []).some((h) => h.length >= 3 && pointInRing(x, y, h));
+  let a2 = 0;
+  let cx = 0;
+  let cy = 0;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const p = pts[j]!;
+    const q = pts[i]!;
+    const cross = p.x * q.y - q.x * p.y;
+    a2 += cross;
+    cx += (p.x + q.x) * cross;
+    cy += (p.y + q.y) * cross;
+  }
+  const avg = { x: pts.reduce((s, p) => s + p.x, 0) / pts.length, y: pts.reduce((s, p) => s + p.y, 0) / pts.length };
+  const c = Math.abs(a2) > 1e-9 ? { x: cx / (3 * a2), y: cy / (3 * a2) } : avg;
+  if (inShape(c.x, c.y)) return c;
+  const ys = pts.map((p) => p.y);
+  const minY = Math.min(...ys);
+  const maxY = Math.max(...ys);
+  let best: { x: number; y: number; w: number } | null = null;
+  for (const f of [0.5, 0.4, 0.6, 0.3, 0.7, 0.2, 0.8]) {
+    const y = minY + (maxY - minY) * f;
+    const xs: number[] = [];
+    for (const ring of [pts, ...(holes ?? [])]) {
+      for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+        const a = ring[i]!;
+        const b = ring[j]!;
+        if ((a.y > y) !== (b.y > y)) xs.push(a.x + ((y - a.y) * (b.x - a.x)) / (b.y - a.y));
+      }
+    }
+    xs.sort((u, v) => u - v);
+    for (let k = 0; k + 1 < xs.length; k++) {
+      const mx = (xs[k]! + xs[k + 1]!) / 2;
+      const w = xs[k + 1]! - xs[k]!;
+      if (w > (best?.w ?? 0) && inShape(mx, y)) best = { x: mx, y, w };
+    }
+  }
+  return best ? { x: best.x, y: best.y } : c;
+}
+
 /** Stable empty list: a compared revision shows no markups of this drawing. */
 const NO_MEASUREMENTS: never[] = [];
 
@@ -8312,7 +8366,9 @@ export default function TakeoffViewerModule({
       // the Caption pick list.
       const { name, labelText } = sheetNameOf(m);
       const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
-      const value = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
+      const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
+      // An opening deduction reads as a subtraction.
+      const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
       // Per-markup label mode narrows the global switches (OE-DELIVERY 2026-11-02-fsftm-properties).
       const parts = labelParts(m.labelMode);
       // Caption pick list (FSFTM Properties toolbar): 'label' / 'subject' show the name line.
@@ -8783,7 +8839,14 @@ export default function TakeoffViewerModule({
           ctx.globalAlpha = 1;
           ctx.stroke();
         }
-        // Measurement value label at centroid (converted to the user's
+        if (m.type === 'area') {
+          // The same caption as every other markup (Label / Material / value,
+          // Caption pick list, movable, rotatable), placed on a point inside
+          // the shape - L / U shaped areas included, holes avoided.
+          const lp = areaLabelPoint(m.points, m.holes);
+          drawLabelStack(m, lp.x * dpr * zoom, lp.y * dpr * zoom);
+        } else {
+        // Volume: value label at centroid (converted to the user's
         // measurement system; stored metric per D-TKC-016).
         const cx = m.points.reduce((s, p) => s + p.x, 0) / m.points.length * dpr * zoom;
         const cy = m.points.reduce((s, p) => s + p.y, 0) / m.points.length * dpr * zoom;
@@ -8796,6 +8859,7 @@ export default function TakeoffViewerModule({
         if (showDimensions) ctx.fillText(isVoid ? `- ${areaLabel}` : areaLabel, cx, cy);
         // Annotation above centroid
         drawAnnotationLabel(m.annotation, cx, cy - 14 * dpr * (labelStyle === 'fsftm' ? zoom : 1), color);
+        }
       }
 
       if (m.type === 'perimeter' && m.points.length >= 3) {
@@ -16288,8 +16352,9 @@ export default function TakeoffViewerModule({
     const markupColor = resolveMeasurementColor(m, groupColorMap);
     const flags = (prefix: string) => ({ bold: prefix.includes('bold'), italic: prefix.includes('italic') });
     const centroid = () => ({ x: P.reduce((s, p) => s + p.x, 0) / P.length, y: P.reduce((s, p) => s + p.y, 0) / P.length });
-    // Area / volume: value at the centroid, name 14 above it (left-aligned, as drawn).
-    if (m.type === 'area' || m.type === 'volume') {
+    // Volume: value at the centroid, name 14 above it (left-aligned, as drawn).
+    // Area takes the common caption below, as on the sheet.
+    if (m.type === 'volume') {
       if (P.length < 3) return undefined;
       const c = centroid();
       const isVoid = m.type === 'area' && m.isDeduction;
@@ -16312,6 +16377,7 @@ export default function TakeoffViewerModule({
       const ys = P.map((p) => p.y);
       at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
     } else if ((m.type === 'perimeter' || m.type === 'polygonCutout' || m.type === 'dynamicFill') && P.length >= 3) at = centroid();
+    else if (m.type === 'area' && P.length >= 3) at = areaLabelPoint(P, m.holes);
     else if (m.type === 'ellipseCutout' && P.length === 2) at = { ...P[0]! };
     else if (m.type === 'diameter' && P.length === 2) at = { x: (P[0]!.x + P[1]!.x) / 2, y: (P[0]!.y + P[1]!.y) / 2 };
     else if (m.type === 'radiusCenter' && P.length === 2) at = { x: P[0]!.x, y: P[0]!.y - Math.hypot(P[1]!.x - P[0]!.x, P[1]!.y - P[0]!.y) - 10 };
@@ -16323,7 +16389,8 @@ export default function TakeoffViewerModule({
     if (!at) return undefined;
     const { name, labelText } = sheetNameOf(m); // as on the sheet: Label, plus Subject when ticked in Caption
     const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
-    const value = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
+    const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
+    const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
     const parts = labelParts(m.labelMode);
     const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
     const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
@@ -16337,6 +16404,14 @@ export default function TakeoffViewerModule({
         angle = Math.atan2(dy, dx);
         if (angle > Math.PI / 2) angle -= Math.PI;
         if (angle < -Math.PI / 2) angle += Math.PI;
+      }
+    }
+    // A caption the user dragged sits at its offset, level - as on the sheet.
+    {
+      const off = m.labelOffset;
+      if (off && (off.dx !== 0 || off.dy !== 0)) {
+        at = { x: at.x + off.dx, y: at.y + off.dy };
+        angle = 0;
       }
     }
     // Auto Takeoff lines: profile above the line, length below, centred on it.
