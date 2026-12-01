@@ -12,7 +12,8 @@ import {
   normalizeSlopeFactor,
   slopeFactorFromDegrees,
   degreesFromSlopeFactor,
-  slopePitchText,
+  slopeDisplayText,
+  slopeEntryText,
   normalizeMultiplier,
   normalizeWastagePct,
   quantityFactor,
@@ -204,18 +205,21 @@ describe('quantityAdjustmentLabel', () => {
   });
 });
 
-describe('slopePitchText (area label slope line)', () => {
-  it('writes a 4/12 roof as pitch over 12 and degrees', () => {
-    const f = 1 / Math.cos(Math.atan(4 / 12));
-    expect(slopePitchText(f)).toBe('4/12 (18.4°)');
+describe('area caption slope text', () => {
+  it('shows the slope the way it was entered', () => {
+    expect(slopeEntryText('Degree', '22.6')).toBe('22.6°');
+    expect(slopeEntryText('Pitch', '', '5', '12')).toBe('5/12');
+    expect(slopeEntryText('Grade', '42')).toBe('42%');
+    expect(slopeEntryText('Degree', '0')).toBeUndefined();
+    expect(slopeDisplayText(slopeFactorFromDegrees(22.6), '22.6°')).toBe('22.6°');
   });
 
-  it('writes a slope entered in degrees as its pitch too', () => {
-    expect(slopePitchText(slopeFactorFromDegrees(30))).toBe('6.93/12 (30°)');
+  it('falls back to degrees when the entry is not known', () => {
+    expect(slopeDisplayText(slopeFactorFromDegrees(30))).toBe('30°');
   });
 
   it('is empty for a flat area', () => {
-    expect(slopePitchText(undefined)).toBe('');
-    expect(slopePitchText(1)).toBe('');
+    expect(slopeDisplayText(undefined, '22.6°')).toBe('');
+    expect(slopeDisplayText(1)).toBe('');
   });
 });

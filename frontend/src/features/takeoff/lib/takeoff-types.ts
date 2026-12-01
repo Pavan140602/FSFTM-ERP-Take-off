@@ -162,6 +162,9 @@ export interface Measurement {
   /** True-surface slope / pitch factor for an AREA measurement (roofs, ramps):
    *  true surface qty = plan area x slopeFactor (>= 1). Undefined = 1 (flat). */
   slopeFactor?: number;
+  /** The slope as the user entered it ("22.6°", "5/12", "42%"), shown on
+   *  the area's caption. Undefined: the caption shows the factor in degrees. */
+  slopeText?: string;
   /** Material wastage / allowance percent added on top of the reported
    *  quantity (e.g. 10 = +10%). Undefined = 0 (no allowance). */
   wastagePct?: number;

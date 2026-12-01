@@ -145,6 +145,8 @@ interface Measurement {
   /** True-surface slope / pitch factor for an area measurement (issue #332
    *  wave). Round-trips via metadata; falls back to 1 (flat) when unset. */
   slopeFactor?: number;
+  /** The slope as entered ("22.6°", "5/12", "42%"), for the caption. */
+  slopeText?: string;
   /** Material wastage / allowance percent (issue #332 wave). Round-trips via
    *  metadata; falls back to 0 when unset. */
   wastagePct?: number;
@@ -493,6 +495,7 @@ function toApiFormat(
       // typical-multiplier ride the metadata blob like the appearance overrides
       // so the effective quantity is reproduced after a server sync.
       slope_factor: m.slopeFactor,
+      slope_text: m.slopeText,
       wastage_pct: m.wastagePct,
       multiplier: m.multiplier,
       // Wall area on a linear measurement: height and openings ride the same
@@ -584,6 +587,7 @@ function syncSignature(m: Measurement): string {
     // Reported-quantity adjustments (issue #332 wave): a slope / wastage /
     // multiplier edit changes the reported quantity, so it must re-sync.
     sf: m.slopeFactor ?? null,
+    st: m.slopeText ?? null,
     wp: m.wastagePct ?? null,
     mul: m.multiplier ?? null,
     // Wall height / openings change the reported quantity (length -> area).
@@ -691,6 +695,7 @@ function toApiUpdate(
     // unset: the server MERGES metadata, so an omitted (undefined) key would
     // keep the old factor and a reset would come back on the next load.
     slope_factor: m.slopeFactor ?? null,
+    slope_text: m.slopeText ?? null,
     wastage_pct: m.wastagePct ?? null,
     multiplier: m.multiplier ?? null,
     // Wall height / openings: NULL on clear for the same merge reason.
@@ -826,6 +831,7 @@ function fromApiFormat(r: MeasurementResponse): Measurement {
     columnHeight:
       typeof meta.column_height === 'number' && meta.column_height > 0 ? meta.column_height : undefined,
     slopeFactor: (meta.slope_factor as number) ?? undefined,
+    slopeText: typeof meta.slope_text === 'string' && meta.slope_text ? meta.slope_text : undefined,
     wastagePct: (meta.wastage_pct as number) ?? undefined,
     multiplier: (meta.multiplier as number) ?? undefined,
     wallHeight:

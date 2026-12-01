@@ -72,14 +72,31 @@ export function degreesFromSlopeFactor(factor: number): number {
 }
 
 /**
- * A sloped area's slope the way US drawings write it: roof pitch over 12 and
- * degrees, e.g. "4/12 (18.4°)". Empty for a flat area (no factor, or 1).
+ * A sloped area's slope for its caption, the way the user entered it
+ * ("22.6°", "5/12", "42%"). Without the entered text (older markups, or a
+ * factor typed in the properties) it reads the factor in degrees. Empty for
+ * a flat area.
  */
-export function slopePitchText(slopeFactor: number | undefined): string {
+export function slopeDisplayText(slopeFactor: number | undefined, slopeText?: string): string {
   if (slopeFactor == null || !(slopeFactor > 1.0001)) return '';
-  const deg = degreesFromSlopeFactor(slopeFactor);
-  const rise = Math.round(12 * Math.tan((deg * Math.PI) / 180) * 100) / 100;
-  return `${rise}/12 (${Math.round(deg * 10) / 10}°)`;
+  if (slopeText && slopeText.trim()) return slopeText.trim();
+  return `${Math.round(degreesFromSlopeFactor(slopeFactor) * 10) / 10}°`;
+}
+
+/** The text a slope entry is shown as: Degree "22.6°", Pitch "5/12", Grade "42%". */
+export function slopeEntryText(type: 'Pitch' | 'Degree' | 'Grade', value: string, rise?: string, run?: string): string | undefined {
+  const num = (s: string | undefined) => {
+    const v = parseFloat(s ?? '');
+    return Number.isFinite(v) ? String(+v.toFixed(3)) : null;
+  };
+  if (type === 'Pitch') {
+    const r = num(rise);
+    const n = num(run);
+    return r && n && Number(r) > 0 && Number(n) > 0 ? `${r}/${n}` : undefined;
+  }
+  const v = num(value);
+  if (!v || !(Number(v) > 0)) return undefined;
+  return type === 'Degree' ? `${v}°` : `${v}%`;
 }
 
 /**

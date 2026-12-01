@@ -44,7 +44,7 @@ import { formatCountQuantity, formatQuantity } from '../lib/measurement-format';
 import { displayGroupName } from '../lib/group-labels';
 import { localizedUnitCode } from '@/shared/lib/unitLabels';
 import {
-  degreesFromSlopeFactor,
+  slopeDisplayText,
   effectiveQuantity,
   quantityFactor,
   effectiveUnit,
@@ -1116,7 +1116,7 @@ function GroupRows({
         {isColVisible('slope') && (
         <td className="px-1.5 py-1 text-content-secondary">
           {measurement.slopeFactor != null && measurement.slopeFactor > 1
-            ? `${degreesFromSlopeFactor(measurement.slopeFactor).toFixed(1)}°`
+            ? slopeDisplayText(measurement.slopeFactor, measurement.slopeText)
             : '—'}
         </td>
         )}

@@ -467,7 +467,8 @@ import {
   reportingType,
   slopeFactorFromDegrees,
   degreesFromSlopeFactor,
-  slopePitchText,
+  slopeDisplayText,
+  slopeEntryText,
 } from '../../features/takeoff/lib/takeoff-quantity';
 import type { WallOpening, Measurement as BaseMeasurement } from '../../features/takeoff/lib/takeoff-types';
 import { WallAreaPanel } from '../../features/takeoff/components/WallAreaPanel';
@@ -1000,6 +1001,9 @@ interface Measurement {
   /** True-surface slope / pitch factor for an AREA measurement (roofs, ramps):
    *  true surface qty = plan area x slopeFactor (>= 1). Undefined = 1 (flat). */
   slopeFactor?: number;
+  /** The slope as the user entered it ("22.6°", "5/12", "42%"), shown on
+   *  the area's caption. Undefined: the caption shows the factor in degrees. */
+  slopeText?: string;
   /** Material wastage / allowance percent on the reported quantity (10 = +10%).
    *  Undefined = 0. */
   wastagePct?: number;
@@ -3961,6 +3965,9 @@ export default function TakeoffViewerModule({
     const f = 1 / Math.cos(Math.atan(v / 100));
     return Number.isFinite(f) && f >= 1 ? f : undefined;
   };
+  /** The popup's slope as entered ("22.6°", "5/12", "42%") for the caption. */
+  const areaSlopeText = (): string | undefined =>
+    areaSlopeFactor() ? slopeEntryText(areaSlopeType, areaSlopeValue, areaPitchRise, areaPitchRun) : undefined;
   /** Live-apply the popup's Depth/Slope to the currently selected area
    *  measurement(s), so edits reflect immediately on the canvas + ledger.
    *  Takes explicit values so input onChange handlers (where setState is
@@ -3998,7 +4005,7 @@ export default function TakeoffViewerModule({
     setMeasurements((prev) =>
       prev.map((m) =>
         m.id === sel && (m.type === 'area' || m.type === 'volume')
-          ? { ...m, depth, slopeFactor: slope }
+          ? { ...m, depth, slopeFactor: slope, slopeText: slope ? slopeEntryText(slopeType, slopeVal, pitchRise, pitchRun) : undefined }
           : m,
       ),
     );
@@ -8410,13 +8417,10 @@ export default function TakeoffViewerModule({
       const material = second ?? (m.auto ? '' : (m.customFields?.Material?.trim() || ''));
       const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
       // An opening deduction reads as a subtraction.
-      const slope = m.type === 'area' ? slopePitchText(m.slopeFactor) : '';
-      // A sloped area says so: its value is the true (sloped) surface, and a
-      // second line gives the slope and the flat plan area it came from.
-      const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : slope && rawValue ? `${rawValue} (sloped)` : rawValue;
-      const valueLines = slope && value
-        ? [value, `Slope ${slope} · Plan ${measurementLabel({ ...m, slopeFactor: undefined, captions: undefined }, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator)}`]
-        : [value];
+      const slope = m.type === 'area' ? slopeDisplayText(m.slopeFactor, m.slopeText) : '';
+      // A sloped area reads Label / Slope (as entered) / Area - nothing else.
+      const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
+      const valueLines = slope && value ? [`Slope ${slope}`, value] : [value];
       const parts = labelParts(m.labelMode);
       // Caption pick list (FSFTM Properties toolbar): 'label' / 'subject' show the name line.
       // A markup's own Caption choice wins over the global switches (FSFTM):
@@ -11909,6 +11913,7 @@ export default function TakeoffViewerModule({
             group: activeGroup,
             depth: areaDepthMeters(),
             slopeFactor: areaSlopeFactor(),
+            slopeText: areaSlopeText(),
           };
           pushUndo({ kind: 'complete_measurement', measurement: newMeasurement, previousActivePoints: [rectStartPoint] });
           setMeasurements((prev) => [...prev, newMeasurement]);
@@ -12046,6 +12051,7 @@ export default function TakeoffViewerModule({
         group: activeGroup,
         depth: areaDepthMeters(),
         slopeFactor: areaSlopeFactor(),
+        slopeText: areaSlopeText(),
       };
       pushUndo({ kind: 'complete_measurement', measurement: newMeasurement, previousActivePoints: [...pts] });
       setMeasurements((prev) => [...prev, newMeasurement]);
@@ -16509,11 +16515,9 @@ export default function TakeoffViewerModule({
     const { name, labelText, second } = sheetNameOf(m); // as on the sheet: Subject / Label / dimension when Subject is ticked
     const material = second ?? (m.auto ? '' : (m.customFields?.Material?.trim() || ''));
     const rawValue = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
-    const slope = m.type === 'area' ? slopePitchText(m.slopeFactor) : '';
-    const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : slope && rawValue ? `${rawValue} (sloped)` : rawValue;
-    const valueLines = slope && value
-      ? [value, `Slope ${slope} · Plan ${measurementLabel({ ...m, slopeFactor: undefined, captions: undefined }, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current)}`]
-      : [value];
+    const slope = m.type === 'area' ? slopeDisplayText(m.slopeFactor, m.slopeText) : '';
+    const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
+    const valueLines = slope && value ? [`Slope ${slope}`, value] : [value];
     const parts = labelParts(m.labelMode);
     const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
     const showMaterial = second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
@@ -26962,7 +26966,7 @@ export default function TakeoffViewerModule({
                           {selectedMeasurement.slopeFactor != null && (
                             <button
                               type="button"
-                              onClick={() => updateSelectedMeasurement({ slopeFactor: undefined })}
+                              onClick={() => updateSelectedMeasurement({ slopeFactor: undefined, slopeText: undefined })}
                               className="text-[10px] text-content-tertiary hover:text-content-primary underline"
                               data-testid="prop-slope-reset"
                             >
@@ -26981,6 +26985,7 @@ export default function TakeoffViewerModule({
                                 const v = Number(e.target.value);
                                 updateSelectedMeasurement({
                                   slopeFactor: Number.isFinite(v) && v > 1 ? v : undefined,
+                                  slopeText: undefined,
                                 });
                               }}
                               className="w-full rounded border border-border bg-surface-primary px-2 py-1 text-xs text-content-primary tabular-nums"
@@ -27007,7 +27012,7 @@ export default function TakeoffViewerModule({
                               onChange={(e) => {
                                 const deg = Number(e.target.value);
                                 const f = slopeFactorFromDegrees(deg);
-                                updateSelectedMeasurement({ slopeFactor: f > 1 ? f : undefined });
+                                updateSelectedMeasurement({ slopeFactor: f > 1 ? f : undefined, slopeText: f > 1 ? slopeEntryText('Degree', String(deg)) : undefined });
                               }}
                               className="w-full rounded border border-border bg-surface-primary px-2 py-1 text-xs text-content-primary tabular-nums"
                               data-testid="prop-slope-degrees"
