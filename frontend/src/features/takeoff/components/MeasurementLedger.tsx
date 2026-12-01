@@ -40,6 +40,7 @@ import {
 } from '../lib/takeoff-ledger';
 import { usePreferencesStore } from '@/stores/usePreferencesStore';
 import { noteDownload } from '@/shared/lib/downloadNotice';
+import { openInExcel } from '../lib/open-in-excel';
 import { convertQuantity } from '../lib/takeoff-display-units';
 import { formatCountQuantity, formatQuantity } from '../lib/measurement-format';
 import { displayGroupName } from '../lib/group-labels';
@@ -564,7 +565,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
 
   /** CSV of the listed (filtered, sorted) rows with the chosen columns, in
    *  the list's order and wording. */
-  const handleExport = (keys: string[]) => {
+  const handleExport = (keys: string[], toExcel = false) => {
     const cols = listColumns.filter((c) => keys.includes(c.key));
     if (cols.length === 0) return;
     const esc = (v: string) => {
@@ -577,6 +578,10 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
       lines.push(cols.map((c) => esc(cellText(measurement, c.key, ordinal))).join(','));
     });
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    if (toExcel) {
+      void openInExcel(blob, `takeoff-markups-${new Date().toISOString().slice(0, 10)}.csv`);
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -807,6 +812,16 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
         </div>
         <div className="mt-3 flex justify-end gap-2">
           <button type="button" onClick={() => setCsvCols(null)} className="rounded border border-border px-3 py-1 text-[11px] text-content-secondary hover:bg-surface-secondary">Cancel</button>
+          <button
+            type="button"
+            disabled={csvCols.size === 0}
+            onClick={() => { handleExport(listColumns.map((c) => c.key).filter((k) => csvCols.has(k)), true); setCsvCols(null); }}
+            className="rounded border border-oe-blue px-3 py-1 text-[11px] font-semibold text-oe-blue hover:bg-oe-blue/10 disabled:opacity-40"
+            title="Open the CSV straight in desktop Excel (save it from Excel)"
+            data-testid="ledger-csv-open-excel"
+          >
+            Open in Excel
+          </button>
           <button
             type="button"
             disabled={csvCols.size === 0}

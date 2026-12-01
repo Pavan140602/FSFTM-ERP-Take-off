@@ -193,6 +193,7 @@ import { useProjectContextStore } from '../../stores/useProjectContextStore';
 import { useAuthStore } from '../../stores/useAuthStore';
 import { usePreferencesStore } from '../../stores/usePreferencesStore';
 import { noteDownload } from '../../shared/lib/downloadNotice';
+import { openInExcel } from '../../features/takeoff/lib/open-in-excel';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { boqApi, type CreatePositionData, type Position } from '../../features/boq/api';
 import { takeoffApi, type MeasurementResponse } from '../../features/takeoff/api';
@@ -15802,7 +15803,7 @@ export default function TakeoffViewerModule({
 
 
   /** Export measurements to CSV */
-  const handleExportCSV = useCallback(() => {
+  const handleExportCSV = useCallback((toExcel = false) => {
     if (measurements.length === 0) return;
     const rows: string[] = ['Group,Type,Annotation,Value,Unit,Page'];
     // Bucket by group for subtotals, walking the SCREEN order rather than the
@@ -15882,6 +15883,10 @@ export default function TakeoffViewerModule({
     }
     const csvContent = rows.join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    if (toExcel) {
+      void openInExcel(blob, `takeoff-measurements-${new Date().toISOString().slice(0, 10)}.csv`);
+      return;
+    }
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
@@ -16954,7 +16959,7 @@ export default function TakeoffViewerModule({
   }, [pdfDoc, measurements, hiddenGroups, hiddenMeasurements, scale, groupColorMap, exportProjectName, measurementSystem, selectedProjectId, activeProjectId, proposalExportName, addToast, t]);
 
   /** Export measurements + summary to an .xlsx workbook. */
-  const handleExportExcel = useCallback(async () => {
+  const handleExportExcel = useCallback(async (toExcel = false) => {
     if (measurements.length === 0) {
       addToast({
         type: 'warning',
@@ -16983,6 +16988,11 @@ export default function TakeoffViewerModule({
       const blob = new Blob([buf], {
         type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       });
+      if (toExcel) {
+        // Straight into desktop Excel (save it from there).
+        await openInExcel(blob, buildExportFilename(exportProjectName, 'xlsx'));
+        return;
+      }
       triggerDownload(blob, buildExportFilename(exportProjectName, 'xlsx'));
       addToast({
         type: 'success',
@@ -21697,7 +21707,9 @@ export default function TakeoffViewerModule({
                 { label: 'Download PDF (with markups)', onClick: () => { void handleSaveVectorPdfRef.current(); }, testId: 'fsftm-file-save-pdf' },
                 { label: 'Export flattened PDF (picture + summary)…', onClick: () => { void handleExportPdf(); } },
                 { label: 'Export to Excel', onClick: () => { void handleExportExcel(); } },
+                { label: 'Open in Excel (workbook)', onClick: () => { void handleExportExcel(true); }, testId: 'fsftm-file-open-excel' },
                 { label: 'Export CSV', onClick: () => handleExportCSV() },
+                { label: 'Open CSV in Excel', onClick: () => handleExportCSV(true), testId: 'fsftm-file-open-csv-excel' },
                 { label: 'Send to BOQ / Estimate…', onClick: () => { void openExportDialog(); } },
                 { separator: true },
                 { label: fsftmWorkspace ? 'Exit workspace (back to ERP)' : 'Open full-window workspace', onClick: () => setFSFTMWorkspace((w) => !w), testId: 'fsftm-file-workspace' },
@@ -27325,7 +27337,7 @@ export default function TakeoffViewerModule({
                   })}
                 </button>
                 <button
-                  onClick={handleExportExcel}
+                  onClick={() => { void handleExportExcel(); }}
                   disabled={isExportingXlsx}
                   data-testid="takeoff-export-excel-button"
                   className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-xs font-semibold text-content-primary hover:bg-surface-tertiary transition-colors flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
@@ -27334,7 +27346,7 @@ export default function TakeoffViewerModule({
                   {t('takeoff_viewer.export_excel_xlsx', { defaultValue: 'Export Excel (.xlsx)' })}
                 </button>
                 <button
-                  onClick={handleExportCSV}
+                  onClick={() => handleExportCSV()}
                   data-testid="takeoff-export-csv-button"
                   className="w-full rounded-lg border border-border bg-surface-secondary px-3 py-2 text-xs font-semibold text-content-primary hover:bg-surface-tertiary transition-colors flex items-center justify-center gap-1.5"
                 >

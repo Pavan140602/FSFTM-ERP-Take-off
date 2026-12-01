@@ -6,6 +6,7 @@
  * workspace (outside full screen the browser's own download bar does the job).
  */
 import { useToastStore } from '@/stores/useToastStore';
+import { canOpenInExcel, openInExcel } from '@/features/takeoff/lib/open-in-excel';
 
 export interface DownloadedFile {
   name: string;
@@ -45,7 +46,13 @@ export function noteDownload(fileName: string, file?: Blob): void {
         type: 'success',
         title: 'Downloaded',
         message: `${fileName} - saved to your Downloads folder.`,
-        ...(file ? { action: { label: 'Open', onClick: () => openDownloadPreview({ name: fileName, blob: file }) } } : {}),
+        ...(file
+          ? {
+              action: canOpenInExcel(fileName)
+                ? { label: 'Open in Excel', onClick: () => { void openInExcel(file, fileName); } }
+                : { label: 'Open', onClick: () => openDownloadPreview({ name: fileName, blob: file }) },
+            }
+          : {}),
       },
       { duration: 10_000 },
     );

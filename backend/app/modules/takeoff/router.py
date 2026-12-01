@@ -7207,3 +7207,47 @@ async def studio_post_message(
         raise HTTPException(status_code=403, detail="Join the session first")
     await studio.post_message(session, s, str(user_id), body.text, body.mentions)
     return {"messages": await studio.messages(session, s)}
+
+
+# ── Open in Excel (user request 2026-12-01) ─────────────────────────────
+# The app uploads an export here and opens ``ms-excel:ofe|u|<GET url>``;
+# desktop Excel downloads the file from the GET route (it cannot send the
+# user's login, so the long random token in the URL is the key) and opens it
+# for editing. Files expire after a few minutes.
+
+
+@router.post(
+    "/exports/excel-handoff/",
+    dependencies=[Depends(RequirePermission("takeoff.read"))],
+)
+async def excel_handoff_upload(
+    user_id: CurrentUserId,
+    file: UploadFile = File(...),
+) -> dict[str, str]:
+    """Keep an export (.csv / .xlsx) briefly so Excel can open it."""
+    from app.modules.takeoff import excel_handoff
+
+    name = excel_handoff.safe_name(file.filename or "")
+    if name is None:
+        raise HTTPException(status_code=400, detail="Only .csv and .xlsx files can be opened in Excel.")
+    content = await file.read(excel_handoff.MAX_BYTES + 1)
+    if len(content) > excel_handoff.MAX_BYTES:
+        raise HTTPException(status_code=413, detail="The file is too large to open in Excel this way.")
+    token = excel_handoff.save(content, name)
+    return {"token": token, "name": name}
+
+
+@router.get("/exports/excel-handoff/{token}/{name}")
+async def excel_handoff_download(token: str, name: str) -> FileResponse:
+    """The handed-off file, for Excel (no login: the token is the key)."""
+    from app.modules.takeoff import excel_handoff
+
+    path = excel_handoff.path_for(token, name)
+    if path is None:
+        raise HTTPException(status_code=404, detail="This link has expired. Open the export in Excel again.")
+    return FileResponse(
+        path,
+        media_type=excel_handoff.media_type(name),
+        filename=name,
+        headers={"Cache-Control": "no-store"},
+    )
