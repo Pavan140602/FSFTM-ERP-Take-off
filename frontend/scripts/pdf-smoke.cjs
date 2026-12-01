@@ -312,6 +312,28 @@ const check = (name, ok, detail = '') => {
           !!capped && (capped.captions || []).includes('subject') && (capped.captions || []).includes('label') && capped.annotation === '362S162-33',
           capped ? `captions ${JSON.stringify(capped.captions)}` : 'markup gone',
         );
+        // Multiply dialog can be dragged to where the user wants it.
+        const mulBtn = page.locator('[data-testid="multiply-tool-toggle"]:visible').first();
+        if (await mulBtn.count()) {
+          await mulBtn.click();
+          await page.waitForTimeout(300);
+          const d0 = await box('[data-testid="multiply-dialog"]');
+          const hb = await box('[data-testid="multiply-drag-handle"]');
+          if (d0 && hb) {
+            await page.mouse.move(hb.x + 40, hb.y + hb.height / 2);
+            await page.mouse.down();
+            await page.mouse.move(hb.x + 40 - 160, hb.y + hb.height / 2 + 120, { steps: 8 });
+            await page.mouse.up();
+            await page.waitForTimeout(200);
+          }
+          const d1 = await box('[data-testid="multiply-dialog"]');
+          check('Multiply dialog moves when its title bar is dragged', !!d0 && !!d1 && Math.abs(d1.x - (d0.x - 160)) < 4 && Math.abs(d1.y - (d0.y + 120)) < 4, `${d0 ? `${Math.round(d0.x)},${Math.round(d0.y)}` : '-'} -> ${d1 ? `${Math.round(d1.x)},${Math.round(d1.y)}` : '-'}`);
+          await page.keyboard.press('Escape');
+          await page.evaluate(() => { try { localStorage.removeItem('takeoff.multiplyPos'); } catch { /* ignore */ } });
+          await page.waitForTimeout(300);
+          await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.8);
+          await page.waitForTimeout(300);
+        } else check('Multiply dialog moves when its title bar is dragged', false, 'Multiply button not visible');
         await page.keyboard.press('Delete');
         await page.waitForTimeout(400);
       }

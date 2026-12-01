@@ -4698,6 +4698,43 @@ export default function TakeoffViewerModule({
   const [multiplyDialog, setMultiplyDialog] = useState<{ measurementId: string } | null>(null);
   const multiplyDialogRef = useRef(multiplyDialog);
   multiplyDialogRef.current = multiplyDialog;
+  /** Where the user dragged the Multiply dialog (top-left, viewport px);
+   *  null = the default spot. Remembered between sessions. */
+  const [multiplyPos, setMultiplyPos] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const v = JSON.parse(localStorage.getItem('takeoff.multiplyPos') || 'null');
+      return v && Number.isFinite(v.x) && Number.isFinite(v.y) ? { x: v.x, y: v.y } : null;
+    } catch {
+      return null;
+    }
+  });
+  const multiplyDialogElRef = useRef<HTMLDivElement | null>(null);
+  /** Drag the Multiply dialog by its title bar, kept inside the window. */
+  const startMultiplyDrag = (e: React.PointerEvent<HTMLElement>) => {
+    if (e.button !== 0) return;
+    const el = multiplyDialogElRef.current;
+    if (!el) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    const dx = e.clientX - r.left;
+    const dy = e.clientY - r.top;
+    let last = { x: r.left, y: r.top };
+    const clamp = (x: number, y: number) => ({
+      x: Math.min(Math.max(0, x), Math.max(0, window.innerWidth - r.width)),
+      y: Math.min(Math.max(0, y), Math.max(0, window.innerHeight - 40)),
+    });
+    const move = (ev: PointerEvent) => {
+      last = clamp(ev.clientX - dx, ev.clientY - dy);
+      setMultiplyPos(last);
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      try { localStorage.setItem('takeoff.multiplyPos', JSON.stringify(last)); } catch { /* ignore */ }
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
   const [multiplyDirection, setMultiplyDirection] = useState<'right' | 'left' | 'up' | 'down'>('right');
   const [multiplyDistance, setMultiplyDistance] = useState(`1'-0"`);
   const multiplyDistanceRef = useRef(multiplyDistance);
@@ -28430,13 +28467,22 @@ export default function TakeoffViewerModule({
       {/* Multiply dialog: FSFTM-style linear copies. */}
       {multiplyDialog && (
         <div
-          className="fixed z-[70] left-1/2 top-20 -translate-x-1/2 w-full max-w-xs rounded-xl border border-border bg-surface-primary p-5 shadow-2xl"
+          ref={multiplyDialogElRef}
+          className={`fixed z-[70] w-full max-w-xs rounded-xl border border-border bg-surface-primary p-5 shadow-2xl ${multiplyPos ? '' : 'left-1/2 top-20 -translate-x-1/2'}`}
+          style={multiplyPos ? { left: Math.min(multiplyPos.x, Math.max(0, window.innerWidth - 320)), top: Math.min(multiplyPos.y, Math.max(0, window.innerHeight - 40)) } : undefined}
           role="dialog"
           aria-modal="false"
           aria-label={t('takeoff_viewer.multiply_title', { defaultValue: 'Multiply' })}
           data-testid="multiply-dialog"
         >
-            <h3 className="text-sm font-semibold text-content-primary">
+            {/* Title bar: drag it to put the dialog wherever suits the user. */}
+            <h3
+              className="-mx-5 -mt-5 mb-0 flex cursor-move select-none items-center gap-1.5 rounded-t-xl px-5 pt-4 pb-1 text-sm font-semibold text-content-primary"
+              onPointerDown={startMultiplyDrag}
+              title="Drag to move"
+              data-testid="multiply-drag-handle"
+            >
+              <GripVertical size={13} className="text-content-tertiary" />
               {t('takeoff_viewer.multiply_title', { defaultValue: 'Multiply' })}
             </h3>
             <div className="mt-4 space-y-3">
