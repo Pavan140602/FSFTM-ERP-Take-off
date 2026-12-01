@@ -323,6 +323,30 @@ const check = (name, ok, detail = '') => {
         made ? `label "${made.annotation}", subject "${(made.customFields || {}).Subject}"` : 'no markup drawn',
       );
       if (made) {
+        // Snap tracking (AutoCAD-style): pass over a corner, then a point a few px off its vertical line lands on it.
+        {
+          const ovr = await page.evaluate(() => { const c = document.querySelector('[data-testid="viewer-active"] canvas.absolute.left-0'); const r = c.getBoundingClientRect(); return { x: r.x, y: r.y, k: r.width / 1224 }; });
+          const corner = { x: ovr.x + made.points[0].x * ovr.k, y: ovr.y + made.points[0].y * ovr.k };
+          const ids0 = (await marks(1)).map((m) => m.id);
+          await page.locator('[data-strip-tool="distance"]').first().click();
+          await page.mouse.move(corner.x + 20, corner.y, { steps: 2 });
+          await page.mouse.move(corner.x, corner.y, { steps: 4 });
+          await page.waitForTimeout(150);
+          const p1 = { x: corner.x + 4, y: corner.y - cb.height * 0.2 };
+          await page.mouse.move(p1.x, p1.y, { steps: 8 });
+          await page.waitForTimeout(150);
+          const guide = await page.locator('[data-testid="fsftm-status-track"]').getAttribute('aria-pressed');
+          await page.mouse.click(p1.x, p1.y);
+          await page.waitForTimeout(250);
+          await page.mouse.click(p1.x + cb.width * 0.15, p1.y);
+          await page.waitForTimeout(700);
+          await page.keyboard.press('Escape');
+          await page.locator('[data-strip-tool="select"]').first().click();
+          await page.waitForTimeout(300);
+          const tracked = (await marks(1)).find((m) => !ids0.includes(m.id));
+          check('snap tracking: a point in line with a picked-up corner lands exactly on its line', guide === 'true' && !!tracked && Math.abs(tracked.points[0].x - made.points[0].x) < 1e-6, tracked ? `x ${tracked.points[0].x} vs corner ${made.points[0].x}` : 'no markup drawn');
+          if (tracked) { await page.keyboard.press('Control+z'); await page.waitForTimeout(400); }
+        }
         // Caption pick list: ticking "Subject" puts the Subject on the sheet next to the Label (user's choice).
         await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.8);
         await page.waitForTimeout(300);

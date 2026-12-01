@@ -537,6 +537,7 @@ async function hideEmbeddedMarkupLayer(doc: PDFDocumentProxy): Promise<void> {
  *  Hidden until the user turns on right-click > Add points for the markup. */
 import { createPortal } from 'react-dom';
 import { retainPdf, releasePdf as releasePooledPdf } from './data/pdf-doc-pool';
+import { acquireTrackPoint, alignTrack } from './data/align-track';
 import { useSharedState, getShared, setShared, clearShared } from './data/shared-state';
 import { useSmoothProgress } from './data/smooth-progress';
 import { TeamPanel } from './components/TeamPanel';
@@ -4495,6 +4496,19 @@ export default function TakeoffViewerModule({
    *  intersection / midpoint / edge), so the cue can draw the
    *  FSFTM-style marker for it. Null for markup-vertex snaps. */
   const [snapKind, setSnapKind] = useState<string | null>(null);
+  /** Snap tracking, AutoCAD-style (user request 2026-12-01): a point that
+   *  lines up with a picked-up corner of another markup (straight across or
+   *  up / down) locks onto that line, shown by a dotted tracking line. On by
+   *  default; the TRACK switch in the status bar turns it off (remembered). */
+  const [trackAlign, setTrackAlign] = useState<boolean>(() => {
+    try { return localStorage.getItem('oe-track-align') !== '0'; } catch { return true; }
+  });
+  const trackAlignRef = useRef(trackAlign);
+  trackAlignRef.current = trackAlign;
+  /** Corners picked up for tracking (by passing the mouse over them). */
+  const trackAcquiredRef = useRef<Point[]>([]);
+  /** The dotted tracking lines on screen (page units), or null. */
+  const [trackGuides, setTrackGuides] = useState<{ from: Point; to: Point }[] | null>(null);
   /** Line weights off (FSFTM View > Line Weights): render the
    *  sheet with hairline strokes so dense plans stay readable and
    *  individual lines stay pickable. Remembered across sessions. */
@@ -10533,6 +10547,42 @@ export default function TakeoffViewerModule({
     // will lock onto — ring for endpoints, ring + dot for shape
     // centers, triangle for midpoints, X for line crossings. Green
     // for markup-vertex snaps, blue for PDF-content snaps. Drawn
+    // Snap tracking: dotted lines from the picked-up corners to the cursor,
+    // run a little past it, with a small cross on each corner (AutoCAD-style).
+    if (trackGuides && liveCursor && !panning && !settingScale) {
+      const k = dpr * zoom;
+      ctx.save();
+      ctx.globalAlpha = 1;
+      ctx.strokeStyle = '#22C55E';
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.setLineDash([2 * dpr, 4 * dpr]);
+      for (const g of trackGuides) {
+        const fx = g.from.x * k;
+        const fy = g.from.y * k;
+        const tx = g.to.x * k;
+        const ty = g.to.y * k;
+        const len = Math.hypot(tx - fx, ty - fy) || 1;
+        const ext = 60 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(fx, fy);
+        ctx.lineTo(tx + ((tx - fx) / len) * ext, ty + ((ty - fy) / len) * ext);
+        ctx.stroke();
+      }
+      ctx.setLineDash([]);
+      for (const g of trackGuides) {
+        const fx = g.from.x * k;
+        const fy = g.from.y * k;
+        const r = 4 * dpr;
+        ctx.beginPath();
+        ctx.moveTo(fx - r, fy);
+        ctx.lineTo(fx + r, fy);
+        ctx.moveTo(fx, fy - r);
+        ctx.lineTo(fx, fy + r);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
     // last so it sits above everything, and shown during scale
     // calibration too: calibration picks snap now, so the cue is
     // the feedback that the pick locked on (#367).
@@ -10553,7 +10603,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles]);
+  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -11356,6 +11406,12 @@ export default function TakeoffViewerModule({
           activeTool === 'callout')
       ) {
         point = orthoSnap(activePoints[activePoints.length - 1]!, point);
+      }
+      // Snap tracking: the point lands exactly on the dotted tracking line.
+      if (!settingScale && !vsnap && !exactPoint && !lockedOnContent && canVertexSnap && trackAlignRef.current) {
+        const anchorT = activePoints[activePoints.length - 1];
+        const tr = alignTrack(point, [...trackAcquiredRef.current, ...activePoints], zoom, { anchor: anchorT, ortho: !!anchorT && straight() });
+        if (tr) point = tr.point;
       }
 
       // Setting scale mode (legacy meters-only dialog OR new calibration).
@@ -13773,6 +13829,10 @@ export default function TakeoffViewerModule({
           activePoints.length > 1
             ? [...snapVerticesRef.current, ...activePoints.slice(0, -1)]
             : snapVerticesRef.current;
+        // Snap tracking: a corner the mouse passes over is picked up.
+        if (trackAlignRef.current) {
+          trackAcquiredRef.current = acquireTrackPoint(trackAcquiredRef.current, pt, snapVerticesRef.current, zoomRef.current || 1);
+        }
         const vsnap = vertexSnapRef.current
           ? snapToVertex(pt, hoverSnapPool, zoomRef.current || 1, VERTEX_SNAP_SCREEN_PX)
           : null;
@@ -13781,6 +13841,7 @@ export default function TakeoffViewerModule({
           setSnapIsContent(false);
           setSnapKind(null);
           setLiveCursor(vsnap);
+          setTrackGuides((cur) => (cur ? null : cur));
         } else {
           const csnap = contentSnapRef.current ? (() => {
             const idx = contentSnapCache.current.get(currentPage);
@@ -13795,19 +13856,28 @@ export default function TakeoffViewerModule({
             setSnapIsContent(true);
             setSnapKind(csnap.kind);
             setLiveCursor(shown);
+            setTrackGuides((cur) => (cur ? null : cur));
           } else {
             setSnapPoint((cur) => (cur ? null : cur));
             setSnapIsContent(false);
             setSnapKind(null);
             const anchor = activePoints[activePoints.length - 1];
-            const snapped =
-              anchor && straight() ? orthoSnap(anchor, pt) : pt;
+            const ortho = !!anchor && straight();
+            let snapped =
+              anchor && ortho ? orthoSnap(anchor, pt) : pt;
+            // Snap tracking: line up with picked-up corners and this shape's own points.
+            const tr = trackAlignRef.current
+              ? alignTrack(pt, [...trackAcquiredRef.current, ...activePoints], zoomRef.current || 1, { anchor, ortho })
+              : null;
+            if (tr) snapped = tr.point;
+            setTrackGuides((cur) => (tr ? tr.guides : cur ? null : cur));
             setLiveCursor(snapped);
           }
         }
       } else {
         if (liveCursor) setLiveCursor(null);
         setSnapPoint((cur) => (cur ? null : cur));
+        setTrackGuides((cur) => (cur ? null : cur));
       }
 
       // Hover tooltip: in select mode, surface the topmost measurement under
@@ -13900,6 +13970,7 @@ export default function TakeoffViewerModule({
   /** Clear the transient HUD / hover state when the pointer leaves the canvas. */
   const handleCanvasMouseLeave = useCallback(() => {
     setLabelHoverId(null);
+    setTrackGuides(null);
     if (liveCursor) setLiveCursor(null);
     if (hoverInfo) setHoverInfo(null);
     setSnapPoint((cur) => (cur ? null : cur));
@@ -20198,6 +20269,8 @@ export default function TakeoffViewerModule({
     selectToolRef.current?.('select');
   };
   const selectTool = useCallback((tool: MeasureTool) => {
+    trackAcquiredRef.current = [];
+    setTrackGuides(null);
     // Only react to an ACTUAL tool change (#356). V maps to select, so pressing
     // it during a select-tool drag must not cancel the edit; and it is the
     // change of tool that makes a trailing click land in a different tool.
@@ -25374,6 +25447,19 @@ export default function TakeoffViewerModule({
                   data-testid="fsftm-status-snap"
                 >
                   SNAP
+                </button>
+                <button
+                  type="button"
+                  onClick={() => { setTrackAlign((x) => { const next = !x; try { localStorage.setItem('oe-track-align', next ? '1' : '0'); } catch { /* ignore */ } return next; }); setTrackGuides(null); trackAcquiredRef.current = []; }}
+                  aria-pressed={trackAlign}
+                  title="Snap tracking: pass the mouse over a corner of a markup, then a point in line with it (across or up / down) locks onto a dotted tracking line"
+                  className={clsx(
+                    'rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide border',
+                    trackAlign ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border text-content-tertiary',
+                  )}
+                  data-testid="fsftm-status-track"
+                >
+                  TRACK
                 </button>
                 <button
                   type="button"
