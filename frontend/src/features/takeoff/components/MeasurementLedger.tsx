@@ -83,6 +83,9 @@ export interface MeasurementLedgerProps {
   /** Replace the whole selection (Excel-style list selection: a plain click
    *  selects one row, Shift+click the run from the last row clicked). */
   onSetSelection?: (ids: string[]) => void;
+  /** Tick boxes in front of each row (default on). Off: rows are selected
+   *  by clicking them - plain, Ctrl and Shift - like a spreadsheet. */
+  checkboxes?: boolean;
   /** Per-measurement "Add to BOQ" action. When provided, a trailing
    *  action column appears on measurable rows (distance / polyline /
    *  area / volume / count) so a calibrated measurement can be pushed
@@ -230,12 +233,12 @@ function EditableCell({
 return (
   <button
     type="button"
-    onClick={(e) => {
+    onDoubleClick={(e) => {
       e.stopPropagation();
       setDraft(value);
       setEditing(true);
     }}
-    title={placeholder ?? 'Click to edit'}
+    title={placeholder ? `${placeholder} (double-click to edit)` : 'Double-click to edit'}
     data-testid={testId}
     className={clsx(
       'block w-full rounded-sm px-0.5 py-0.5 text-left transition-colors hover:bg-oe-blue/10 hover:outline hover:outline-1 hover:outline-oe-blue/40',
@@ -286,6 +289,7 @@ export function MeasurementLedger({
   onToggleSelect,
   onToggleSelectAll,
   onSetSelection,
+  checkboxes = true,
   onAddToBoq,
   onAddAllToBoq,
   onCreateRfi,
@@ -301,7 +305,7 @@ export function MeasurementLedger({
   formatQuantityCell,
 }: MeasurementLedgerProps) {
   const { t, i18n } = useTranslation();
-  const multiSelect = Boolean(onToggleSelect);
+  const multiSelect = Boolean(onToggleSelect) && checkboxes;
   /** Last row clicked: the start of a Shift+click run. */
   const anchorRef = useRef<string | null>(null);
   /** Ctrl / Cmd + click adds or removes one row from the selection; Shift +
@@ -327,6 +331,18 @@ export function MeasurementLedger({
         if (!anchorRef.current) anchorRef.current = m.id;
         return;
       }
+    }
+    if (onSetSelection && (e.ctrlKey || e.metaKey)) {
+      // Ctrl+click: add / remove just this row (row 1, then Ctrl+row 10 =
+      // exactly those two).
+      e.preventDefault();
+      const cur = new Set(selectedIds ?? []);
+      if (cur.size === 0 && selectedMeasurementId) cur.add(selectedMeasurementId);
+      if (cur.has(m.id)) cur.delete(m.id);
+      else cur.add(m.id);
+      onSetSelection([...cur]);
+      anchorRef.current = m.id;
+      return;
     }
     if (onToggleSelect && (e.ctrlKey || e.metaKey) && !e.shiftKey) {
       e.preventDefault();
@@ -479,6 +495,15 @@ for (const row of rows) {
 }
 return Array.from(map.entries());
   }, [rows]);
+
+  /** Ctrl+A in the list: select every listed row. */
+  const onListKeyDown = (e: React.KeyboardEvent) => {
+    if (!onSetSelection || !(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'a') return;
+    const tag = (e.target as HTMLElement).tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    e.preventDefault();
+    onSetSelection(rows.map((r) => r.measurement.id));
+  };
 
   const subtotals = useMemo(() => groupSubtotals(sorted), [sorted]);
   const subtotalByGroup = useMemo(() => {
@@ -801,7 +826,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
       })}
     </p>
   ) : (
-    <div ref={scrollContainerRef} className="max-h-[500px] overflow-auto">
+    <div ref={scrollContainerRef} className="max-h-[500px] overflow-auto" onKeyDown={onListKeyDown}>
       <table
         className="w-full text-[11px] tabular-nums"
         data-testid="ledger-table"
@@ -965,7 +990,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 subtotal={sub}
                 selectedId={selectedMeasurementId ?? null}
                 selectedIds={selectedIds}
-                onToggleSelect={onToggleSelect}
+                onToggleSelect={checkboxes ? onToggleSelect : undefined}
                 onRowClick={onRowClick}
                 onRowClickEvent={handleRowClickEvent}
                 onRowContextMenu={onRowContextMenu}
@@ -1090,8 +1115,7 @@ function GroupRows({
   return (
 <>
   {groupRows.map(({ ordinal, measurement }) => {
-    const primary = selectedId === measurement.id;
-    const selected = primary || Boolean(selectedIds?.has(measurement.id));
+    const selected = selectedId === measurement.id || Boolean(selectedIds?.has(measurement.id));
     // Reported (effective) quantity: folds slope / wastage / typical-
     // multiplier and the opening-deduction sign, so the row reconciles with
     // the net subtotal below and matches the export.
@@ -1139,10 +1163,10 @@ function GroupRows({
         className={clsx(
           'border-b border-border-light cursor-pointer transition-colors',
           'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40 focus-visible:ring-inset',
-          // Selected rows stand out: a solid tint and a blue bar on the left
-          // (the row last clicked a little stronger).
+          // Selected rows: one solid highlight across the row, as in a
+          // spreadsheet / markups list (every selected row the same).
           selected
-            ? clsx('text-content-primary shadow-[inset_3px_0_0_0_#2563EB]', primary ? 'bg-oe-blue/25' : 'bg-oe-blue/15')
+            ? 'bg-[#1f5f99] text-white hover:bg-[#1f5f99] [&_*]:!text-white'
             : 'hover:bg-surface-secondary/60',
         )}
         data-testid="ledger-row"

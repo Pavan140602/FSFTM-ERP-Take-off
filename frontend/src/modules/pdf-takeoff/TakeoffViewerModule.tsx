@@ -25393,6 +25393,7 @@ export default function TakeoffViewerModule({
                     selectedIds={selectedLedgerIds}
                     onToggleSelect={toggleLedgerSelect}
                     onToggleSelectAll={toggleLedgerSelectAll}
+                    checkboxes={false}
                     onSetSelection={(ids) => {
                       // Excel-style list selection: exactly these rows.
                       setSelectedLedgerIds(new Set(ids));

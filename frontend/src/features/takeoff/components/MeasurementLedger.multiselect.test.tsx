@@ -134,3 +134,61 @@ describe('Markups list: Excel-style selection, filter and CSV columns', () => {
     expect([...boxes].every((b) => (b as HTMLInputElement).checked)).toBe(true);
   });
 });
+
+function SheetHarness() {
+  const [sel, setSel] = useState<ReadonlySet<string>>(new Set());
+  return (
+    <>
+      <MeasurementLedger
+        measurements={ms}
+        groupColorMap={{ Columns: '#16A34A' }}
+        selectedIds={sel}
+        onToggleSelect={() => {}}
+        onToggleSelectAll={() => {}}
+        onSetSelection={(ids) => setSel(new Set(ids))}
+        checkboxes={false}
+        onFieldChange={() => {}}
+      />
+      <output data-testid="sel">{[...sel].sort((a, b) => Number(a.slice(1)) - Number(b.slice(1))).join(',')}</output>
+    </>
+  );
+}
+
+describe('Markups list: spreadsheet-style selection (no tick boxes)', () => {
+  it('shows no tick boxes', () => {
+    render(<SheetHarness />);
+    expect(screen.queryAllByRole('checkbox')).toHaveLength(0);
+  });
+
+  it('row 1 then Shift+row 10 selects all ten rows', () => {
+    render(<SheetHarness />);
+    const r = rowsOf();
+    fireEvent.click(r[0]!);
+    fireEvent.click(r[9]!, { shiftKey: true });
+    expect(screen.getByTestId('sel').textContent).toBe('m01,m02,m03,m04,m05,m06,m07,m08,m09,m10');
+  });
+
+  it('row 1 then Ctrl+row 10 selects only those two', () => {
+    render(<SheetHarness />);
+    const r = rowsOf();
+    fireEvent.click(r[0]!);
+    fireEvent.click(r[9]!, { ctrlKey: true });
+    expect(screen.getByTestId('sel').textContent).toBe('m01,m10');
+    fireEvent.click(r[0]!, { ctrlKey: true });
+    expect(screen.getByTestId('sel').textContent).toBe('m10');
+  });
+
+  it('a click on a Label cell selects the row; a double-click edits it', () => {
+    render(<SheetHarness />);
+    fireEvent.click(screen.getByTestId('ledger-label-m03'));
+    expect(screen.getByTestId('sel').textContent).toBe('m03');
+    fireEvent.doubleClick(screen.getByTestId('ledger-label-m03'));
+    expect(screen.getByDisplayValue('Column 03')).toBeTruthy();
+  });
+
+  it('Ctrl+A selects every listed row', () => {
+    render(<SheetHarness />);
+    fireEvent.keyDown(rowsOf()[0]!, { key: 'a', ctrlKey: true });
+    expect(screen.getByTestId('sel').textContent!.split(',')).toHaveLength(12);
+  });
+});
