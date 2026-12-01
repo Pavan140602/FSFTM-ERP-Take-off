@@ -55,6 +55,9 @@ import {
 
 export interface MeasurementLedgerProps {
   measurements: Measurement[];
+  /** Units to read in, overriding the account preference (PDF
+   *  Measurements passes 'imperial': FSFTM works in US units only). */
+  measurementSystem?: import('@/stores/usePreferencesStore').MeasurementSystem;
   /** Map of group name → hex color, for the row chip. */
   groupColorMap: Readonly<Record<string, string>>;
   /** Called when a row is clicked — parent navigates to the measurement. */
@@ -264,6 +267,7 @@ return (
 
 export function MeasurementLedger({
   measurements,
+  measurementSystem: measurementSystemProp,
   groupColorMap,
   onRowClick,
   onRowContextMenu,
@@ -328,7 +332,8 @@ export function MeasurementLedger({
   // Display the canonical-metric quantities in the user's preferred system.
   // Storage stays metric (D-TKC-016); this only converts at the view +
   // CSV-export boundary, matching how QuantityDisplay reads the preference.
-  const measurementSystem = usePreferencesStore((s) => s.measurementSystem);
+  const preferredSystem = usePreferencesStore((s) => s.measurementSystem);
+  const measurementSystem = measurementSystemProp ?? preferredSystem;
   const [sortCol, setSortCol] = useState<LedgerSortColumn>('ordinal');
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
   const [filter, setFilter] = useState<LedgerFilter>(emptyFilter());

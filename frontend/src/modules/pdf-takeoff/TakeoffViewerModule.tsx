@@ -5067,7 +5067,10 @@ export default function TakeoffViewerModule({
   // User's measurement system. Measurements are stored metric-canonical
   // (D-TKC-016); this drives display + export conversion (m -> ft, etc.).
   // Read with a selector so unrelated preference changes don't re-render.
-  const measurementSystem = usePreferencesStore((s) => s.measurementSystem);
+  // FSFTM works in US units only: PDF Measurements always reads in feet-inches
+  // (with fractions), ft², ft³ - never metres - whatever the account's
+  // regional setting says. Stored values stay metric-canonical.
+  const measurementSystem = 'imperial' as import('../../stores/usePreferencesStore').MeasurementSystem;
   /** Imperial fraction precision (Step 2) + the store's generic setter. */
   const imperialDenominator = usePreferencesStore((s) => s.imperialDenominator);
   const setPreference = usePreferencesStore((s) => s.setPreference);
@@ -8670,7 +8673,36 @@ export default function TakeoffViewerModule({
       const real = toRealDistance(px, scale);
       return { ...base, type: 'polyline', points: ordered, value: real, unit: scale.unitLabel, label: formatMeasurement(real, scale.unitLabel) };
     })();
-    for (const rawM of orderedMeasurements.filter((m) => m.page === currentPage && (m.id !== resumeTargetRef.current || !!resumeLive) && !hiddenGroups.has(m.group) && !hiddenMeasurements.has(m.id) && !hiddenTypes.has(m.type) && !(isAnnotationType(m.type) && hiddenGroups.has('__annotations__')) && !(m.auto?.cat === 'columns' && !autoShowColumns) && !(autoRoleFilter && m.auto?.cat === 'walls' && !wallPassesFilter(m.auto, autoRoleFilter)))) {
+    // A new Length / Polyline (and every Tool Chest length tool) draws as the
+    // markup it will become - the tool's own colour, width, Label and caption,
+    // length in feet-inches - instead of a generic dashed preview line.
+    const draftLive: Measurement | null = (() => {
+      if (resumeLive || settingScale || activePoints.length === 0) return null;
+      if (activeTool !== 'distance' && activeTool !== 'polyline') return null;
+      const pts = liveCursor && !panning ? [...activePoints, liveCursor] : [...activePoints];
+      if (pts.length < 2) return null;
+      let px = 0;
+      for (let i = 0; i < pts.length - 1; i++) px += pixelDistance(pts[i]!.x, pts[i]!.y, pts[i + 1]!.x, pts[i + 1]!.y);
+      const real = toRealDistance(px, scale);
+      const subject = (toolSubjectRef.current || '').trim();
+      const material = (toolLabelRef.current || '').trim();
+      return {
+        ...styleFieldsFor(toolStylesRef.current, activeTool),
+        ...(chestStyleRef.current ?? {}),
+        id: '__draft__',
+        type: activeTool === 'distance' ? 'distance' : 'polyline',
+        points: pts,
+        value: real,
+        unit: scale.unitLabel,
+        label: formatMeasurement(real, scale.unitLabel),
+        annotation: material,
+        ...(subject || material ? { customFields: { ...(subject ? { Subject: subject } : {}), ...(material ? { Material: material } : {}) } } : {}),
+        page: currentPage,
+        group: activeGroup,
+      } as Measurement;
+    })();
+    const liveMarkup = resumeLive ?? draftLive;
+    for (const rawM of [...orderedMeasurements.filter((m) => m.page === currentPage && (m.id !== resumeTargetRef.current || !!resumeLive) && !hiddenGroups.has(m.group) && !hiddenMeasurements.has(m.id) && !hiddenTypes.has(m.type) && !(isAnnotationType(m.type) && hiddenGroups.has('__annotations__')) && !(m.auto?.cat === 'columns' && !autoShowColumns) && !(autoRoleFilter && m.auto?.cat === 'walls' && !wallPassesFilter(m.auto, autoRoleFilter))), ...(draftLive ? [draftLive] : [])]) {
       // Repoint the dragged measurement to its live geometry (#357); the rest of
       // the loop then draws the band / labels / dots from the cursor position.
       const m = resumeLive && resumeLive.id === rawM.id ? resumeLive : previewMeasurement && previewMeasurement.id === rawM.id ? previewMeasurement : rawM;
@@ -9535,9 +9567,9 @@ export default function TakeoffViewerModule({
     // Draw active points (in-progress measurement)
     // A resumed markup draws itself above (resumeLive); its vertices show
     // clearly in its own colour (OE-DELIVERY 2026-11-25-fsftm-pdf).
-    if (resumeLive) {
+    if (liveMarkup) {
       {
-        const rc = resolveMeasurementColor(resumeLive, groupColorMap);
+        const rc = resolveMeasurementColor(liveMarkup, groupColorMap);
         ctx.save();
         ctx.strokeStyle = rc;
         ctx.setLineDash([]);
@@ -9552,7 +9584,7 @@ export default function TakeoffViewerModule({
         ctx.restore();
       }
     }
-    if (activePoints.length > 0 && !resumeLive) {
+    if (activePoints.length > 0 && !liveMarkup) {
       ctx.strokeStyle = '#ef4444';
       ctx.fillStyle = '#ef4444';
       // A live pen stroke is hundreds of samples; it draws as a line only.
@@ -9678,7 +9710,7 @@ export default function TakeoffViewerModule({
       !settingScale &&
       liveCursor &&
       !panning &&
-      !resumeLive &&
+      !liveMarkup &&
       activePoints.length > 0 &&
       (activeTool === 'distance' ||
         activeTool === 'polyline' ||
@@ -10423,7 +10455,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor]);
+  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -25271,6 +25303,7 @@ export default function TakeoffViewerModule({
                   </div>
                   <MeasurementLedger
                     measurements={filteredLedgerMeasurements as BaseMeasurement[]}
+                    measurementSystem={measurementSystem}
                     groupColorMap={groupColorMap}
                     onRowClick={handleLedgerRowClick}
                     onRowContextMenu={openListContextMenu}

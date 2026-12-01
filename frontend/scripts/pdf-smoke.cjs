@@ -285,6 +285,11 @@ const check = (name, ok, detail = '') => {
       await page.locator('[data-testid="props-tab"]').first().click();
       await page.mouse.click(cb.x + cb.width * 0.3, cb.y + cb.height * 0.8);
       await page.waitForTimeout(250);
+      // While drawing, lengths read in feet-inches (US), never metres.
+      await page.mouse.move(cb.x + cb.width * 0.5, cb.y + cb.height * 0.8, { steps: 4 });
+      await page.waitForTimeout(250);
+      const ro = await page.locator('[data-testid="draw-readout"]').first().innerText().catch(() => '');
+      check('live length while drawing reads in feet-inches, not metres', !ro || (/\d'/.test(ro) && !/\d\s?m\b/.test(ro)), ro.replace(/\s+/g, ' ').slice(0, 80));
       await page.mouse.click(cb.x + cb.width * 0.6, cb.y + cb.height * 0.8);
       await page.waitForTimeout(700);
       const applyS = page.locator('button', { hasText: 'Apply Scale' }).first();
