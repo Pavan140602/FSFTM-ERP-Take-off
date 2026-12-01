@@ -4479,13 +4479,27 @@ export default function TakeoffViewerModule({
    *  intersections and midpoints. */
   const [contentSnap, setContentSnap] = useState(() => {
     try {
-      return localStorage.getItem('oe-content-snap') !== '0';
+      // A new key (2026-12-01): an old "off" - easy to set by accident and
+      // easy to miss - no longer keeps snapping off for good.
+      return localStorage.getItem('oe-content-snap.v2') !== '0';
     } catch {
       return true;
     }
   });
   const contentSnapRef = useRef(contentSnap);
   contentSnapRef.current = contentSnap;
+  /** SNAP on / off (status bar, toolbar, shortcut). Turning it off says what
+   *  that means, so it is never off without the user knowing. */
+  const toggleContentSnap = () => {
+    const next = !contentSnapRef.current;
+    contentSnapRef.current = next;
+    setContentSnap(next);
+    setSnapPoint(null);
+    try { localStorage.setItem('oe-content-snap.v2', next ? '1' : '0'); } catch { /* ignore */ }
+    if (!next) {
+      addToast({ type: 'info', title: 'Snap is off', message: "Points no longer lock onto the drawing's lines, grids and corners. Click SNAP in the bottom bar to turn it back on." });
+    }
+  };
   /** The existing vertex the in-progress point is currently snapping to, in PDF
    *  units, or null. Drives the on-canvas snap ring cue. */
   const [snapPoint, setSnapPoint] = useState<Point | null>(null);
@@ -20774,7 +20788,7 @@ export default function TakeoffViewerModule({
       case 'group': if (ids[0]) groupSelection(ids[0]); break;
       case 'ungroup': if (ids[0]) ungroupSelection(ids[0]); break;
       case 'snapContent':
-        setContentSnap((v) => { const next = !v; try { localStorage.setItem('oe-content-snap', next ? '1' : '0'); } catch { /* ignore */ } return next; });
+        toggleContentSnap();
         setSnapPoint(null);
         break;
       default:
@@ -23278,7 +23292,7 @@ export default function TakeoffViewerModule({
                   <span className="text-[11px]">Snap</span>
                 </button>
                 <button
-                  onClick={() => { setContentSnap((v) => { const next = !v; try { localStorage.setItem('oe-content-snap', next ? '1' : '0'); } catch { /* ignore */ } return next; }); setSnapPoint(null); }}
+                  onClick={toggleContentSnap}
                   className={tbBtn(contentSnap, 'blue')}
                   title={t('takeoff_viewer.content_snap_hint', { defaultValue: 'Snap to the PDF drawing (endpoints, centers, intersections, midpoints)' })}
                   aria-label={t('takeoff_viewer.content_snap', { defaultValue: 'Snap to drawing content' })}
@@ -25437,7 +25451,7 @@ export default function TakeoffViewerModule({
                 ) : null}
                 <button
                   type="button"
-                  onClick={() => { setContentSnap((x) => { const next = !x; try { localStorage.setItem('oe-content-snap', next ? '1' : '0'); } catch { /* ignore */ } return next; }); setSnapPoint(null); }}
+                  onClick={toggleContentSnap}
                   aria-pressed={contentSnap}
                   title="Snap to the drawing's lines and points"
                   className={clsx(
