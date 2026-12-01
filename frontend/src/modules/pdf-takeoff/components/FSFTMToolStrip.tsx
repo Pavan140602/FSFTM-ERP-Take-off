@@ -83,17 +83,18 @@ export function FSFTMToolStrip({ tools, active, onSelect, areaRef, locked, onLoc
         data-locked={on && locked ? 'true' : undefined}
         className={clsx(
           'relative flex shrink-0 items-center rounded transition-colors',
-          inMenu ? 'h-7 w-full gap-2 px-2 text-left text-[12px]' : 'min-h-[50px] w-[66px] flex-col justify-center gap-0.5 px-0.5 py-1',
+          inMenu ? 'h-7 w-full gap-2 px-2 text-left text-[12px]' : 'min-h-[44px] w-[48px] flex-col justify-center gap-0.5 px-0 py-1',
           // Same look as the left rail: grey icons, blue when on (update 11).
           on ? 'bg-oe-blue text-white' : 'text-content-secondary hover:bg-surface-secondary hover:text-content-primary',
         )}
       >
         <span className="flex shrink-0" style={{ filter: on && !inMenu ? 'brightness(0) invert(1)' : 'grayscale(1) contrast(1.4)', opacity: on ? 1 : 0.85 }}>
-          <Icon size={inMenu ? 15 : 18} />
+          <Icon size={inMenu ? 15 : 17} />
         </span>
-        {/* Tool name under the icon - some users go by the name (update 15). */}
+        {/* Tool name under the icon - some users go by the name (update 15);
+            small type keeps the strip narrow so the sheet gets the room. */}
         {!inMenu && (
-          <span className="line-clamp-2 w-full whitespace-normal break-words text-center text-[10px] font-medium leading-[11px]" data-strip-label>
+          <span className="line-clamp-2 w-full whitespace-normal break-words text-center text-[8.5px] font-medium leading-[9.5px]" data-strip-label>
             {t.label}
           </span>
         )}
@@ -135,7 +136,7 @@ export function FSFTMToolStrip({ tools, active, onSelect, areaRef, locked, onLoc
       data-cols={1}
     >
       {canUp && (
-        <button type="button" onClick={() => scrollBy(-200)} aria-label="Scroll tools up" className="flex h-5 w-[66px] shrink-0 items-center justify-center rounded text-content-secondary hover:bg-surface-secondary" data-testid="fsftm-tool-strip-up">
+        <button type="button" onClick={() => scrollBy(-200)} aria-label="Scroll tools up" className="flex h-5 w-[48px] shrink-0 items-center justify-center rounded text-content-secondary hover:bg-surface-secondary" data-testid="fsftm-tool-strip-up">
           <ChevronDown size={15} className="rotate-180" />
         </button>
       )}
@@ -147,13 +148,13 @@ export function FSFTMToolStrip({ tools, active, onSelect, areaRef, locked, onLoc
       >
         {tools.map((t, i) => (
           <div key={t.tool} className="flex flex-col items-center">
-            {i > 0 && (tools[i - 1]!.kind !== t.kind || t.sepBefore) && <span className="my-1 w-10 border-t border-dotted border-content-tertiary/60" aria-hidden="true" />}
+            {i > 0 && (tools[i - 1]!.kind !== t.kind || t.sepBefore) && <span className="my-1 w-8 border-t border-dotted border-content-tertiary/60" aria-hidden="true" />}
             {btn(t)}
           </div>
         ))}
       </div>
       {canDown && (
-        <button type="button" onClick={() => scrollBy(200)} aria-label="Scroll tools down" title="More tools" className="flex h-6 w-[66px] shrink-0 items-center justify-center rounded text-content-secondary hover:bg-surface-secondary" data-testid="fsftm-tool-strip-more">
+        <button type="button" onClick={() => scrollBy(200)} aria-label="Scroll tools down" title="More tools" className="flex h-6 w-[48px] shrink-0 items-center justify-center rounded text-content-secondary hover:bg-surface-secondary" data-testid="fsftm-tool-strip-more">
           <ChevronDown size={16} />
         </button>
       )}
