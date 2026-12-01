@@ -256,6 +256,25 @@ const check = (name, ok, detail = '') => {
       await page.waitForTimeout(300);
       const after = await marks(1);
       check('caption drags with a drawing tool on (hand cursor, no new point)', curDraw === 'grab' && after.length === 1 && JSON.stringify(after[0].labelOffset || {}) !== off0, `cursor ${curDraw}, markups ${after.length}`);
+      // ... and turns: the rotate knob shows on the caption under the mouse.
+      const lab2 = { x: lab.x + 40, y: lab.y - 30 };
+      let knob2 = null;
+      for (let dy = -40; dy < 28 && !knob2; dy += 4) for (let dx = -120; dx < 220 && !knob2; dx += 4) {
+        await page.mouse.move(lab2.x, lab2.y);
+        await page.mouse.move(lab2.x + dx, lab2.y + dy);
+        await page.waitForTimeout(12);
+        if ((await cursorAt(lab2.x + dx, lab2.y + dy)).includes('alias')) knob2 = { x: lab2.x + dx, y: lab2.y + dy };
+      }
+      if (knob2) {
+        const rot0 = (await marks(1))[0].labelRotation;
+        await page.mouse.move(knob2.x, knob2.y);
+        await page.mouse.down();
+        await page.mouse.move(knob2.x + 30, knob2.y + 40, { steps: 8 });
+        await page.mouse.up();
+        await page.waitForTimeout(300);
+        const ms2 = await marks(1);
+        check('caption turns with a drawing tool on (no new point)', ms2.length === 1 && typeof ms2[0].labelRotation === 'number' && ms2[0].labelRotation !== rot0, `angle ${rot0} -> ${ms2[0]?.labelRotation}, markups ${ms2.length}`);
+      } else check('caption turns with a drawing tool on (no new point)', false, 'rotate knob not shown with the Distance tool on');
       await page.keyboard.press('Escape');
       await page.locator('[data-strip-tool="select"]').first().click();
       await page.waitForTimeout(200);

@@ -8316,9 +8316,12 @@ export default function TakeoffViewerModule({
      *  hugs the caption text plus a small grip dot above it, shown while the
      *  label is pointed at / dragged (solid) or its markup is selected (dashed). */
     const drawLabelCue = (id: string, x: number, y: number, w: number, h: number) => {
-      if (activeTool !== 'select') return;
-      const live = id === labelHoverId || id === labelDragId;
-      if (!live && id !== selectedMeasurementId) return;
+      const drawingTool = activeTool !== 'select';
+      // A drawing tool with a markup half-drawn: no cue (clicks place points).
+      if (drawingTool && activePoints.length > 0) return;
+      const live = id === labelHoverId || id === labelDragId || labelRotLive?.id === id;
+      // With a drawing tool only the caption under the mouse shows its cue.
+      if (!live && (drawingTool || id !== selectedMeasurementId)) return;
       const pad = 2 * dpr;
       ctx.save();
       ctx.strokeStyle = '#2563EB';
@@ -12974,6 +12977,8 @@ export default function TakeoffViewerModule({
             labelRotRef.current = { id, cx: kb.cx, cy: kb.cy, a0: Math.atan2(py - kb.cy, px - kb.cx), base, k, left: r.left, top: r.top, before: { ...km, points: [...km.points] } };
             setLabelRotLive({ id, deg: Math.round(base * 10) / 10 });
             setSelectedMeasurementId(id);
+            // With a drawing tool on, turning a caption must not also place a point.
+            if (activeToolRef.current !== 'select') suppressNextClickRef.current = true;
             e.preventDefault();
             return;
           }
@@ -13777,8 +13782,9 @@ export default function TakeoffViewerModule({
       labelHoverIdRef.current = overLabel;
       setLabelHoverId((prev) => (prev === overLabel ? prev : overLabel));
       if (activeTool !== 'select') {
-        // Drawing tools: a hand over a caption, the crosshair elsewhere.
-        const want = overLabel && !overKnob ? 'grab' : null;
+        // Drawing tools: a hand over a caption, the rotate cursor over its
+        // knob, the crosshair elsewhere.
+        const want = overLabel ? (overKnob ? 'rotate' : 'grab') : null;
         setSelectHoverCursor((prev) => (prev === want ? prev : want));
         if (hoverInfo) setHoverInfo(null);
       } else if (activeTool === 'select' && pt && overLabel) {
@@ -23916,11 +23922,13 @@ export default function TakeoffViewerModule({
                         ? 'grab'
                         : activeTool === 'select'
                           ? (labelRotLive ? 'grabbing' : labelDragId ? 'grabbing' : dragPreview ? 'grabbing' : selectHoverCursor === 'rotate' ? ROTATE_CURSOR : selectHoverCursor ?? legendCursor ?? 'default')
-                          : labelDragId
+                          : labelDragId || labelRotLive
                             ? 'grabbing'
-                            : selectHoverCursor === 'grab' && activePoints.length === 0
-                              ? 'grab'
-                              : 'crosshair',
+                            : selectHoverCursor === 'rotate' && activePoints.length === 0
+                              ? ROTATE_CURSOR
+                              : selectHoverCursor === 'grab' && activePoints.length === 0
+                                ? 'grab'
+                                : 'crosshair',
                   }}
                   onClick={handleCanvasClick}
                   onDoubleClick={handleCanvasDblClick}
