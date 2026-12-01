@@ -129,3 +129,44 @@ export function alignTrack(
   }
   return null;
 }
+
+/**
+ * Snap onto a drawing line AND in line with a picked-up corner: the point
+ * where the corner's vertical / horizontal tracking line crosses the drawing
+ * line the snap picked (a beam end on a wall line, exactly in line with
+ * another markup's corner). Null when no corner lines up there.
+ */
+export function trackOntoSegment(
+  cursor: TrackPoint,
+  corners: readonly TrackPoint[],
+  zoom: number,
+  seg: { a: TrackPoint; b: TrackPoint },
+  anchor?: TrackPoint,
+): TrackResult | null {
+  const tol = TRACK_TOLERANCE_PX / Math.max(zoom, 1e-6);
+  const near = TRACK_ACQUIRE_PX / Math.max(zoom, 1e-6);
+  const { a, b } = seg;
+  const minX = Math.min(a.x, b.x) - 1e-6;
+  const maxX = Math.max(a.x, b.x) + 1e-6;
+  const minY = Math.min(a.y, b.y) - 1e-6;
+  const maxY = Math.max(a.y, b.y) + 1e-6;
+  let best: { p: TrackPoint; from: TrackPoint; d: number } | null = null;
+  for (const c of corners) {
+    if (Math.hypot(c.x - cursor.x, c.y - cursor.y) <= near || (anchor && same(c, anchor))) continue;
+    // The corner's vertical line x = c.x meets the drawing line ...
+    if (Math.abs(c.x - cursor.x) <= tol && Math.abs(b.x - a.x) > 1e-9) {
+      const t = (c.x - a.x) / (b.x - a.x);
+      const p = { x: c.x, y: a.y + t * (b.y - a.y) };
+      const d = Math.hypot(p.x - cursor.x, p.y - cursor.y);
+      if (p.y >= minY && p.y <= maxY && d <= tol * 2 && (!best || d < best.d)) best = { p, from: c, d };
+    }
+    // ... or its horizontal line y = c.y does.
+    if (Math.abs(c.y - cursor.y) <= tol && Math.abs(b.y - a.y) > 1e-9) {
+      const t = (c.y - a.y) / (b.y - a.y);
+      const p = { x: a.x + t * (b.x - a.x), y: c.y };
+      const d = Math.hypot(p.x - cursor.x, p.y - cursor.y);
+      if (p.x >= minX && p.x <= maxX && d <= tol * 2 && (!best || d < best.d)) best = { p, from: c, d };
+    }
+  }
+  return best ? { point: best.p, guides: [{ from: best.from, to: best.p }] } : null;
+}

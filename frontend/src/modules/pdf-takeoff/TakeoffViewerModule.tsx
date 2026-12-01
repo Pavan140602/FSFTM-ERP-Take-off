@@ -537,7 +537,7 @@ async function hideEmbeddedMarkupLayer(doc: PDFDocumentProxy): Promise<void> {
  *  Hidden until the user turns on right-click > Add points for the markup. */
 import { createPortal } from 'react-dom';
 import { retainPdf, releasePdf as releasePooledPdf } from './data/pdf-doc-pool';
-import { acquireTrackPoint, alignTrack } from './data/align-track';
+import { acquireTrackPoint, alignTrack, trackOntoSegment } from './data/align-track';
 import { useSharedState, getShared, setShared, clearShared } from './data/shared-state';
 import { useSmoothProgress } from './data/smooth-progress';
 import { TeamPanel } from './components/TeamPanel';
@@ -11382,9 +11382,15 @@ export default function TakeoffViewerModule({
           const anchorPt = activePoints[activePoints.length - 1];
           // Straight line onto a drawing line: keep the 0/45/90 direction and
           // land where it meets that line (draw between two lines square).
+          const rawClick = point;
           point = csnap.kind === 'edge' && csnap.seg && anchorPt && !settingScale && straight()
             ? orthoOntoSegment(anchorPt, point, csnap.seg)
             : csnap.point;
+          // On a drawing line and in line with a picked-up corner: the crossing.
+          if (!settingScale && trackAlignRef.current && csnap.kind === 'edge' && csnap.seg) {
+            const trE = trackOntoSegment(rawClick, [...trackAcquiredRef.current, ...activePoints], zoom, csnap.seg, anchorPt);
+            if (trE) point = trE.point;
+          }
           contentLockedRef.current = true;
           setSnapIsContent(true);
           setSnapKind(csnap.kind);
@@ -13863,14 +13869,20 @@ export default function TakeoffViewerModule({
           })() : null;
           if (csnap) {
             const anchorH = activePoints[activePoints.length - 1];
-            const shown = csnap.kind === 'edge' && csnap.seg && anchorH && straight()
+            let shown = csnap.kind === 'edge' && csnap.seg && anchorH && straight()
               ? orthoOntoSegment(anchorH, pt, csnap.seg)
               : csnap.point;
+            // On a drawing line and in line with a picked-up corner: the
+            // crossing of the two (AutoCAD-style tracking onto an edge).
+            const trE = trackAlignRef.current && csnap.kind === 'edge' && csnap.seg
+              ? trackOntoSegment(pt, [...trackAcquiredRef.current, ...activePoints], zoomRef.current || 1, csnap.seg, anchorH)
+              : null;
+            if (trE) shown = trE.point;
             setSnapPoint(shown);
             setSnapIsContent(true);
             setSnapKind(csnap.kind);
             setLiveCursor(shown);
-            setTrackGuides((cur) => (cur ? null : cur));
+            setTrackGuides((cur) => (trE ? trE.guides : cur ? null : cur));
           } else {
             setSnapPoint((cur) => (cur ? null : cur));
             setSnapIsContent(false);

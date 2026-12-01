@@ -336,6 +336,7 @@ const check = (name, ok, detail = '') => {
           await page.mouse.move(p1.x, p1.y, { steps: 8 });
           await page.waitForTimeout(150);
           const guide = await page.locator('[data-testid="fsftm-status-track"]').getAttribute('aria-pressed');
+          if (process.env.PDF_SMOKE_DEBUG) console.log('   debug track', JSON.stringify({ k: ovr.k, corner, p1, made: made.points, guide, ortho: await page.locator('button', { hasText: 'Ortho' }).first().getAttribute('aria-pressed').catch(() => '?'), vsnap: await page.locator('[data-testid="vertex-snap-toggle"]').first().getAttribute('aria-pressed').catch(() => '?') }));
           await page.mouse.click(p1.x, p1.y);
           await page.waitForTimeout(250);
           await page.mouse.click(p1.x + cb.width * 0.15, p1.y);

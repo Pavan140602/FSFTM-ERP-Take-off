@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { acquireTrackPoint, alignTrack, TRACK_MAX_ACQUIRED } from './align-track';
+import { acquireTrackPoint, alignTrack, trackOntoSegment, TRACK_MAX_ACQUIRED } from './align-track';
 
 describe('snap tracking (AutoCAD-style)', () => {
   it('locks onto the line straight below a corner of another markup', () => {
@@ -33,5 +33,19 @@ describe('snap tracking (AutoCAD-style)', () => {
     expect(acq).toHaveLength(1);
     for (let i = 0; i < 10; i++) acq = acquireTrackPoint(acq, { x: i * 50, y: 0 }, [{ x: i * 50, y: 0 }], 1);
     expect(acq).toHaveLength(TRACK_MAX_ACQUIRED);
+  });
+});
+
+describe('snap tracking onto a drawing line', () => {
+  it('puts the point where the corner line crosses the drawing line', () => {
+    // A horizontal wall line at y = 396; a markup corner at x = 366.5 above it.
+    const r = trackOntoSegment({ x: 370.5, y: 396.4 }, [{ x: 366.5, y: 529.5 }], 1, { a: { x: 60, y: 396 }, b: { x: 1164, y: 396 } });
+    expect(r?.point).toEqual({ x: 366.5, y: 396 });
+  });
+
+  it('works on a sloped line too, and only within the line', () => {
+    const seg = { a: { x: 0, y: 0 }, b: { x: 100, y: 100 } };
+    expect(trackOntoSegment({ x: 52, y: 51 }, [{ x: 50, y: 300 }], 1, seg)?.point).toEqual({ x: 50, y: 50 });
+    expect(trackOntoSegment({ x: 152, y: 151 }, [{ x: 150, y: 300 }], 1, seg)).toBeNull();
   });
 });
