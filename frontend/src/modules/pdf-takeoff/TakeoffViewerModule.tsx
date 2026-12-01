@@ -16811,6 +16811,8 @@ export default function TakeoffViewerModule({
     setProposalExportName(exportProjectName);
     setShowProposalExport(true);
   }, [pdfDoc, measurements.length, exportProjectName, addToast, t]);
+  // Its toolbar button was removed (user request 2026-12-01); kept for reuse.
+  void openProposalExport;
 
   /** Live corrected preview of the dialog's name input. */
   const correctedProposalName = useMemo(
@@ -19776,6 +19778,8 @@ export default function TakeoffViewerModule({
       setLinkPickerBoqs([]);
     }
   }, [addToast, t, selectedProjectId, selectedBoqId, activeProjectId, activeBoqIdFromStore, loadPickerBoqs]);
+  // The Markups list "Add to Bid Schedule (n)" button was removed (user request 2026-12-01).
+  void handleLedgerAddAllToBoq;
 
 
   /* ── Undo ────────────────────────────────────────────────────────── */
@@ -23228,18 +23232,8 @@ export default function TakeoffViewerModule({
                   <span className="takeoff-toolbar-label">Download PDF</span>
                 </button>
 
-                {/* Export to Proposal+Quotation - saves the annotated PDF server-side. */}
-                <button
-                  onClick={openProposalExport}
-                  disabled={isUploadingProposal || !pdfDoc}
-                  className="inline-flex h-7 items-center gap-1.5 rounded-md border border-oe-blue/40 bg-oe-blue/5 px-2.5 text-xs font-semibold text-oe-blue hover:bg-oe-blue/10 transition-all disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/50"
-                  title={t('takeoff_viewer.export_proposal_hint', { defaultValue: 'Save this drawing as a PDF with your measurements and markups in the Proposal+Quotation folder' })}
-                  aria-label={t('takeoff_viewer.export_proposal', { defaultValue: 'Export to Proposal+Quotation' })}
-                  data-testid="toolbar-export-proposal-button"
-                >
-                  {isUploadingProposal ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
-                  <span className="takeoff-toolbar-label">{t('takeoff_viewer.export_proposal', { defaultValue: 'Export to Proposal+Quotation' })}</span>
-                </button>
+                {/* "Export to Proposal+Quotation" button removed at the user's
+                    request (2026-12-01); the dialog code stays for reuse. */}
 
                 {/* New file */}
                 <label className={`${tbBtn(false)} cursor-pointer`} title={t('takeoff_viewer.load_new_pdf', { defaultValue: 'Load new PDF' })} aria-label={t('takeoff_viewer.load_new_pdf', { defaultValue: 'Load new PDF' })}>
@@ -25404,7 +25398,6 @@ export default function TakeoffViewerModule({
                     onToggleSelect={toggleLedgerSelect}
                     onToggleSelectAll={toggleLedgerSelectAll}
                     onAddToBoq={handleLedgerAddToBoq}
-                    onAddAllToBoq={handleLedgerAddAllToBoq}
                     onCreateRfi={openRfiForMeasurement}
                     customColumns={customColumns}
                     onAddCustomColumn={handleAddCustomColumn}
