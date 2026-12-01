@@ -21,6 +21,7 @@ import {
   HelpCircle,
   Link2,
   Plus,
+  Search,
   X,
 } from 'lucide-react';
 import type { Measurement } from '../lib/takeoff-types';
@@ -54,6 +55,10 @@ import {
 
 export interface MeasurementLedgerProps {
   measurements: Measurement[];
+  /** Header title (default "Ledger"); PDF Measurements shows "Markups list". */
+  title?: string;
+  /** No card of its own (border, padding): it sits in a panel that has one. */
+  bare?: boolean;
   /** Units to read in, overriding the account preference (PDF
    *  Measurements passes 'imperial': FSFTM works in US units only). */
   measurementSystem?: import('@/stores/usePreferencesStore').MeasurementSystem;
@@ -269,6 +274,8 @@ return (
 
 export function MeasurementLedger({
   measurements,
+  title,
+  bare = false,
   measurementSystem: measurementSystemProp,
   groupColorMap,
   onRowClick,
@@ -551,24 +558,39 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
 
   return (
 <div
-  className="rounded-md border border-border/80 bg-surface-primary/80 backdrop-blur-sm p-3 shadow-sm"
+  className={bare ? '' : 'rounded-md border border-border/80 bg-surface-primary/80 backdrop-blur-sm p-3 shadow-sm'}
   data-testid="measurement-ledger"
 >
-  <div className="flex items-center justify-between mb-2 gap-2">
-    <p className="text-xs font-semibold text-content-primary">
-      {t('takeoff_viewer.ledger', { defaultValue: 'Ledger' })}{' '}
-      <span className="text-content-tertiary tabular-nums">
-        ({rows.length}/{measurements.length})
+  {/* One header row: title and count, the panel's own controls, then
+      filter / Filters / Column / CSV on the right. */}
+  <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+    <p className="whitespace-nowrap text-xs font-semibold text-content-primary">
+      {title ?? t('takeoff_viewer.ledger', { defaultValue: 'Ledger' })}{' '}
+      <span className="font-normal text-content-tertiary tabular-nums">
+        {rows.length === measurements.length ? measurements.length : `${rows.length} of ${measurements.length}`}
       </span>
     </p>
     {headerExtra}
-    <div className="flex items-center gap-1">
+    <div className="ml-auto flex flex-wrap items-center gap-1">
       {/* Filter by any column (Label, Subject, ...), user request 2026-12-01. */}
-      <div className="flex items-center rounded border border-border bg-surface-primary" data-testid="ledger-text-filter">
+      <div className="flex h-6 items-center rounded border border-border bg-surface-primary focus-within:border-oe-blue" data-testid="ledger-text-filter">
+        <Search size={11} className="ml-1.5 shrink-0 text-content-tertiary" aria-hidden="true" />
+        <input
+          value={textFilter}
+          onChange={(e) => setTextFilter(e.target.value)}
+          placeholder="Filter markups..."
+          className="w-28 bg-transparent px-1.5 text-[11px] text-content-primary placeholder:text-content-tertiary focus:outline-none"
+          data-testid="ledger-text-filter-input"
+        />
+        {textFilter && (
+          <button type="button" onClick={() => setTextFilter('')} className="px-1 text-content-tertiary hover:text-content-primary" aria-label="Clear the text filter">
+            <X size={10} />
+          </button>
+        )}
         <select
           value={textFilterCol}
           onChange={(e) => setTextFilterCol(e.target.value)}
-          className="max-w-[92px] bg-transparent px-1 py-0.5 text-[10px] text-content-secondary focus:outline-none"
+          className="h-full max-w-[96px] border-l border-border bg-transparent px-1 text-[11px] text-content-secondary focus:outline-none"
           title="Column to filter on"
           data-testid="ledger-text-filter-column"
         >
@@ -577,27 +599,15 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
             <option key={c.key} value={c.key}>{c.label}</option>
           ))}
         </select>
-        <input
-          value={textFilter}
-          onChange={(e) => setTextFilter(e.target.value)}
-          placeholder="Filter..."
-          className="w-24 border-l border-border bg-transparent px-1.5 py-0.5 text-[10px] text-content-primary focus:outline-none"
-          data-testid="ledger-text-filter-input"
-        />
-        {textFilter && (
-          <button type="button" onClick={() => setTextFilter('')} className="px-1 text-content-tertiary hover:text-content-primary" aria-label="Clear the text filter">
-            <X size={10} />
-          </button>
-        )}
       </div>
       <button
         type="button"
         onClick={() => setShowFilters((v) => !v)}
         className={clsx(
-          'flex items-center gap-1 px-1.5 py-1 rounded text-[10px] transition-colors',
+          'flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors',
           showFilters || hasFilters
-            ? 'bg-oe-blue/10 text-oe-blue border border-oe-blue/30'
-            : 'hover:bg-surface-secondary text-content-tertiary border border-transparent',
+            ? 'border-oe-blue/40 bg-oe-blue/10 text-oe-blue'
+            : 'border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary',
         )}
         aria-pressed={showFilters}
         data-testid="ledger-filter-toggle"
@@ -613,7 +623,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           <button
             type="button"
             onClick={() => setNewColumnDraft('')}
-            className="flex items-center gap-1 px-1.5 py-1 rounded text-[10px] hover:bg-surface-secondary text-content-tertiary border border-transparent transition-colors"
+            className="flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary"
             title={t('takeoff_viewer.ledger_add_column_hint', {
               defaultValue: 'Add your own column to the ledger',
             })}
@@ -650,7 +660,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
         type="button"
         onClick={() => setCsvCols(new Set(listColumns.map((c) => c.key)))}
         disabled={rows.length === 0}
-        className="flex items-center gap-1 px-1.5 py-1 rounded text-[10px] hover:bg-surface-secondary text-content-tertiary disabled:opacity-40 disabled:pointer-events-none transition-colors"
+        className="flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary disabled:pointer-events-none disabled:opacity-40"
         title={t('takeoff_viewer.export_filtered_csv', {
           defaultValue: 'Export filtered view as CSV',
         })}
@@ -783,7 +793,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
 
   {measurements.length === 0 ? (
     <p
-      className="text-xs text-content-tertiary py-6 text-center"
+      className="py-3 text-center text-xs text-content-tertiary"
       data-testid="ledger-empty"
     >
       {t('takeoff_viewer.ledger_empty', {

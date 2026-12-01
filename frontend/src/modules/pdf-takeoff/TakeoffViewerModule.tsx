@@ -14870,7 +14870,8 @@ export default function TakeoffViewerModule({
   );
 
   /** Markups List filter (FSFTM-style). */
-  const [markupFilter, setMarkupFilter] = useState<MarkupFilter>({});
+  // The list's own filter box replaced the old search field (2026-12-01).
+  const [markupFilter] = useState<MarkupFilter>({});
   const [showTotals, setShowTotals] = useState(true);
 
   /** FSFTM-style legend panel collapsed state (sidebar). */
@@ -25343,66 +25344,49 @@ export default function TakeoffViewerModule({
                   onKeyDown={onLedgerHandleKeyDown}
                 />
                 <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-                  <div className="flex items-center gap-2 px-1 pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setManageColumnsOpen(true)}
-                      className="text-[10px] font-semibold uppercase tracking-widest text-content-tertiary hover:text-oe-blue transition-colors"
-                      title={t('takeoff_viewer.manage_columns', { defaultValue: 'Manage columns' })}
-                    >
-                      {t('takeoff_viewer.markups_list', { defaultValue: 'Markups List' })}
-                    </button>
-                    <div className="ml-auto flex items-center gap-1.5">
-                      <div className="relative">
-                        <Search size={12} className="absolute left-1.5 top-1/2 -translate-y-1/2 text-content-tertiary" />
-                        <input
-                          type="text"
-                          value={markupFilter.search || ''}
-                          onChange={(e) => setMarkupFilter((f) => ({ ...f, search: e.target.value || undefined }))}
-                          placeholder={t('takeoff_viewer.filter_search', { defaultValue: 'Filter...' })}
-                          className="h-6 w-32 rounded border border-border bg-surface-primary pl-6 pr-1 text-xs"
-                          data-testid="ledger-filter-search"
-                        />
-                      </div>
-                      <button
-                        onClick={() => setShowTotals((v) => !v)}
-                        className={tbBtn(showTotals, 'blue')}
-                        title={t('takeoff_viewer.totals_hint', { defaultValue: 'Show totals by type' })}
-                        data-testid="ledger-totals-toggle"
-                      >
-                        <Sigma size={14} />
-                      </button>
-                      {(markupFilter.search || markupFilter.types?.length) && (
-                        <button
-                          onClick={() => setMarkupFilter({})}
-                          className="rounded p-1 text-content-tertiary hover:bg-surface-secondary"
-                          title={t('takeoff_viewer.filter_clear', { defaultValue: 'Clear filter' })}
-                        >
-                          <X size={14} />
-                        </button>
-                      )}
-                    </div>
-                  </div>
                   <MeasurementLedger
                     measurements={filteredLedgerMeasurements as BaseMeasurement[]}
+                    title={t('takeoff_viewer.markups_list_title', { defaultValue: 'Markups list' })}
+                    bare
                     measurementSystem={measurementSystem}
                     groupColorMap={groupColorMap}
                     onRowClick={handleLedgerRowClick}
                     onRowContextMenu={openListContextMenu}
                     headerExtra={
-                      <div className="flex overflow-hidden rounded border border-border text-[10px]" role="group" aria-label="Markups shown" data-testid="ledger-scope">
-                        {(['page', 'all'] as const).map((sc) => (
-                          <button
-                            key={sc}
-                            type="button"
-                            onClick={() => setLedgerScope(sc)}
-                            className={ledgerScope === sc ? 'bg-oe-blue px-2 py-0.5 text-white' : 'px-2 py-0.5 text-content-secondary hover:bg-surface-secondary'}
-                            aria-pressed={ledgerScope === sc}
-                            data-testid={`ledger-scope-${sc}`}
-                          >
-                            {sc === 'page' ? 'This sheet' : 'All sheets'}
-                          </button>
-                        ))}
+                      <div className="flex items-center gap-1">
+                        <div className="flex h-6 overflow-hidden rounded border border-border text-[11px]" role="group" aria-label="Markups shown" data-testid="ledger-scope">
+                          {(['page', 'all'] as const).map((sc) => (
+                            <button
+                              key={sc}
+                              type="button"
+                              onClick={() => setLedgerScope(sc)}
+                              className={ledgerScope === sc ? 'bg-oe-blue px-2 text-white' : 'px-2 text-content-secondary hover:bg-surface-secondary'}
+                              aria-pressed={ledgerScope === sc}
+                              data-testid={`ledger-scope-${sc}`}
+                            >
+                              {sc === 'page' ? 'This sheet' : 'All sheets'}
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => setShowTotals((v) => !v)}
+                          className={`flex h-6 w-6 items-center justify-center rounded border transition-colors ${showTotals ? 'border-oe-blue bg-oe-blue text-white' : 'border-border text-content-secondary hover:bg-surface-secondary'}`}
+                          title={t('takeoff_viewer.totals_hint', { defaultValue: 'Show totals by type' })}
+                          aria-pressed={showTotals}
+                          data-testid="ledger-totals-toggle"
+                        >
+                          <Sigma size={13} />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setManageColumnsOpen(true)}
+                          className="flex h-6 w-6 items-center justify-center rounded border border-border text-content-secondary transition-colors hover:bg-surface-secondary"
+                          title={t('takeoff_viewer.manage_columns', { defaultValue: 'Manage columns (show / hide, your own columns)' })}
+                          data-testid="ledger-manage-columns"
+                        >
+                          <Settings2 size={13} />
+                        </button>
                       </div>
                     }
                     selectedMeasurementId={selectedMeasurementId}
