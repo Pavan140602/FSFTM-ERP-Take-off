@@ -353,7 +353,7 @@ import { FSFTMMenuBar } from './components/FSFTMMenuBar';
 import { FSFTMPropertiesBar, type PropsBarPatch } from './components/FSFTMPropertiesBar';
 import { FSFTMToolStrip, type StripTool } from './components/FSFTMToolStrip';
 import { FSFTM_SHORTCUTS, FSFTM_EXTRA_HELP, matchFSFTMShortcut, fsftmKeyForTool } from './data/fsftm-shortcuts';
-import { fontPrefix, selectionTotals } from '../../features/takeoff/lib/takeoff-fsftm-props';
+import { fontPrefix, selectionTotals, TEXT_CAPTIONS } from '../../features/takeoff/lib/takeoff-fsftm-props';
 import { formatInUnits, formatMarkupQuantity, splitQuantityText } from '../../features/takeoff/lib/takeoff-display-units';
 import { FSFTMToolChest } from './components/FSFTMToolChest';
 import { FramingLayoutDialog, type FramingRequest } from './components/FramingLayoutDialog';
@@ -564,6 +564,19 @@ import {
 } from './data/workspace';
 
 const ADD_POINT_TYPES = new Set(['area', 'volume', 'perimeter', 'polygon', 'cloud', 'cloudPlus', 'polygonCutout']);
+
+/** The name line a markup prints on the sheet (and in an exported PDF).
+ *  `labelText` is its Label; `name` is what is printed: the Label, with the
+ *  Subject in front when the user ticked "Subject" in the Caption pick list
+ *  ("Subject" alone shows just the Subject). An auto markup reads as its
+ *  profile. */
+function sheetNameOf(m: Measurement): { name: string; labelText: string } {
+  const labelText = m.auto ? displayDesignation(m.annotation?.trim() || m.auto.des) : (m.annotation?.trim() || '');
+  if (m.auto || !m.captions?.includes('subject')) return { name: labelText, labelText };
+  const subject = m.customFields?.Subject?.trim() || '';
+  const parts = [subject, m.captions.includes('label') ? labelText : ''].filter(Boolean);
+  return { name: parts.join(' '), labelText };
+}
 
 /** Stable empty list: a compared revision shows no markups of this drawing. */
 const NO_MEASUREMENTS: never[] = [];
@@ -894,7 +907,7 @@ interface Measurement {
    *  caption units, caption pick list and caption text style per markup. */
   dispUnit?: 'in' | 'ft' | 'ftin' | 'mm' | 'cm' | 'm' | 'km';
   dispAreaUnit?: 'sq in' | 'sq ft' | 'sq cm' | 'sq m' | 'sq mm';
-  captions?: ('label' | 'length' | 'area' | 'perimeter' | 'wallArea' | 'depth' | 'volume' | 'count')[];
+  captions?: ('label' | 'subject' | 'length' | 'area' | 'perimeter' | 'wallArea' | 'depth' | 'volume' | 'count')[];
   labelFont?: string;
   labelBold?: boolean;
   labelItalic?: boolean;
@@ -8257,24 +8270,22 @@ export default function TakeoffViewerModule({
     ) => {
       // An auto markup's sheet label is its profile; its Subject ("Beam")
       // lives in the Markups list only (OE-DELIVERY 2026-11-02-fsftm-markups-list).
-      const name = m.auto
-        ? displayDesignation(m.annotation?.trim() || m.auto.des)
-        // The sheet shows the markup's Label only. Subject is the comment /
-        // category field (Markups list, legend, PDF comment) and never
-        // replaces the Label on the drawing.
-        : (m.annotation?.trim() || '');
+      // The sheet shows the markup's Label. Subject is the comment / category
+      // field; it joins the name line only when the user ticks "Subject" in
+      // the Caption pick list.
+      const { name, labelText } = sheetNameOf(m);
       const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
       const value = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current, imperialDenominator);
       // Per-markup label mode narrows the global switches (OE-DELIVERY 2026-11-02-fsftm-properties).
       const parts = labelParts(m.labelMode);
-      // Caption pick list (FSFTM Properties toolbar): 'label' shows the name line.
+      // Caption pick list (FSFTM Properties toolbar): 'label' / 'subject' show the name line.
       // A markup's own Caption choice wins over the global switches (FSFTM):
       // "Label, Length" on a markup shows its length even when the toolbar
       // Values / Colours dimension switches are off (update 23).
-      const showName = (m.captions ? m.captions.includes('label') : labelShowName && parts.name) && name.length > 0;
+      const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
       // A tool's Label is also kept as the Material field; don't print it twice.
-      const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === name);
-      const showValue = (m.captions ? m.captions.some((c) => c !== 'label') : showDimensions && labelShowDimension && parts.value) && value.length > 0;
+      const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
+      const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
       // Label rotation: for linear measurements (distance, polyline), rotate
       // the pill to match the line direction — horizontal line → horizontal
       // text, vertical → vertical, angular → angular. Other types stay horizontal.
@@ -16273,15 +16284,13 @@ export default function TakeoffViewerModule({
     } else if (m.type === 'angle' && P.length === 3) at = { x: P[0]!.x + 40, y: P[0]!.y };
     else if (m.type === 'arc') at = fsftmLabelAnchor(m);
     if (!at) return undefined;
-    const name = m.auto
-      ? displayDesignation(m.annotation?.trim() || m.auto.des)
-      : (m.annotation?.trim() || ''); // Label only, as on the sheet (Subject is the comment field)
+    const { name, labelText } = sheetNameOf(m); // as on the sheet: Label, plus Subject when ticked in Caption
     const material = m.auto ? '' : (m.customFields?.Material?.trim() || '');
     const value = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
     const parts = labelParts(m.labelMode);
-    const showName = (m.captions ? m.captions.includes('label') : labelShowName && parts.name) && name.length > 0;
-    const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === name);
-    const showValue = (m.captions ? m.captions.some((c) => c !== 'label') : showDimensions && labelShowDimension && parts.value) && value.length > 0;
+    const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
+    const showMaterial = labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
+    const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
     if (!showName && !showMaterial && !showValue) return undefined;
     let angle = 0;
     if ((m.type === 'distance' || m.type === 'polyline') && P.length >= 2) {

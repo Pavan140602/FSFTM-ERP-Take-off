@@ -27,9 +27,9 @@ describe('fsftm properties bar helpers', () => {
     expect(captionValueText(line({ captions: ['label'] }), scale, 'metric')).toBe('');
   });
   it('offers captions per tool', () => {
-    expect(captionOptionsFor('distance')).toEqual(['label', 'length', 'wallArea', 'depth']);
+    expect(captionOptionsFor('distance')).toEqual(['label', 'length', 'wallArea', 'depth', 'subject']);
     expect(captionOptionsFor('area')).toContain('perimeter');
-    expect(captionOptionsFor('count')).toEqual(['label', 'count']);
+    expect(captionOptionsFor('count')).toEqual(['label', 'count', 'subject']);
   });
   it('cleans label style input', () => {
     expect(cleanLabelStyle({ labelBold: true, labelTextSize: 1000, dispUnit: 'yd', captions: ['label', 'x', 'label'] })).toEqual({ labelBold: true, captions: ['label'] });

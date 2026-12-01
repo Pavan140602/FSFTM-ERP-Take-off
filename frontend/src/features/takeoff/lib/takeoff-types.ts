@@ -148,7 +148,7 @@ export interface Measurement {
    *  caption units, caption pick list and caption text style per markup. */
   dispUnit?: 'in' | 'ft' | 'ftin' | 'mm' | 'cm' | 'm' | 'km';
   dispAreaUnit?: 'sq in' | 'sq ft' | 'sq cm' | 'sq m' | 'sq mm';
-  captions?: ('label' | 'length' | 'area' | 'perimeter' | 'wallArea' | 'depth' | 'volume' | 'count')[];
+  captions?: ('label' | 'subject' | 'length' | 'area' | 'perimeter' | 'wallArea' | 'depth' | 'volume' | 'count')[];
   labelFont?: string;
   labelBold?: boolean;
   labelItalic?: boolean;

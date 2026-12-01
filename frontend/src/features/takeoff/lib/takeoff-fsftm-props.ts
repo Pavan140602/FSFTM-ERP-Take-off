@@ -10,7 +10,7 @@ export type DispUnit = 'in' | 'ft' | 'ftin' | 'mm' | 'cm' | 'm' | 'km';
 /** Area unit a markup's caption reads in. */
 export type AreaDispUnit = 'sq in' | 'sq ft' | 'sq cm' | 'sq m' | 'sq mm';
 /** What a markup's caption shows (FSFTM "Caption" pick list). */
-export type CaptionKey = 'label' | 'length' | 'area' | 'perimeter' | 'wallArea' | 'depth' | 'volume' | 'count';
+export type CaptionKey = 'label' | 'subject' | 'length' | 'area' | 'perimeter' | 'wallArea' | 'depth' | 'volume' | 'count';
 
 export const DISP_UNITS: readonly { id: DispUnit; label: string }[] = [
   { id: 'in', label: 'in' },
@@ -30,6 +30,7 @@ export const AREA_DISP_UNITS: readonly { id: AreaDispUnit; label: string }[] = [
 ];
 export const CAPTION_LABELS: Record<CaptionKey, string> = {
   label: 'Label',
+  subject: 'Subject',
   length: 'Length',
   area: 'Area',
   perimeter: 'Perimeter',
@@ -53,14 +54,19 @@ const LINEAR = new Set(['distance', 'polyline', 'perimeter', 'diameter', 'radius
 const AREAL = new Set(['area', 'rectarea', 'polygonCutout', 'ellipseCutout', 'dynamicFill']);
 
 /** Caption choices that make sense for a markup type (FSFTM shows the same
- *  list for every tool; the irrelevant ones are left out here). */
+ *  list for every tool; the irrelevant ones are left out here). 'subject'
+ *  is offered last on every type: off unless the user ticks it, it adds the
+ *  markup's Subject to the sheet caption next to its Label. */
 export function captionOptionsFor(type: string): CaptionKey[] {
-  if (LINEAR.has(type)) return ['label', 'length', 'wallArea', 'depth'];
-  if (AREAL.has(type)) return ['label', 'area', 'perimeter', 'depth', 'volume'];
-  if (type === 'volume') return ['label', 'volume', 'area', 'perimeter', 'depth'];
-  if (type === 'count') return ['label', 'count'];
-  return ['label'];
+  if (LINEAR.has(type)) return ['label', 'length', 'wallArea', 'depth', 'subject'];
+  if (AREAL.has(type)) return ['label', 'area', 'perimeter', 'depth', 'volume', 'subject'];
+  if (type === 'volume') return ['label', 'volume', 'area', 'perimeter', 'depth', 'subject'];
+  if (type === 'count') return ['label', 'count', 'subject'];
+  return ['label', 'subject'];
 }
+
+/** Caption keys that print text, not a quantity. */
+export const TEXT_CAPTIONS: ReadonlySet<CaptionKey> = new Set<CaptionKey>(['label', 'subject']);
 export function hasLengthUnit(type: string): boolean {
   return LINEAR.has(type) || AREAL.has(type) || type === 'volume';
 }

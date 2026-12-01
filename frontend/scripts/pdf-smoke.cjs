@@ -299,10 +299,23 @@ const check = (name, ok, detail = '') => {
         made ? `label "${made.annotation}", subject "${(made.customFields || {}).Subject}"` : 'no markup drawn',
       );
       if (made) {
-        await page.keyboard.press('Control+z');
+        // Caption pick list: ticking "Subject" puts the Subject on the sheet next to the Label (user's choice).
+        await page.mouse.click(cb.x + cb.width * 0.45, cb.y + cb.height * 0.8);
+        await page.waitForTimeout(300);
+        await page.locator('[data-testid="props-caption"]').first().click();
+        await page.locator('[data-testid="props-caption-subject"]').first().check();
+        await page.locator('[data-testid="props-caption-close"]').first().click();
+        await page.waitForTimeout(300);
+        const capped = (await marks(1)).find((m) => m.id === made.id);
+        check(
+          'Caption "Subject" is a choice: ticking it keeps the Label and adds the Subject',
+          !!capped && (capped.captions || []).includes('subject') && (capped.captions || []).includes('label') && capped.annotation === '362S162-33',
+          capped ? `captions ${JSON.stringify(capped.captions)}` : 'markup gone',
+        );
+        await page.keyboard.press('Delete');
         await page.waitForTimeout(400);
       }
-      check('(cleanup) the Subject/Label test markup is undone', (await marks(1)).length === before.length, `${(await marks(1)).length} markups`);
+      check('(cleanup) the Subject/Label test markup is removed', (await marks(1)).length === before.length, `${(await marks(1)).length} markups`);
     }
 
     // ── A caption turned along an angled line: the hand shows all along it ──

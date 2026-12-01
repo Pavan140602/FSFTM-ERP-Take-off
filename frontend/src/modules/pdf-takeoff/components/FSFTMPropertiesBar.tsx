@@ -184,7 +184,7 @@ function CaptionPicker({
     };
   }, [open]);
   // With no pick list yet, tick what the markup shows today.
-  const primary = options.filter((o) => o !== 'label').slice(0, 1);
+  const primary = options.filter((o) => o !== 'label' && o !== 'subject').slice(0, 1);
   const current =
     value ??
     (labelMode === 'none' ? [] : labelMode === 'name' ? ['label' as CaptionKey] : labelMode === 'value' ? primary : (['label', ...primary] as CaptionKey[]));
