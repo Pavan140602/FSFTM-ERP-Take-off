@@ -64,7 +64,7 @@ import { legendFont, legendLook, legendMetrics, legendTotalHeight, LEGEND_DEFAUL
 import { LegendPropertiesPanel } from './components/LegendPropertiesPanel';
 import { SetScaleDialog } from './components/SetScaleDialog';
 import { CombineDialog, NewPdfDialog, type CombineItem } from './components/PdfCreateDialogs';
-import { wordsFromItems, wordsInRect, lineBoxes, textOf, type Word, type RawItem } from './data/text-words';
+import { wordsFromItems, wordsInRect, wordsBetween, markerBand, lineBoxes, textOf, type Word, type RawItem } from './data/text-words';
 import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDialog, type ExtractOptions } from './components/PageToolsDialogs';
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import * as pdfPages from './data/pdf-pages';
@@ -9613,16 +9613,11 @@ export default function TakeoffViewerModule({
         const ry = Math.min(p0.y, p1.y) * dpr * zoom;
         const rw = Math.abs(p1.x - p0.x) * dpr * zoom;
         const rh = Math.abs(p1.y - p0.y) * dpr * zoom;
+        // A highlighter pen: see-through ink only - no outline, no name.
         ctx.fillStyle = annoColor;
-        ctx.globalAlpha = 0.25;
+        ctx.globalAlpha = Math.max(0.1, Math.min(0.8, m.fillAlpha ?? 0.4));
         ctx.fillRect(rx, ry, rw, rh);
         ctx.globalAlpha = 1;
-        ctx.strokeStyle = annoColor;
-        ctx.lineWidth = 1 * dpr;
-        ctx.strokeRect(rx, ry, rw, rh);
-        ctx.lineWidth = 2 * dpr;
-        // Annotation label at top-left
-        drawAnnotationLabel(m.annotation, rx, ry - 4 * dpr, annoColor);
       }
     }
     // Reset any AI-suggestion styling before drawing in-progress shapes.
@@ -10428,9 +10423,16 @@ export default function TakeoffViewerModule({
             ctx.fillRect(bx, by, bw, bh);
           }
       } else if (activeTool === 'highlight') {
-        ctx.globalAlpha = 0.35;
-        ctx.fillStyle = '#FDE047';
-        ctx.fillRect(bx, by, bw, bh);
+        // Like Word / a highlighter: on text it follows the words in reading
+        // order as the mouse moves; elsewhere a marker band.
+        ctx.globalAlpha = 0.4;
+        ctx.fillStyle = col;
+        const pw = pageWordsRef.current.get(currentPage);
+        const ha = { x: boxDragRect.x0, y: boxDragRect.y0 };
+        const hb = { x: boxDragRect.x1, y: boxDragRect.y1 };
+        const flow = pw ? wordsBetween(pw, ha, hb) : null;
+        const hk = dpr * zoom;
+        for (const r of flow && flow.length ? lineBoxes(flow) : [markerBand(ha, hb)]) ctx.fillRect(r.x * hk, r.y * hk, r.w * hk, r.h * hk);
       } else if (activeTool === 'cloud' || activeTool === 'cloudPlus') {
         // Track box while dragging; scallops once released (update 12).
         ctx.setLineDash([6 * dpr, 4 * dpr]);
@@ -11807,7 +11809,7 @@ export default function TakeoffViewerModule({
         boxDragRef.current = null;
         setBoxDragRect(null);
         const ep = bd && bd.moved ? pointerToPdf(e) : null;
-        if (bd && ep && Math.abs(ep.x - bd.start.x) > 1 && Math.abs(ep.y - bd.start.y) > 1) {
+        if (bd && ep && ((Math.abs(ep.x - bd.start.x) > 1 && Math.abs(ep.y - bd.start.y) > 1) || (activeTool === 'highlight' && Math.hypot(ep.x - bd.start.x, ep.y - bd.start.y) > 2))) {
           const a = bd.start;
           if ((activeTool === 'cloud' || activeTool === 'cloudPlus') && activePoints.length === 0) {
             const corners = [a, { x: ep.x, y: a.y }, ep, { x: a.x, y: ep.y }];
@@ -11839,9 +11841,14 @@ export default function TakeoffViewerModule({
             const col = annotationColor;
             const grp = activeGroup;
             void (async () => {
-              const sel = wordsInRect(await wordsOfPageRef.current(pg), { x0: a.x, y0: a.y, x1: ep.x, y1: ep.y });
-              const boxes = sel.length ? lineBoxes(sel) : [{ x: Math.min(a.x, ep.x), y: Math.min(a.y, ep.y), w: Math.abs(ep.x - a.x), h: Math.abs(ep.y - a.y) }];
+              // Like Word / a highlighter: from the word pressed on to the
+              // word let go on, in reading order; off text, a marker band.
+              const sel = wordsBetween(await wordsOfPageRef.current(pg), a, ep) ?? [];
+              const boxes = sel.length ? lineBoxes(sel) : [markerBand(a, ep)];
               const stamp = Date.now();
+              // One highlight: its lines share the name and move / delete together.
+              const hlName = nextAnnotation(tool);
+              const hlGroup = boxes.length > 1 ? `hl_${stamp}` : undefined;
               const ms: Measurement[] = boxes.map((b, i) => ({
                 id: `m_${stamp}_h${i}`,
                 type: tool,
@@ -11849,7 +11856,8 @@ export default function TakeoffViewerModule({
                 value: 0,
                 unit: '',
                 label: '',
-                annotation: nextAnnotation(tool),
+                annotation: hlName,
+                ...(hlGroup ? { markupGroupId: hlGroup } : {}),
                 // The highlighted words, kept for the list / export (not drawn).
                 customFields: { ...((extra as { customFields?: Record<string, string> }).customFields ?? {}), ...(sel.length ? { Text: textOf(sel).split('\n')[i]?.slice(0, 200) ?? '' } : {}) },
                 ...extra,
@@ -13175,6 +13183,7 @@ export default function TakeoffViewerModule({
         textSelStartRef.current = tp;
         setTextSel(null);
         if (tp) setTextSelBox({ x0: tp.x, y0: tp.y, x1: tp.x, y1: tp.y });
+        void wordsOfPageRef.current(currentPageRef.current);
         e.preventDefault();
         return;
       }
@@ -14080,7 +14089,8 @@ export default function TakeoffViewerModule({
       setTextSelBox(null);
       const pg = currentPageRef.current;
       void (async () => {
-        const sel = wordsInRect(await wordsOfPageRef.current(pg), { x0: st.x, y0: st.y, x1: tp.x, y1: tp.y });
+        const pw = await wordsOfPageRef.current(pg);
+        const sel = wordsBetween(pw, st, tp) ?? wordsInRect(pw, { x0: st.x, y0: st.y, x1: tp.x, y1: tp.y });
         if (sel.length === 0) {
           setTextSel(null);
           addToast({ type: 'info', title: 'No text here', message: 'This part of the sheet has no selectable text (it may be drawn as lines or a scan).' });
@@ -16491,6 +16501,10 @@ export default function TakeoffViewerModule({
   /** Always the current reader (the canvas handlers are memoised). */
   const wordsOfPageRef = useRef(wordsOfPage);
   wordsOfPageRef.current = wordsOfPage;
+  // The highlighter follows the words live: read this page's words up front.
+  useEffect(() => {
+    if (activeTool === 'highlight') void wordsOfPageRef.current(currentPage);
+  }, [activeTool, currentPage, pdfDoc]);
   /** Text Select tool (bottom bar): drag over text, it is shown and copied. */
   const [textSelArmed, setTextSelArmed] = useState(false);
   const textSelArmedRef = useRef(false);
@@ -25325,17 +25339,32 @@ export default function TakeoffViewerModule({
                   />
                 )}
                 {/* Text Select: the drag box and the selected lines (update 21). */}
-                {textSelBox && (
-                  <div
-                    className="pointer-events-none absolute z-20 border border-dashed border-oe-blue bg-oe-blue/10"
-                    style={{
-                      left: `${Math.min(textSelBox.x0, textSelBox.x1) * zoom}px`,
-                      top: `${Math.min(textSelBox.y0, textSelBox.y1) * zoom + overlayTop}px`,
-                      width: `${Math.abs(textSelBox.x1 - textSelBox.x0) * zoom}px`,
-                      height: `${Math.abs(textSelBox.y1 - textSelBox.y0) * zoom}px`,
-                    }}
-                  />
-                )}
+                {textSelBox && (() => {
+                  // Started on a word: select like Word, line by line, live.
+                  const pw = pageWordsRef.current.get(currentPage);
+                  const flow = pw ? wordsBetween(pw, { x: textSelBox.x0, y: textSelBox.y0 }, { x: textSelBox.x1, y: textSelBox.y1 }) : null;
+                  if (flow && flow.length) {
+                    return lineBoxes(flow).map((b, i) => (
+                      <div
+                        key={i}
+                        className="pointer-events-none absolute z-20 bg-sky-400/35 mix-blend-multiply"
+                        style={{ left: `${b.x * zoom}px`, top: `${b.y * zoom + overlayTop}px`, width: `${b.w * zoom}px`, height: `${b.h * zoom}px` }}
+                        data-testid="text-sel-live"
+                      />
+                    ));
+                  }
+                  return (
+                    <div
+                      className="pointer-events-none absolute z-20 border border-dashed border-oe-blue bg-oe-blue/10"
+                      style={{
+                        left: `${Math.min(textSelBox.x0, textSelBox.x1) * zoom}px`,
+                        top: `${Math.min(textSelBox.y0, textSelBox.y1) * zoom + overlayTop}px`,
+                        width: `${Math.abs(textSelBox.x1 - textSelBox.x0) * zoom}px`,
+                        height: `${Math.abs(textSelBox.y1 - textSelBox.y0) * zoom}px`,
+                      }}
+                    />
+                  );
+                })()}
                 {textSel && textSel.page === currentPage && textSel.boxes.map((b, i) => (
                   <div
                     key={i}
@@ -25817,7 +25846,7 @@ export default function TakeoffViewerModule({
                     {activeTool === 'cloud' && t('takeoff_viewer.hint_cloud', { defaultValue: 'Click cloud outline points.' })}
                     {activeTool === 'arrow' && t('takeoff_viewer.hint_arrow', { defaultValue: 'Click arrow start, then end.' })}
                     {activeTool === 'rectangle' && t('takeoff_viewer.hint_rectangle', { defaultValue: 'Click two corners.' })}
-                    {activeTool === 'highlight' && t('takeoff_viewer.hint_highlight', { defaultValue: 'Drag to highlight a region.' })}
+                    {activeTool === 'highlight' && t('takeoff_viewer.hint_highlight', { defaultValue: 'Drag across text to highlight it, like a highlighter pen (word to word, line by line). Drag anywhere else for a marker band.' })}
                     {activeTool === 'line' && t('takeoff_viewer.hint_line', { defaultValue: 'Click start, then end.' })}
                     {activeTool === 'polygon' && t('takeoff_viewer.hint_polygon', { defaultValue: 'Click vertices; double-click or right-click to close.' })}
                     {activeTool === 'ellipse' && t('takeoff_viewer.hint_ellipse', { defaultValue: 'Click two opposite corners of the ellipse box.' })}

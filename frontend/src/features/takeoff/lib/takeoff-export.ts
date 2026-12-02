@@ -695,15 +695,11 @@ export function renderMeasurementsOnCanvas(
       const ry = Math.min(p0.y, p1.y) * dpr * zoom;
       const rw = Math.abs(p1.x - p0.x) * dpr * zoom;
       const rh = Math.abs(p1.y - p0.y) * dpr * zoom;
+      // Highlighter ink only, as on screen: no outline, no name.
       ctx.fillStyle = annoColor;
-      ctx.globalAlpha = 0.25;
+      ctx.globalAlpha = Math.max(0.1, Math.min(0.8, (m as { fillAlpha?: number }).fillAlpha ?? 0.4));
       ctx.fillRect(rx, ry, rw, rh);
       ctx.globalAlpha = 1;
-      ctx.strokeStyle = annoColor;
-      ctx.lineWidth = 1 * dpr;
-      ctx.strokeRect(rx, ry, rw, rh);
-      ctx.lineWidth = 2 * dpr;
-      drawLabel(m.annotation, rx, ry - 4 * dpr, annoColor);
       continue;
     }
 
