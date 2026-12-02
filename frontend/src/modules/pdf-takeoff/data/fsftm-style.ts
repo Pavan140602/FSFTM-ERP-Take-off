@@ -137,6 +137,34 @@ export function patchToolStyle(styles: ToolStyles, tool: string, patch: Partial<
   return next;
 }
 
+/** Every tool starts plain: a black line and no fill / background, so the
+ *  user styles it as needed. Highlight keeps its marker yellow and Count its
+ *  filled dots (they would not show otherwise). */
+export function plainStyleFor(tool: string): ToolStyle {
+  if (tool === 'highlight') return {};
+  if (tool === 'count') return { color: '#000000' };
+  return { color: '#000000', fillAlpha: 0 };
+}
+
+const PROJECT_DEFAULTS_KEY = 'takeoff.toolDefaults.v1.';
+
+/** The looks the user saved with Set as Default, for one project. */
+export function loadProjectToolDefaults(project: string): ToolStyles {
+  try {
+    return parseToolStyles(localStorage.getItem(PROJECT_DEFAULTS_KEY + project));
+  } catch {
+    return {};
+  }
+}
+
+export function saveProjectToolDefaults(project: string, styles: ToolStyles): void {
+  try {
+    localStorage.setItem(PROJECT_DEFAULTS_KEY + project, JSON.stringify(styles));
+  } catch {
+    /* private mode / quota */
+  }
+}
+
 /** Fields to spread into a new markup drawn with ``tool``. */
 export function styleFieldsFor(styles: ToolStyles, tool: string): ToolStyle {
   return { ...(styles[tool] ?? {}) };

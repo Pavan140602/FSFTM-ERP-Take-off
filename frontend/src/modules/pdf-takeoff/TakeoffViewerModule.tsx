@@ -54,7 +54,7 @@
 // DDC-CWICR-OE-2026
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
-import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, loadToolTextStyle, saveToolTextStyle, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE } from './data/text-box';
+import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault } from './data/text-box';
 import NumberCombo from './components/NumberCombo';
 import TextFormatBar from './components/TextFormatBar';
 import ColorPicklist from './components/ColorPicklist'; // OE-DELIVERY 2026-11-12-fsftm-ui
@@ -86,9 +86,10 @@ import {
   type ToolStyles,
   lineDashFor,
   labelParts,
-  loadToolStyles,
-  saveToolStyles,
   patchToolStyle,
+  plainStyleFor,
+  loadProjectToolDefaults,
+  saveProjectToolDefaults,
   styleFieldsFor,
   wheelZoomFactor,
   TYPE_LABELS,
@@ -1117,19 +1118,19 @@ const ANNOTATION_COLORS: AnnotationColor[] = [
 
 /** Default colors for each annotation tool */
 const DEFAULT_ANNOTATION_COLORS: Record<AnnotationToolType, string> = {
-  cloud: '#EF4444',
-  arrow: '#3B82F6',
+  cloud: '#000000',
+  arrow: '#000000',
   text: '#000000',
-  rectangle: '#22C55E',
+  rectangle: '#000000',
   highlight: '#FACC15',
-  line: '#EF4444',
-  polylineMarkup: '#EF4444',
-  cloudPlus: '#EF4444',
-  polygon: '#3B82F6',
-  ellipse: '#8B5CF6',
-  pen: '#EF4444',
-  callout: '#EF4444',
-  stamp: '#16A34A',
+  line: '#000000',
+  polylineMarkup: '#000000',
+  cloudPlus: '#000000',
+  polygon: '#000000',
+  ellipse: '#000000',
+  pen: '#000000',
+  callout: '#000000',
+  stamp: '#000000',
 };
 
 /* ── Measurement Groups ───────────────────────────────────────────── */
@@ -4375,6 +4376,7 @@ export default function TakeoffViewerModule({
     const material = toolLabelRef.current;
     const stamp: Partial<Measurement> = {
       // The armed tool's FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties).
+      ...plainStyleFor(sketchCtxRef.current.activeTool),
       ...styleFieldsFor(toolStylesRef.current, sketchCtxRef.current.activeTool),
       // An armed Tool Chest tool's own properties win (FSFTM).
       ...(chestStyleRef.current ?? {}),
@@ -4765,10 +4767,11 @@ export default function TakeoffViewerModule({
   const exactPointRef = useRef<Point | null>(null);
   /* FSFTM Properties (OE-DELIVERY 2026-11-02-fsftm-properties): per-tool style for the
    * next markup, and show/hide by markup type. */
-  const [toolStyles, setToolStyles] = useState<ToolStyles>(() => loadToolStyles());
+  // This session's tool looks; they start from the project's saved defaults
+  // (loaded below) and are only kept with Set as Default.
+  const [toolStyles, setToolStyles] = useState<ToolStyles>({});
   const toolStylesRef = useRef(toolStyles);
   toolStylesRef.current = toolStyles;
-  useEffect(() => saveToolStyles(toolStyles), [toolStyles]);
   const [hiddenTypes, setHiddenTypes] = useState<Set<string>>(() => {
     try {
       const raw = localStorage.getItem('takeoff.hiddenTypes');
@@ -5096,7 +5099,7 @@ export default function TakeoffViewerModule({
    *  typed, the style new boxes start with (the Text Box tool's default),
    *  the height a dragged-out box keeps, and the drag that draws a box. */
   const [textInputStyle, setTextInputStyle] = useState<Partial<TextStyle> | undefined>(undefined);
-  const [toolTextStyle, setToolTextStyle] = useState<Partial<TextStyle>>(() => loadToolTextStyle());
+  const [toolTextStyle, setToolTextStyle] = useState<Partial<TextStyle>>({});
   /** Walls shown: one role (Shear Wall ...) or every wall (OE-DELIVERY 2026-11-08-stud-walls). */
   const [autoRoleFilter, setAutoRoleFilter] = useState<string | null>(null);
   const [textInputMinH, setTextInputMinH] = useState(0);
@@ -5118,7 +5121,6 @@ export default function TakeoffViewerModule({
   const exitToolRef = useRef<(() => void) | null>(null);
   const pendingTextBoxRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null);
   const [textDragRect, setTextDragRect] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
-  useEffect(() => saveToolTextStyle(toolTextStyle), [toolTextStyle]);
   /** Set on Escape so the imminent input onBlur skips handleTextConfirm.
    *  Without it, the unmounting input fires blur, blur calls confirm with
    *  the still-typed value, and a "ghost" annotation is created despite
@@ -6671,6 +6673,12 @@ export default function TakeoffViewerModule({
   // it just renders an empty ledger. The header project, when set, still wins.
   const [docProjectId, setDocProjectId] = useState<string | null>(null);
   const activeProjectId = useProjectContextStore((s) => s.activeProjectId);
+  /** Tool looks saved with Set as Default are kept per project. */
+  const toolProjectKey = activeProjectId || docProjectId || 'local';
+  useEffect(() => {
+    setToolStyles(loadProjectToolDefaults(toolProjectKey));
+    setToolTextStyle(loadProjectTextDefault(toolProjectKey));
+  }, [toolProjectKey]);
   const activeProjectName = useProjectContextStore((s) => s.activeProjectName);
 
   // PDF / Excel export in-flight flags (drive button spinner state).
@@ -8888,6 +8896,7 @@ export default function TakeoffViewerModule({
         const perim = activeTool === 'perimeter';
         const real = perim ? toRealDistance(polygonPerimeterPixels(pts), scale) : toRealArea(polygonAreaPixels(pts), scale);
         return {
+          ...plainStyleFor(activeTool),
           ...styleFieldsFor(toolStylesRef.current, activeTool),
           ...(chestStyleRef.current ?? {}),
           id: '__draft__',
@@ -8909,6 +8918,7 @@ export default function TakeoffViewerModule({
       const subject = (toolSubjectRef.current || '').trim();
       const material = (toolLabelRef.current || '').trim();
       return {
+        ...plainStyleFor(activeTool),
         ...styleFieldsFor(toolStylesRef.current, activeTool),
         ...(chestStyleRef.current ?? {}),
         id: '__draft__',
@@ -20790,6 +20800,13 @@ export default function TakeoffViewerModule({
     (m) => m.type === 'text' && m.page === currentPage && (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)) && (m.width ?? 0) > 0,
   );
   const textBarActive = showTextInput || selTextBoxes.length > 0 || activeTool === 'text';
+  /** Keep a text box look as this project's default for new boxes. */
+  const setTextDefault = (st: Partial<TextStyle>) => {
+    const keep = { ...st };
+    setToolTextStyle(keep);
+    saveProjectTextDefault(toolProjectKey, keep);
+    addToast({ type: 'success', title: 'Set as default', message: 'New text boxes in this project start with this look.' });
+  };
   const renderTextTopBar = (): React.ReactNode => {
     if (showTextInput) {
       return (
@@ -20798,6 +20815,7 @@ export default function TakeoffViewerModule({
           markupColour={annotationColor}
           caption={editingTextId ? 'Text box:' : 'New text box:'}
           onChange={(patch) => setTextInputStyle((s0) => ({ ...(s0 ?? LEGACY_TEXT_STYLE), ...patch }))}
+          onSetDefault={() => setTextDefault(textInputStyle ?? {})}
         />
       );
     }
@@ -20808,6 +20826,7 @@ export default function TakeoffViewerModule({
           style={first.textStyle ? resolveTextStyle(first.textStyle) : LEGACY_TEXT_STYLE}
           markupColour={first.color || annotationColor}
           caption={selTextBoxes.length > 1 ? `${selTextBoxes.length} text boxes:` : 'Text box:'}
+          onSetDefault={() => setTextDefault(first.textStyle ?? {})}
           onChange={(patch) => {
             const ids = new Set(selTextBoxes.map((x) => x.id));
             setMeasurements((prev) =>
@@ -20831,6 +20850,12 @@ export default function TakeoffViewerModule({
           markupColour={annotationColor}
           caption="New text boxes:"
           onChange={(patch) => setToolTextStyle((s0) => ({ ...s0, ...patch }))}
+          onSetDefault={() => setTextDefault({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle })}
+          onResetDefault={() => {
+            setToolTextStyle({});
+            saveProjectTextDefault(toolProjectKey, {});
+            addToast({ type: 'info', title: 'Default reset', message: 'New text boxes start plain again (black text, thin border, no fill).' });
+          }}
         />
       );
     }
@@ -20872,7 +20897,7 @@ export default function TakeoffViewerModule({
         mode: 'tool' as const,
         type: activeTool as string,
         title: `${TYPE_LABELS[activeTool] ?? activeTool} tool`,
-        value: toolStyles[activeTool] ?? {},
+        value: { ...plainStyleFor(activeTool), ...(toolStyles[activeTool] ?? {}) },
         subject: undefined,
         label: undefined,
         totals: undefined,
@@ -21111,10 +21136,20 @@ export default function TakeoffViewerModule({
         onSetDefault: () => {
           if (!first) return;
           const it = itemFromMarkup(first as unknown as Parameters<typeof itemFromMarkup>[0]);
-          setToolStyles((prev) => patchToolStyle(prev, first.type, it.style as Partial<ToolStyle>));
+          const nextStyles = patchToolStyle(toolStyles, first.type, it.style as Partial<ToolStyle>);
+          setToolStyles(nextStyles);
+          saveProjectToolDefaults(toolProjectKey, nextStyles);
           toolSLDefaultsRef.current = { ...toolSLDefaultsRef.current, [first.type]: { subject: it.subject, label: it.label, group: first.group || undefined } };
           try { localStorage.setItem('oe-tool-sl-defaults', JSON.stringify(toolSLDefaultsRef.current)); } catch { /* ignore */ }
           addToast({ type: 'success', title: 'Set as default', message: `${TYPE_LABELS[first.type] ?? first.type}: new markups use this look, Subject and Label.` });
+        },
+        onResetDefault: () => {
+          if (!first) return;
+          const nextStyles = { ...toolStyles };
+          delete nextStyles[first.type];
+          setToolStyles(nextStyles);
+          saveProjectToolDefaults(toolProjectKey, nextStyles);
+          addToast({ type: 'info', title: 'Default reset', message: `${TYPE_LABELS[first.type] ?? first.type}: new markups start plain again (black line, no fill).` });
         },
         chestSets: sets,
         onAddToChest: (id: string) => addSelectionToChest(id),
@@ -21134,7 +21169,17 @@ export default function TakeoffViewerModule({
         onSetDefault: () => {
           toolSLDefaultsRef.current = { ...toolSLDefaultsRef.current, [tool]: { subject: toolSL.subject || undefined, label: toolSL.label || undefined, group: activeGroup } };
           try { localStorage.setItem('oe-tool-sl-defaults', JSON.stringify(toolSLDefaultsRef.current)); } catch { /* ignore */ }
+          // The look set on the bar is kept for this project.
+          saveProjectToolDefaults(toolProjectKey, toolStyles);
           addToast({ type: 'success', title: 'Set as default', message: `${TYPE_LABELS[tool] ?? tool}: this look, Subject and Label are used every time.` });
+        },
+        onResetDefault: () => {
+          const nextStyles = { ...toolStyles };
+          delete nextStyles[tool];
+          setToolStyles(nextStyles);
+          saveProjectToolDefaults(toolProjectKey, nextStyles);
+          if (isAnnotationTool(tool)) setAnnotationColor(DEFAULT_ANNOTATION_COLORS[tool]);
+          addToast({ type: 'info', title: 'Default reset', message: `${TYPE_LABELS[tool] ?? tool}: starts plain again (black line, no fill).` });
         },
         chestSets: sets,
         onAddToChest: (id: string) => {
@@ -26707,17 +26752,6 @@ export default function TakeoffViewerModule({
                           {row.label}
                         </label>
                         <ColorPicklist value={row.color} onChange={(c) => c && row.setColor(c)} title={`${row.label} text colour — applies to all markups`} testId={`label-row-colour-${row.label}`} size={22} />
-                        <input
-                          type="range"
-                          min={8}
-                          max={32}
-                          step={1}
-                          value={row.size}
-                          onChange={(e) => row.setSize(Number(e.target.value))}
-                          disabled={!hasSel}
-                          className="flex-1 accent-oe-blue disabled:opacity-30"
-                          aria-label={`${row.label} text size`}
-                        />
                         <NumberCombo
                           value={row.size}
                           onChange={(v) => row.setSize(v)}
@@ -27376,21 +27410,6 @@ export default function TakeoffViewerModule({
                       </span>
                     </label>
                     <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={Math.round(
-                          (selectedMeasurement.fillAlpha ??
-                            (selectedMeasurement.type === 'count' ? 0.3 : 0.15)) * 100,
-                        )}
-                        onChange={(e) =>
-                          updateSelectedMeasurement({ fillAlpha: Number(e.target.value) / 100 })
-                        }
-                        className="flex-1"
-                        data-testid="prop-fill-opacity"
-                      />
                       <NumberCombo
                         value={Math.round((selectedMeasurement.fillAlpha ?? (selectedMeasurement.type === 'count' ? 0.3 : 0.15)) * 100)}
                         onChange={(v) => updateSelectedMeasurement({ fillAlpha: v / 100 })}
@@ -27445,21 +27464,6 @@ export default function TakeoffViewerModule({
                     </label>
                     {widthMode === 'px' ? (
                       <div className="flex items-center gap-2">
-                        <input
-                          type="range"
-                          min={1}
-                          max={50}
-                          step={1}
-                          value={Math.min(selectedMeasurement.strokeWidth ?? 2, 50)}
-                          onChange={(e) =>
-                            updateSelectedMeasurement({
-                              strokeWidth: Number(e.target.value),
-                              strokeWidthReal: undefined,
-                            })
-                          }
-                          className="flex-1"
-                          data-testid="prop-stroke-width"
-                        />
                         {/* Numeric field so a width beyond the 50px slider can be typed
                             for very wide elements like a continuous footing (issue #338);
                             clamped to 1-100px. The slider value above is capped at its own
@@ -27639,18 +27643,6 @@ export default function TakeoffViewerModule({
                       </span>
                     </label>
                     <div className="flex items-center gap-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={100}
-                        step={5}
-                        value={Math.round((selectedMeasurement.strokeAlpha ?? 1) * 100)}
-                        onChange={(e) =>
-                          updateSelectedMeasurement({ strokeAlpha: Number(e.target.value) / 100 })
-                        }
-                        className="flex-1"
-                        data-testid="prop-stroke-opacity"
-                      />
                       <NumberCombo
                         value={Math.round((selectedMeasurement.strokeAlpha ?? 1) * 100)}
                         onChange={(v) => updateSelectedMeasurement({ strokeAlpha: v / 100 })}

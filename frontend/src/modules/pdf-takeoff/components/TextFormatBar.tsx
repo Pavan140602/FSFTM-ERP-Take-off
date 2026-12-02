@@ -23,6 +23,10 @@ export interface TextFormatBarProps {
   onChange: (patch: Partial<TextStyle>) => void;
   /** What the bar applies to, shown at its start. */
   caption?: string;
+  /** Save this look as the project's default for new text boxes. */
+  onSetDefault?: () => void;
+  /** Back to the plain look for new text boxes. */
+  onResetDefault?: () => void;
 }
 
 const keep = (e: React.MouseEvent) => e.preventDefault();
@@ -77,7 +81,7 @@ export function NativeSwatch({ value, title, onPick, testId, none }: { value: st
   );
 }
 
-export default function TextFormatBar({ style, markupColour, onChange, caption }: TextFormatBarProps) {
+export default function TextFormatBar({ style, markupColour, onChange, caption, onSetDefault, onResetDefault }: TextFormatBarProps) {
   const textColour = style.color || markupColour;
   const border = style.border === undefined ? textColour : style.border;
   const sep = <span className="mx-0.5 h-5 w-px bg-border" />;
@@ -155,6 +159,17 @@ export default function TextFormatBar({ style, markupColour, onChange, caption }
       <span className="text-content-tertiary">Margin</span>
       <NumberCombo value={style.padding} onChange={(v) => onChange({ padding: v })} presets={[0, 2, 4, 6, 8, 10, 12, 16, 20]} unit="pt" min={0} max={100} step={1} sliderMax={40} title="Margin inside the box" testId="text-margin" inputClass="w-9" />
 
+      {(onSetDefault || onResetDefault) && sep}
+      {onSetDefault && (
+        <button type="button" onMouseDown={keep} onClick={onSetDefault} className="h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary" title="New text boxes in this project start with this look" data-testid="text-set-default">
+          Set as Default
+        </button>
+      )}
+      {onResetDefault && (
+        <button type="button" onMouseDown={keep} onClick={onResetDefault} className="h-6 rounded px-1.5 text-content-tertiary hover:bg-surface-secondary hover:text-content-primary" title="New text boxes start plain again (black text, thin border, no fill)" data-testid="text-reset-default">
+          Reset
+        </button>
+      )}
     </div>
   );
 }

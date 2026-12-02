@@ -293,9 +293,29 @@ export function drawTextBox(
 // held every look last used on any box, which new boxes then copied.
 const STYLE_KEY = 'takeoff.textBox.style.v2';
 
-/** A new text box starts plain: black text, no border, no fill. The user
- *  then picks colour, border, fill... for it. */
-export const PLAIN_NEW_TEXT_STYLE: Partial<TextStyle> = { color: '#000000', border: null, fill: null };
+/** A new text box starts plain: black text, a thin black border, no fill.
+ *  The user then picks colour, border, fill... for it. */
+export const PLAIN_NEW_TEXT_STYLE: Partial<TextStyle> = { color: '#000000', border: '#000000', borderWidth: 1, borderStyle: 'solid', fill: null, opacity: 1, lineHeight: 1.25 };
+
+const PROJECT_TEXT_KEY = 'takeoff.textBox.default.v1.';
+
+/** The text box look saved with Set as Default, for one project. */
+export function loadProjectTextDefault(project: string): Partial<TextStyle> {
+  try {
+    const raw = localStorage.getItem(PROJECT_TEXT_KEY + project);
+    return (raw && cleanTextStyle(JSON.parse(raw))) || {};
+  } catch {
+    return {};
+  }
+}
+
+export function saveProjectTextDefault(project: string, s: Partial<TextStyle>): void {
+  try {
+    localStorage.setItem(PROJECT_TEXT_KEY + project, JSON.stringify(s));
+  } catch {
+    /* ignore */
+  }
+}
 
 /** The style new text boxes start with (the last one set with the Text Box
  *  tool active, like FSFTM's tool defaults). */

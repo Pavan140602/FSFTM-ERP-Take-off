@@ -105,16 +105,6 @@ export function FSFTMStyleFields({
               {reset({ strokeWidth: undefined }, value.strokeWidth != null)}
             </span>
           </div>
-          <input
-            type="range"
-            min={0.5}
-            max={20}
-            step={0.5}
-            value={Math.min(20, value.strokeWidth ?? 2)}
-            onChange={(e) => onChange({ strokeWidth: Number(e.target.value) })}
-            className="w-full"
-            data-testid={`${testIdPrefix}-strokeWidth`}
-          />
         </div>
       )}
 
@@ -157,22 +147,12 @@ export function FSFTMStyleFields({
                 min={0}
                 max={100}
                 step={5}
-                title="Type a value, pick one, or drag the slider"
+                title="Type a value, step it, or pick one"
                 testId={`${testIdPrefix}-${key}-value`}
               />
               {reset({ [key]: undefined }, value[key] != null)}
             </span>
           </div>
-          <input
-            type="range"
-            min={0}
-            max={100}
-            step={5}
-            value={Math.round((value[key] ?? (key === 'fillAlpha' ? 0.15 : 1)) * 100)}
-            onChange={(e) => onChange({ [key]: Number(e.target.value) / 100 })}
-            className="w-full"
-            data-testid={`${testIdPrefix}-${key}`}
-          />
         </div>
       ))}
 

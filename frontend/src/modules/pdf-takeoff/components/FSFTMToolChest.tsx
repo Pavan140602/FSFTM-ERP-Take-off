@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
+import NumberCombo from './NumberCombo';
 import ColorPicklist from './ColorPicklist';
 import type { ToolIcon } from './fsftm-icons';
 import {
@@ -112,8 +113,9 @@ function NewToolForm({ toolTypes, onSave, onCancel }: { toolTypes: { tool: strin
   const [subject, setSubject] = useState('');
   const [label, setLabel] = useState('');
   const [name, setName] = useState('');
-  const [color, setColor] = useState('#2563EB');
-  const [width, setWidth] = useState(3);
+  // A new tool starts plain: black line (no fill); the user styles it.
+  const [color, setColor] = useState('#000000');
+  const [width, setWidth] = useState(2);
   const [line, setLine] = useState<'solid' | 'dashed' | 'dotted' | 'dashdot'>('solid');
   const fam = shapeFamily(label, subject);
   const inp = 'h-6 w-full rounded border border-border bg-surface-primary px-1 text-[11px]';
@@ -133,9 +135,7 @@ function NewToolForm({ toolTypes, onSave, onCancel }: { toolTypes: { tool: strin
         <span className="text-content-tertiary">Look</span>
         <span className="flex items-center gap-1">
           <ColorPicklist value={color} onChange={(c) => c && setColor(c)} title="Colour" testId="chest-tool-colour" size={22} />
-          <select value={width} onChange={(e) => setWidth(Number(e.target.value))} className="h-6 rounded border border-border bg-surface-primary px-1 text-[11px]">
-            {[1, 1.5, 2, 3, 4, 6, 8].map((w) => <option key={w} value={w}>{w} px</option>)}
-          </select>
+          <NumberCombo value={width} onChange={setWidth} presets={[0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20]} unit="px" min={0.5} max={50} step={0.5} title="Line width" testId="chest-new-width" inputClass="w-9" />
           <select value={line} onChange={(e) => setLine(e.target.value as typeof line)} className="h-6 min-w-0 flex-1 rounded border border-border bg-surface-primary px-1 text-[11px]">
             <option value="solid">Solid</option>
             <option value="dashed">Dashed</option>
@@ -447,6 +447,10 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                   <ColorPicklist value={it.style.color ?? '#3B82F6'} onChange={(c) => c && onChange(patchItem(sets, it.id, { style: { ...it.style, color: c } }))} title="Line colour" testId="chest-color-line" />
                   <span className="text-content-tertiary">Fill</span>
                   <ColorPicklist value={it.style.fillColor ?? null} allowNone onChange={(c) => onChange(patchItem(sets, it.id, { style: { ...it.style, fillColor: c ?? undefined } }))} title="Fill colour" testId="chest-color-fill" />
+                  <span className="text-content-tertiary">Width</span>
+                  <NumberCombo value={it.style.strokeWidth ?? 2} onChange={(v) => onChange(patchItem(sets, it.id, { style: { ...it.style, strokeWidth: v } }))} presets={[0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20]} unit="px" min={0.5} max={50} step={0.5} title="Line width" testId="chest-color-width" inputClass="w-9" />
+                  <span className="text-content-tertiary">Opacity</span>
+                  <NumberCombo value={Math.round((it.style.strokeAlpha ?? 1) * 100)} onChange={(v) => onChange(patchItem(sets, it.id, { style: { ...it.style, strokeAlpha: v / 100 } }))} presets={[10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100]} unit="%" min={5} max={100} step={5} title="Line opacity" testId="chest-color-opacity" inputClass="w-9" />
                   <button type="button" onClick={() => setColorFor(null)} className="rounded px-1.5 py-0.5 text-[10px] font-semibold text-oe-blue hover:bg-oe-blue/10">Done</button>
                 </div>
               );

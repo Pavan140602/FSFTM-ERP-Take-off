@@ -70,6 +70,8 @@ export interface ToolPopover {
   onLabel: (v: string) => void;
   onLayer: (v: string) => void;
   onSetDefault: () => void;
+  /** Back to the plain starting look for this tool (this project). */
+  onResetDefault?: () => void;
   chestSets: { id: string; name: string }[];
   onAddToChest: (setId: string) => void;
 }
@@ -549,6 +551,24 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         >
           Lay out framing
         </button>
+      )}
+      {popover && !off && mode !== 'none' && (
+        <span className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={popover.onSetDefault}
+            className="h-6 rounded border border-border bg-surface-primary px-2 text-[11px] hover:bg-surface-secondary"
+            title={mode === 'selection' ? 'New markups of this kind start with this look (this project)' : 'This tool starts with this look every time (this project)'}
+            data-testid="props-set-default"
+          >
+            Set as Default
+          </button>
+          {popover.onResetDefault && (
+            <button type="button" onClick={popover.onResetDefault} className="h-6 rounded px-1.5 text-[11px] text-content-tertiary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="props-reset-default">
+              Reset
+            </button>
+          )}
+        </span>
       )}
       {onAddToChest && mode === 'selection' && (
         <button

@@ -2,8 +2,7 @@
  * A number the user can set three ways (line width, opacity ...):
  *  - type any value in the box (Enter / Tab / click away commits, Esc reverts,
  *    Up / Down step it),
- *  - open the arrow and pick a preset,
- *  - or drag the slider in the same drop-down,
+ *  - open the arrow and pick a value from the list,
  *  - or step it with the small up / down buttons (hold to keep stepping).
  * Values are clamped to [min, max].
  */
@@ -19,7 +18,7 @@ interface Props {
   min: number;
   max: number;
   step?: number;
-  /** Slider range when it differs from [min, max] (e.g. widths 0.25 - 20). */
+  /** Kept for callers; the drop-down is a plain list now (no slider). */
   sliderMax?: number;
   disabled?: boolean;
   testId: string;
@@ -33,7 +32,7 @@ const box =
 
 const fmt = (v: number) => String(Math.round(v * 100) / 100);
 
-export default function NumberCombo({ value, onChange, presets, unit, min, max, step = 1, sliderMax, disabled, testId, title, inputClass = 'w-11' }: Props) {
+export default function NumberCombo({ value, onChange, presets, unit, min, max, step = 1, disabled, testId, title, inputClass = 'w-11' }: Props) {
   const [draft, setDraft] = useState(fmt(value));
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLSpanElement>(null);
@@ -166,17 +165,6 @@ export default function NumberCombo({ value, onChange, presets, unit, min, max, 
           role="listbox"
           data-testid={`${testId}-list`}
         >
-          <input
-            type="range"
-            min={min}
-            max={sliderMax ?? max}
-            step={step}
-            value={Math.min(sliderMax ?? max, value)}
-            onChange={(e) => onChange(clamp(Number(e.target.value)))}
-            className="mb-1 w-full accent-oe-blue"
-            aria-label={`${title ?? 'Value'} slider`}
-            data-testid={`${testId}-slider`}
-          />
           <span className="max-h-56 overflow-y-auto">
             {presets.map((p) => (
               <button
