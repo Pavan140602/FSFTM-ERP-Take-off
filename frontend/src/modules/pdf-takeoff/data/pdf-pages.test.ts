@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PDFArray, PDFDocument, PDFName, degrees } from 'pdf-lib';
+import { PDFArray, PDFDocument, PDFHexString, PDFName, degrees } from 'pdf-lib';
 import { editPages, extractPages, planPageMap, makeSnapshot, saveVectorPdf, rotatePoint, type AnnotInput } from './pdf-pages';
 import type { Measurement } from '../../../features/takeoff/lib/takeoff-types';
 
@@ -116,6 +116,23 @@ describe('pdf-pages', () => {
     // Box on the sheet: x 50..250, y (PDF, y up) 260..340.
     const rect = (a.lookup(PDFName.of('Rect')) as PDFArray).asArray().map((v) => Math.round(Number(String(v))));
     expect(rect).toEqual([50, 260, 250, 340]);
+  });
+  it('names markups the way other PDF apps list them, with dates, and groups the value text under its markup', async () => {
+    const m = { id: 'p1', type: 'polyline', page: 1, points: [{ x: 10, y: 10 }, { x: 100, y: 50 }], value: 3, unit: 'm', label: '', annotation: '', group: 'General', createdAt: '2026-11-30T10:20:30Z' } as unknown as Measurement;
+    const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
+    const byPage = new Map<number, AnnotInput[]>([[1, [{ m, color: '#ff0000', toPdf, text: '', dim: '3 m' }]]]);
+    const r = await saveVectorPdf(await threePages(), byPage, makeSnapshot([m], { 1: 1 }, { 1: { w: 600, h: 400 } }));
+    const d = await PDFDocument.load(r.bytes);
+    const annots = d.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+    const dicts = annots.asArray().map((ref) => d.context.lookup(ref) as unknown as { get: (k: PDFName) => unknown; lookup: (k: PDFName) => unknown });
+    const head = dicts[0];
+    expect((head.lookup(PDFName.of('Subj')) as PDFHexString).decodeText()).toBe('Polylength Measurement');
+    expect(String(head.lookup(PDFName.of('CreationDate')))).toBe('(D:20261130102030Z)');
+    expect(String(head.lookup(PDFName.of('C')))).toBe('[ 1 0 0 ]');
+    // The value text is grouped under the markup.
+    expect(dicts.length).toBe(2);
+    expect(String(dicts[1].get(PDFName.of('RT')))).toBe('/Group');
+    expect(String(dicts[1].get(PDFName.of('IRT')))).toBe(String(annots.get(0)));
   });
   it('skips a legend that has no picture', async () => {
     const lg = { id: 'L2', type: 'legend', page: 1, points: [{ x: 50, y: 60 }], value: 0, unit: '', label: '', annotation: 'Legend', group: 'General' } as unknown as Measurement;

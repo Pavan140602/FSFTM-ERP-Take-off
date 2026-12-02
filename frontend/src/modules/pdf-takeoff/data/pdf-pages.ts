@@ -174,6 +174,44 @@ function ensureLayer(doc: PDFDocument): PDFRef {
   return ref;
 }
 
+/** The name other PDF apps list a markup under (their Markups list Subject). */
+const SUBJECT_NAMES: Record<string, string> = {
+  distance: 'Length Measurement',
+  polyline: 'Polylength Measurement',
+  area: 'Area Measurement',
+  rectarea: 'Area Measurement',
+  volume: 'Volume Measurement',
+  count: 'Count Measurement',
+  perimeter: 'Perimeter Measurement',
+  angle: 'Angle Measurement',
+  diameter: 'Diameter Measurement',
+  radiusCenter: 'Radius Measurement',
+  radius3Point: 'Radius Measurement',
+  arc: 'Arc',
+  text: 'Text Box',
+  callout: 'Callout',
+  cloud: 'Cloud',
+  highlight: 'Highlight',
+  pen: 'Pen',
+  rectangle: 'Rectangle',
+  ellipse: 'Ellipse',
+  arrow: 'Arrow',
+  line: 'Line',
+  polylineMarkup: 'Polyline',
+  polygon: 'Polygon',
+  stamp: 'Stamp',
+  legend: 'Legend',
+};
+export const subjectNameOf = (type: string): string => SUBJECT_NAMES[type] ?? type;
+
+/** A date as PDF writes it (D:YYYYMMDDHHmmSS), from an ISO string. */
+function pdfDate(iso?: string): string {
+  const d = iso ? new Date(iso) : new Date();
+  const t = Number.isNaN(d.getTime()) ? new Date() : d;
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `D:${t.getUTCFullYear()}${p(t.getUTCMonth() + 1)}${p(t.getUTCDate())}${p(t.getUTCHours())}${p(t.getUTCMinutes())}${p(t.getUTCSeconds())}Z`;
+}
+
 /** Number for a content stream. */
 const n2 = (v: number) => (Math.round(v * 100) / 100).toString();
 
@@ -260,8 +298,15 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
   const page = doc.getPage(pageIndex);
   const ctx = doc.context;
   let n = 0;
-  const put = (dict: Record<string, unknown>) => {
-    page.node.addAnnot(ctx.register(ctx.obj(dict as never)));
+  /** First annotation of the markup being written: its caption / value text
+   *  (and extra count dots) are grouped under it (IRT + RT /Group), so other
+   *  PDF apps list the markup once, not once per piece. */
+  let groupHead: PDFRef | null = null;
+  const put = (dict: Record<string, unknown>, child = false) => {
+    const full = child && groupHead ? { ...dict, IRT: groupHead, RT: 'Group' } : dict;
+    const ref = ctx.register(ctx.obj(full as never));
+    page.node.addAnnot(ref);
+    if (!groupHead) groupHead = ref;
     n++;
   };
   const clean = (t: string) => t.replace(/[^\x20-\x7E\u00A0-\u00FF]/g, '');
@@ -321,12 +366,13 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       BS: { W: 0 },
       CA: 1,
       AP: { N: apRef(doc, rect, ops, { CA: 1, fonts }) },
-    });
+    }, true);
   };
 
   for (const it of items) {
     const { m, color, toPdf, text, dim, caption: cap, strokeW, dotR } = it;
     if (!m.points || m.points.length === 0) continue;
+    groupHead = null;
     const pts = m.points.map(toPdf);
     // Display axes in PDF space: right and up as the sheet is SHOWN.
     const o0 = toPdf({ x: 0, y: 0 });
@@ -346,8 +392,11 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       CA,
       NM: PDFString.of(`oe-${m.id}`),
       Contents: PDFHexString.fromText([text, dim].filter(Boolean).join(' - ')),
-      Subj: PDFHexString.fromText(String(m.customFields?.Subject || m.type)),
-      T: PDFHexString.fromText(String(m.author || 'Florida Steel Frame & Truss Manufacturing LLC')),
+      Subj: PDFHexString.fromText(String(m.customFields?.Subject || subjectNameOf(m.type))),
+      T: PDFHexString.fromText(String(m.author || 'OpenConstructionERP')),
+      // Date the markup was made, so other apps' Markups lists show it.
+      CreationDate: PDFString.of(pdfDate(m.createdAt)),
+      M: PDFString.of(pdfDate(m.createdAt)),
       OC: layer,
     };
     /** A plain dimension label, upright, centred on `at` (PDF space). */
@@ -372,7 +421,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
         BS: { W: 0 },
         CA: 1,
         AP: { N: apRef(doc, rect, ops, { CA: 1, fonts }) },
-      });
+      }, true);
     };
     const above = (p: Pt, d: number): Pt => ({ x: p.x + upv.x * d, y: p.y + upv.y * d });
     const pad = w + 2;
@@ -403,7 +452,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     if (m.type === 'count') {
       for (const q of pts) {
         const rect = [q.x - 5, q.y - 5, q.x + 5, q.y + 5];
-        put({ ...common, Subtype: 'Circle', Rect: rect, IC: C, AP: { N: apRef(doc, rect, `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 4, 4)} f`, { CA }) } });
+        put({ ...common, Subtype: 'Circle', Rect: rect, IC: C, AP: { N: apRef(doc, rect, `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 4, 4)} f`, { CA }) } }, groupHead !== null);
       }
       if (dim && pts[0]) label(dim, { x: pts[0].x + ux.x * 14 + upv.x * 10, y: pts[0].y + ux.y * 14 + upv.y * 10 }, 8);
     } else if (CLOSED.has(m.type) && pts.length >= 3) {
