@@ -129,6 +129,8 @@ export interface Measurement {
    *  (distance, polyline), 0..1 (issue #332). Undefined = fully opaque, so a
    *  measurement drawn before this field existed renders exactly as before. */
   strokeAlpha?: number;
+  /** Count marker symbol (circle when unset). */
+  countShape?: import('../../../modules/pdf-takeoff/data/count-shapes').CountShape;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */

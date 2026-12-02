@@ -13,6 +13,7 @@
  */
 
 import { cleanLabelStyle, type LabelStyle } from '../../../features/takeoff/lib/takeoff-fsftm-props';
+import { isCountShape, type CountShape } from './count-shapes';
 
 export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'dashdot';
 export type LabelMode = 'all' | 'value' | 'name' | 'none';
@@ -70,6 +71,8 @@ export interface ToolStyle extends LabelStyle {
   labelMode?: LabelMode;
   /** Callout / Cloud+ comment box fits its text exactly. */
   autoSize?: boolean;
+  /** Count marker symbol. */
+  countShape?: CountShape;
 }
 
 export type ToolStyles = Record<string, ToolStyle>;
@@ -89,6 +92,7 @@ function clean(raw: unknown): ToolStyle | null {
   if (typeof o.strokeAlpha === 'number' && o.strokeAlpha >= 0 && o.strokeAlpha <= 1) out.strokeAlpha = o.strokeAlpha;
   if (isLabelMode(o.labelMode)) out.labelMode = o.labelMode;
   if (typeof o.autoSize === 'boolean') out.autoSize = o.autoSize;
+  if (isCountShape(o.countShape)) out.countShape = o.countShape;
   Object.assign(out, cleanLabelStyle(o));
   return Object.keys(out).length ? out : null;
 }

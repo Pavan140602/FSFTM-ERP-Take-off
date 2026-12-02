@@ -188,8 +188,6 @@ import {
   BookOpen,
   Plus,
   ClipboardPaste,
-  Lock as LockIcon,
-  LockOpen as UnlockIcon,
   Merge as MergeIcon,
   Split as SplitIcon,
   Paintbrush,
@@ -490,6 +488,7 @@ import { WallAreaPanel } from '../../features/takeoff/components/WallAreaPanel';
 import { linkedQuantityDrift } from '../../features/takeoff/lib/takeoff-linked-drift';
 import { replicateMeasurementsToPages } from '../../features/takeoff/lib/takeoff-replicate';
 import { findStackedMarkups, stackHaloColor, type StackInfo } from './data/overlap-stacks';
+import { traceCountShape, isLineShape } from './data/count-shapes';
 import { drawMarkupEndings, type LineEnding } from './data/line-endings';
 
 /** Split-pane view API used by the exact view sync. */
@@ -998,6 +997,8 @@ interface Measurement {
    *  metadata as ``stroke_width_real``. */
   strokeWidthReal?: number;
   strokeAlpha?: number; // Per-measurement LINE opacity 0..1 for linear types (issue #332)
+  /** Count marker symbol (circle when unset). */
+  countShape?: import('./data/count-shapes').CountShape;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */
@@ -9357,11 +9358,15 @@ export default function TakeoffViewerModule({
       }
 
       if (m.type === 'count') {
+        // Each spot is marked with the count's own shape (circle by default).
+        const shape = m.countShape ?? 'circle';
         for (const p of m.points) {
           ctx.beginPath();
-          ctx.arc(p.x * dpr * zoom, p.y * dpr * zoom, 8 * dpr, 0, Math.PI * 2);
-          ctx.globalAlpha = m.fillAlpha ?? 0.3;
-          ctx.fill();
+          traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, 8 * dpr);
+          if (!isLineShape(shape)) {
+            ctx.globalAlpha = m.fillAlpha ?? 0.3;
+            ctx.fill();
+          }
           ctx.globalAlpha = m.strokeAlpha ?? 1;
           ctx.stroke();
           ctx.globalAlpha = 1;
@@ -10245,8 +10250,9 @@ export default function TakeoffViewerModule({
         ctx.globalAlpha = 1;
         ctx.setLineDash([]);
 
-        // Outline the selected shape so it reads as active.
-        if (pts.length >= 2) {
+        // Outline the selected shape so it reads as active (a count's spots
+        // are separate: no line joins them).
+        if (pts.length >= 2 && selected.type !== 'count') {
           ctx.strokeStyle = accent;
           ctx.lineWidth = 1.5 * dpr;
           ctx.setLineDash([5 * dpr, 4 * dpr]);
@@ -24079,6 +24085,17 @@ export default function TakeoffViewerModule({
                   <span className="text-[11px]">Pan</span>
                 </button>
                 <button
+                  onClick={() => selectTool(activeTool === 'count' ? 'select' : 'count')}
+                  className={tbBtn(activeTool === 'count', 'blue')}
+                  title="Count: click each item to count it (pick its shape on the Properties bar)"
+                  aria-label="Count"
+                  aria-pressed={activeTool === 'count'}
+                  data-testid="count-tool-toggle"
+                >
+                  <FSFTMCount size={16} />
+                  <span className="text-[11px]">Count</span>
+                </button>
+                <button
                   ref={offsetBtnRef}
                   onClick={() => {
                     const next = !offsetToolRef.current;
@@ -24131,104 +24148,6 @@ export default function TakeoffViewerModule({
                   <Grid2x2 size={16} />
                   <span className="text-[11px]">Multiply</span>
                 </button>
-              {/* Everyday markup actions in the top toolbar while markups are
-                  selected, so the user need not right-click for them. */}
-              {!textBarActive && propsSelected.length > 0 && activePoints.length === 0 && (() => {
-                const sel = propsSelected;
-                const anchor = (sel.find((x) => selectedLedgerIds.has(x.id)) ?? sel[0]!).id;
-                const one = sel.length === 1 ? sel[0]! : null;
-                const ids = new Set(sel.map((x) => x.id));
-                const anyLocked = sel.some((x) => x.locked);
-                const multi = selectionTargets(anchor).length >= 2;
-                const grouped = sel.some((x) => x.markupGroupId);
-                const canResume = !!one && !one.locked && (one.type === 'distance' || one.type === 'polyline' || one.type === 'line') && one.points.length >= 2;
-                const canAddPts = !!one && !one.locked && !one.flattened && supportsVariableVertices(one.type) && ADD_POINT_TYPES.has(one.type);
-                const btn = 'flex h-7 min-w-7 items-center justify-center gap-1 rounded px-1.5 text-[11px] text-content-secondary hover:bg-surface-secondary hover:text-content-primary disabled:opacity-40';
-                const sep = <span className="mx-0.5 h-5 w-px bg-border" />;
-                const B = ({ id, title, onClick, children, danger, on }: { id: string; title: string; onClick: () => void; children: React.ReactNode; danger?: boolean; on?: boolean }) => (
-                  <button type="button" title={title} aria-label={title} onClick={onClick} className={clsx(btn, danger && 'text-semantic-error hover:text-semantic-error', on && 'bg-oe-blue/15 text-oe-blue')} data-testid={`actbar-${id}`}>
-                    {children}
-                  </button>
-                );
-                const T = (k: Parameters<typeof transformSelection>[1]) => () => transformSelection(anchor, k);
-                return (
-                  <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-oe-blue/40 bg-surface-primary px-1 py-0.5" role="toolbar" aria-label="Markup actions" data-testid="markup-actions-bar">
-                    <span className="mr-1 text-[10px] uppercase tracking-wide text-content-tertiary">{sel.length} selected</span>
-                    <B id="copy" title="Copy (Ctrl+C)" onClick={() => { markClipboardAsMarkups(true); markupClipRef.current = sel.map((x) => JSON.parse(JSON.stringify(x)) as Measurement); lastPasteRef.current = null; addToast({ type: 'info', title: `${sel.length} markup${sel.length === 1 ? '' : 's'} copied`, message: 'Press Ctrl+V over the spot, or use Paste.' }); }}><Copy size={14} /></B>
-                    {!!markupClipRef.current?.length && <B id="paste" title="Paste (Ctrl+V)" onClick={() => pasteMarkupsRef.current()}><ClipboardPaste size={14} /></B>}
-                    <B id="duplicate" title="Duplicate (Ctrl+D)" onClick={() => duplicateMeasurement(anchor)}><Copy size={14} /><Plus size={10} /></B>
-                    <B id="format-painter" title={painter ? 'Format Painter is on: click markups to paint them (click here or Esc to stop)' : 'Format Painter: copy this look onto the markups you click next'} on={!!painter} onClick={() => (painter ? setPainter(null) : startFormatPainter(anchor))}><Paintbrush size={14} /></B>
-                    <B id="multiply" title="Multiply…" onClick={() => { setMultiplyDirection('right'); setMultiplyDistance(`1'-0"`); setMultiplyCopies(8); setMultiplyUnit('ft-in'); multiplyPreviewRef.current = null; setMultiplyGhosts(null); setMultiplyDialog({ measurementId: anchor }); }}><LayoutGrid size={14} /></B>
-                    {sep}
-                    {sel.filter((x) => x.type === 'count').length >= 2 && (
-                      <B id="merge-counts" title="Merge Counts: join the selected counts into one" onClick={() => mergeCounts(sel.map((x) => x.id))}><MergeIcon size={14} /><span>Merge</span></B>
-                    )}
-                    {one?.type === 'count' && one.points.length >= 2 && (
-                      <B id="split-all" title="Split All: every tick becomes its own count" onClick={() => splitCount(one.id, 'all')}><SplitIcon size={14} /><span>Split</span></B>
-                    )}
-                    {one?.type === 'count' && !one.locked && (
-                      <B id="resume-count" title="Resume Count: the next clicks add to this count" onClick={() => resumeCount(one.id)}><Plus size={14} /><span>Count</span></B>
-                    )}
-                    {canResume && (
-                      <B id="resume" title="Resume markup (keep adding points from its end)" onClick={() => {
-                        const rm = one!;
-                        const resumeTool: MeasureTool = rm.type === 'line' ? 'polylineMarkup' : 'polyline';
-                        resumePrevChestRef.current = activeChestItemId;
-                        resumePrevToolRef.current = activeToolRef.current === resumeTool && !activeChestItemId ? null : activeToolRef.current;
-                        selectTool(resumeTool);
-                        resumeTargetRef.current = rm.id;
-                        const av = activeVertexRef.current;
-                        const fromStart = !!av && av.measurementId === rm.id && av.index === 0;
-                        resumeReversedRef.current = fromStart;
-                        const pts = rm.points.map((q) => ({ ...q }));
-                        setActivePoints(fromStart ? pts.reverse() : pts);
-                        addToast({ type: 'info', title: 'Resume markup', message: `Keep clicking to add points from the ${fromStart ? 'start' : 'end'}. Double-click, right-click or Enter to finish; Esc cancels.` });
-                      }}><Spline size={14} /></B>
-                    )}
-                    {canAddPts && (
-                      <B id="add-points" title={addPointsFor === one!.id ? 'Stop adding points' : 'Add points'} on={addPointsFor === one!.id} onClick={() => {
-                        if (addPointsFor === one!.id) { setAddPointsFor(null); return; }
-                        if (activeToolRef.current !== 'select') selectTool('select');
-                        setSelectedMeasurementId(one!.id);
-                        setAddPointsFor(one!.id);
-                      }}><Plus size={14} /></B>
-                    )}
-                    <B id="rotate-cw" title="Rotate 90° CW" onClick={T('rot90cw')}><RotateCw size={14} /></B>
-                    <B id="rotate-ccw" title="Rotate 90° CCW" onClick={T('rot90ccw')}><RotateCcw size={14} /></B>
-                    <B id="flip-h" title="Flip Horizontal" onClick={T('flipH')}><FlipHorizontal2 size={14} /></B>
-                    <B id="flip-v" title="Flip Vertical" onClick={T('flipV')}><FlipVertical2 size={14} /></B>
-                    {multi && (
-                      <>
-                        {sep}
-                        <B id="align-left" title="Align Left" onClick={T('align-left')}><AlignStartVertical size={14} /></B>
-                        <B id="align-center-h" title="Align Center" onClick={T('align-center-h')}><AlignCenterVertical size={14} /></B>
-                        <B id="align-right" title="Align Right" onClick={T('align-right')}><AlignEndVertical size={14} /></B>
-                        <B id="align-top" title="Align Top" onClick={T('align-top')}><AlignStartHorizontal size={14} /></B>
-                        <B id="align-center-v" title="Align Middle" onClick={T('align-center-v')}><AlignCenterHorizontal size={14} /></B>
-                        <B id="align-bottom" title="Align Bottom" onClick={T('align-bottom')}><AlignEndHorizontal size={14} /></B>
-                        <B id="group" title="Group" onClick={() => groupSelection(anchor)}><Group size={14} /></B>
-                      </>
-                    )}
-                    {grouped && <B id="ungroup" title="Ungroup" onClick={() => ungroupSelection(anchor)}><Ungroup size={14} /></B>}
-                    {sep}
-                    <B id="lock" title={anyLocked ? 'Unlock' : 'Lock'} on={anyLocked} onClick={() => handleLedgerFlagsChange(anchor, { locked: !anyLocked })}>{anyLocked ? <LockIcon size={14} /> : <UnlockIcon size={14} />}</B>
-                    <B id="hide" title="Hide (the orange badge on the drawing shows them again)" onClick={() => {
-                      setHiddenMeasurements((prev) => new Set([...prev, ...ids]));
-                      setSelectedLedgerIds(new Set());
-                      setSelectedMeasurementId(null);
-                    }}><EyeOff size={14} /></B>
-                    <B id="properties" title="Properties" onClick={() => {
-                      setRightPanelWidth((w) => (w !== 0 ? w : lastOpenRightWidthRef.current > 0 ? lastOpenRightWidthRef.current : RIGHT_PANEL_DEFAULT));
-                      setShowSidebar(true);
-                      setSidebarTab('properties');
-                    }}><Settings2 size={14} /></B>
-                    <B id="delete" title="Delete (Del)" danger onClick={() => {
-                      if (selectedLedgerIds.size > 1 && selectedLedgerIds.has(anchor)) bulkDeleteSelected();
-                      else deleteMeasurement(anchor);
-                    }}><Trash2 size={14} /></B>
-                  </div>
-                );
-              })()}
               </div>
 
               {/* Right cluster - view toggles, history and document actions,

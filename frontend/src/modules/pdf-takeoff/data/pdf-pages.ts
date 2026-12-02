@@ -9,6 +9,7 @@
  * The ERP snapshot (OE-TAKEOFF: in Keywords) carries the markups across a
  * page change: `pageMap` says where each original page went.
  */
+import { countShapeParts, isLineShape } from './count-shapes';
 import {
   PDFArray,
   PDFDict,
@@ -457,9 +458,20 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       continue;
     }
     if (m.type === 'count') {
+      const shape = m.countShape ?? 'circle';
+      const parts = countShapeParts(shape);
       for (const q of pts) {
         const rect = [q.x - 5, q.y - 5, q.x + 5, q.y + 5];
-        put({ ...common, Subtype: 'Circle', Rect: rect, IC: C, AP: { N: apRef(doc, rect, `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 4, 4)} f`, { CA }) } }, groupHead !== null);
+        // The count's own shape, as on screen (PDF y runs up: flip the offsets).
+        const ops = parts.length === 0
+          ? `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 4, 4)} f`
+          : parts
+              .map((p) => {
+                const path = pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * 4.5, y: q.y - dy * 4.5 })), p.closed);
+                return isLineShape(shape) ? `${C.map(n2).join(' ')} RG 1.2 w ${path} S` : `${C.map(n2).join(' ')} rg ${path} f`;
+              })
+              .join('\n');
+        put({ ...common, Subtype: parts.length === 0 ? 'Circle' : 'Square', Rect: rect, IC: C, AP: { N: apRef(doc, rect, ops, { CA }) } }, groupHead !== null);
       }
       if (dim && pts[0]) label(dim, { x: pts[0].x + ux.x * 14 + upv.x * 10, y: pts[0].y + ux.y * 14 + upv.y * 10 }, 8);
     } else if (CLOSED.has(m.type) && pts.length >= 3) {

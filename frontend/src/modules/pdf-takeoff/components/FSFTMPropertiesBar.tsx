@@ -9,6 +9,8 @@
 import type { ComponentType } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import ColorPicklist from './ColorPicklist';
+import CountShapePicker from './CountShapePicker';
+import type { CountShape } from '../data/count-shapes';
 import { tidyName, blockExtraSpace } from '../data/text-box';
 import clsx from 'clsx';
 import { Bold, Briefcase, ChevronDown, Circle, Italic, Scissors, Underline } from 'lucide-react';
@@ -52,6 +54,8 @@ export interface PropsBarValue {
   wallHeight?: number;
   /** Callout / Cloud+ comment box fits its text exactly. */
   autoSize?: boolean;
+  /** Count marker symbol. */
+  countShape?: CountShape;
 }
 
 export type PropsBarPatch = Partial<PropsBarValue> & {
@@ -362,6 +366,11 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           <ColorPicklist value={value.color ?? defaults.color} onChange={(c) => c && onPatch({ color: c })} title="Colour" testId="props-color" size={22} />
         )}
       </Field>
+      {type === 'count' && (
+        <Field label="Shape">
+          <CountShapePicker value={value.countShape ?? 'circle'} color={value.color ?? defaults.color} onChange={(s) => onPatch({ countShape: s })} disabled={off} />
+        </Field>
+      )}
       {stroke && (<>
       <Field label="Line">
         <select disabled={off} value={value.lineStyle ?? 'solid'} onChange={(e) => onPatch({ lineStyle: e.target.value as PropsBarValue['lineStyle'] })} className={sel} data-testid="props-linestyle">
