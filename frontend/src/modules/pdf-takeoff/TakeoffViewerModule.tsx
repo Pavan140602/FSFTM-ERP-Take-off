@@ -5266,7 +5266,7 @@ export default function TakeoffViewerModule({
     if (activeToolRef.current !== 'select') selectTool('select');
     setSelectedMeasurementId(id);
     setAddArrowFor(id);
-    addToast({ type: 'info', title: 'Add arrows', message: 'Click each point the callout should point at. Esc or right-click when done.' });
+    addToast({ type: 'info', title: 'Add Arrow', message: 'Click the point the new arrow should point at (Esc cancels).' });
   };
   /** Add an arrow to the callout at ``p`` (Add Arrow click). */
   const addCalloutArrow = (id: string, p: Point) => {
@@ -9544,6 +9544,18 @@ export default function TakeoffViewerModule({
           fillAlpha: m.fillAlpha,
           strokeAlpha: m.strokeAlpha,
         });
+        if (drawn && m.type === 'callout' && m.points[1] && !(m.text ?? '').trim()) {
+          const cst = resolveCalloutStyle(m.textStyle);
+          if (!cst.fill && (cst.border === null || cst.borderWidth <= 0)) {
+            const bx = m.points[1];
+            ctx.save();
+            ctx.strokeStyle = 'rgba(100,116,139,0.8)';
+            ctx.lineWidth = 1 * dpr;
+            ctx.setLineDash([4 * dpr, 3 * dpr]);
+            ctx.strokeRect(bx.x * dpr * zoom, bx.y * dpr * zoom, (m.width ?? 0) * dpr * zoom, (m.height ?? 0) * dpr * zoom);
+            ctx.restore();
+          }
+        }
         if (drawn && m.type === 'arc') {
           const anchor = fsftmLabelAnchor(m);
           if (anchor) drawLabelStack(m, anchor.x * dpr * zoom, anchor.y * dpr * zoom);
@@ -9962,8 +9974,20 @@ export default function TakeoffViewerModule({
       }
       if (addArrowFor && arrowCursor) {
         const am = measurements.find((x) => x.id === addArrowFor);
-        const g = am ? calloutGeom(am) : null;
-        if (am && g) drawLeader(ctx, g.knee?.knee ?? { x: g.box.x, y: g.box.y + g.box.h / 2 }, arrowCursor, k, dpr, am.color || col);
+        const g = am ? calloutGeom({ ...am, points: [...am.points, arrowCursor] }) : null;
+        const leg = am && g ? g.legs.find((l) => l.idx.includes(am.points.length)) : undefined;
+        if (am && leg) {
+          // The knee piece too, so it shows exactly where the arrow will sit.
+          ctx.save();
+          ctx.strokeStyle = am.color || col;
+          ctx.lineWidth = 1.6 * dpr;
+          ctx.beginPath();
+          ctx.moveTo(leg.edge.x * k, leg.edge.y * k);
+          ctx.lineTo(leg.knee.x * k, leg.knee.y * k);
+          ctx.stroke();
+          ctx.restore();
+          drawLeader(ctx, leg.knee, arrowCursor, k, dpr, am.color || col);
+        }
       }
     }
 
@@ -11007,12 +11031,12 @@ export default function TakeoffViewerModule({
     }
     if (!anchor) return;
     // Auto size (tool setting): the box fits the text exactly.
-    const autoBox = !!toolStylesRef.current[sketchCtxRef.current.activeTool]?.autoSize || (!prompt.groupWith && !!toolCalloutStyle.autoSize);
+    const autoBox = !!toolStylesRef.current[sketchCtxRef.current.activeTool]?.autoSize || (!prompt.groupWith && toolCalloutStyle.autoSize !== false);
     // A Callout starts plain (black text, thin black border, no fill) or with
     // the look set as default; a Cloud+ comment follows the cloud's colour.
     const cst: Partial<TextStyle> = prompt.groupWith
       ? (autoBox ? { autoSize: true } : {})
-      : { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle, ...(autoBox ? { autoSize: true } : {}) };
+      : { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle, autoSize: autoBox };
     const box = calloutBoxFor(text, resolveCalloutStyle(cst), autoBox);
     // Grow the box away from the tip so the leader never runs under it.
     const boxAnchor: Point = { x: anchor.x < tip.x ? anchor.x - box.width : anchor.x, y: anchor.y - box.height / 2 };
@@ -11244,6 +11268,7 @@ export default function TakeoffViewerModule({
       if (addArrowRef.current) {
         const ap = pointerToPdfRef.current?.(e) ?? lastPointerPdfRef.current;
         if (ap) addCalloutArrowRef.current(addArrowRef.current, ap);
+        setAddArrowFor(null); // one click, one arrow
         return;
       }
       // Multiply with live tracking: this click places the copies.
@@ -21184,7 +21209,7 @@ export default function TakeoffViewerModule({
       );
     }
     if (activeTool === 'callout') {
-      const tcs = { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle };
+      const tcs = { ...PLAIN_NEW_TEXT_STYLE, autoSize: true, ...toolCalloutStyle };
       return (
         <TextFormatBar
           style={resolveCalloutStyle(tcs)}
@@ -25607,7 +25632,9 @@ export default function TakeoffViewerModule({
                   const [tip, anchor] = markupTextPrompt.points as [Point, Point];
                   const left = anchor.x < tip.x;
                   const em = markupTextPrompt.editId ? measurements.find((x) => x.id === markupTextPrompt.editId) : undefined;
-                  const est = resolveCalloutStyle(em ? em.textStyle : markupTextPrompt.groupWith ? {} : { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle });
+                  const est = resolveCalloutStyle(em ? em.textStyle : markupTextPrompt.groupWith ? {} : { ...PLAIN_NEW_TEXT_STYLE, autoSize: true, ...toolCalloutStyle });
+                  // Auto size: the box grows with the text as it is typed.
+                  const autoW = est.autoSize ? Math.max(60, naturalWidth(markupTextPrompt.value || ' ', est) + 6) * zoom : null;
                   const emc = em?.color || annotationColor || '#000000';
                   const etc = est.color || emc;
                   const ebc = est.border === undefined ? etc : est.border;
@@ -25643,15 +25670,18 @@ export default function TakeoffViewerModule({
                             confirmMarkupText();
                           }
                           if (e.key === 'Escape') {
-                            // Cloud+ keeps its (empty) comment box to fill in later.
-                            if (markupTextPrompt.groupWith && !markupTextPrompt.editId) confirmMarkupText();
+                            // A new callout / Cloud+ comment keeps its box (empty
+                            // or not) to fill in later; Esc while editing keeps
+                            // the old text.
+                            if (!markupTextPrompt.editId) confirmMarkupText();
                             else setMarkupTextPrompt(null);
                           }
                         }}
                         onBlur={() => confirmMarkupText()}
                         className="block resize-none overflow-hidden border px-1.5 py-1"
                         style={{
-                          width: `${Math.max(176, (em?.width ?? 0) * zoom)}px`,
+                          width: `${autoW ?? Math.max(176, (em?.width ?? 0) * zoom)}px`,
+                          whiteSpace: autoW ? 'pre' : undefined,
                           borderColor: ebc ?? 'rgba(100,116,139,0.6)',
                           color: etc,
                           background: est.fill ?? '#ffffff',
@@ -29656,15 +29686,13 @@ export default function TakeoffViewerModule({
                         if (!at || calloutTips(cmM.points).length < 2) return null;
                         const g = calloutGeom(cmM);
                         if (!g) return null;
-                        const from = g.knee?.knee ?? { x: g.box.x, y: g.box.y + g.box.h / 2 };
                         const seg = (a: Point, b: Point) => {
                           const dx = b.x - a.x; const dy = b.y - a.y; const l2 = dx * dx + dy * dy;
                           const tt = l2 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / l2)) : 0;
                           return Math.hypot(at.x - (a.x + tt * dx), at.y - (a.y + tt * dy));
                         };
-                        const idx = [0, ...cmM.points.map((_, i) => i).slice(2)];
                         let best = -1; let bestD = 14 / (zoom || 1);
-                        for (const i of idx) { const d = seg(from, cmM.points[i]!); if (d <= bestD) { bestD = d; best = i; } }
+                        for (const leg of g.legs) for (const i of leg.idx) { const d = seg(leg.knee, cmM.points[i]!); if (d <= bestD) { bestD = d; best = i; } }
                         if (best < 0) return null;
                         return (
                           <button type="button" className={cmItem} role="menuitem" data-testid="context-remove-arrow" onClick={() => { removeCalloutArrow(cmM.id, best); setContextMenu(null); }}>

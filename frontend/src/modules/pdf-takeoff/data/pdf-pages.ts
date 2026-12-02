@@ -571,12 +571,12 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       if (BC && st.borderWidth > 0) ops += `${BC.map(n2).join(' ')} RG ${n2(st.borderWidth)} w ${pathOps(box, true)} S\n`;
       const g = calloutGeom({ points: m.points, width: wPt, height: hPt, textStyle: m.textStyle });
       let cl: number[] | null = null;
-      if (g?.knee) {
-        const E = toPdf(g.knee.edge);
-        const K = toPdf(g.knee.knee);
+      for (const leg of g?.legs ?? []) {
+        const E = toPdf(leg.edge);
+        const K = toPdf(leg.knee);
         ops += `${strokeHead}${n2(E.x)} ${n2(E.y)} m ${n2(K.x)} ${n2(K.y)} l S\n`;
         const hl = Math.max(7, w * 4);
-        for (const tv of g.tips) {
+        for (const tv of leg.tips) {
           const tip = toPdf(tv);
           const ang = Math.atan2(tip.y - K.y, tip.x - K.x);
           const p1 = { x: tip.x - hl * Math.cos(ang - 0.45), y: tip.y - hl * Math.sin(ang - 0.45) };

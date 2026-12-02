@@ -102,20 +102,27 @@ describe('misc', () => {
 });
 
 describe('callout arrows', () => {
+  const box = { x: 100, y: 40, w: 60, h: 20 };
   it('lists the first tip then added arrows', () => {
-    const a = { x: 0, y: 0 }; const box = { x: 50, y: 50 }; const b = { x: 5, y: 90 };
-    expect(calloutTips([a, box, b])).toEqual([a, b]);
+    const a = { x: 0, y: 0 }; const b = { x: 5, y: 90 };
+    expect(calloutTips([a, { x: 50, y: 50 }, b])).toEqual([a, b]);
     expect(calloutTips([a])).toEqual([a]);
   });
-  it('leaves the box from the side facing the tips, through a level knee', () => {
-    const k = calloutKnee([{ x: 0, y: 0 }, { x: 10, y: 100 }], { x: 100, y: 40, w: 60, h: 20 }, 18);
-    expect(k).toEqual({ edge: { x: 100, y: 50 }, knee: { x: 82, y: 50 } });
-    const r = calloutKnee([{ x: 300, y: 0 }], { x: 100, y: 40, w: 60, h: 20 }, 18);
-    expect(r?.edge).toEqual({ x: 160, y: 50 });
-    expect(r?.knee).toEqual({ x: 178, y: 50 });
+  it('arrows on one side share a level knee', () => {
+    const legs = calloutLegs([{ x: 0, y: 0 }, { x: 100, y: 40 }, { x: 10, y: 100 }], box, 18);
+    expect(legs).toHaveLength(1);
+    expect(legs[0]).toMatchObject({ side: 'left', edge: { x: 100, y: 50 }, knee: { x: 82, y: 50 }, idx: [0, 2] });
+  });
+  it('swings round the box: right, top and bottom', () => {
+    const legs = calloutLegs([{ x: 300, y: 0 }, { x: 100, y: 40 }, { x: 130, y: 0 }, { x: 120, y: 200 }], box, 18);
+    const by = Object.fromEntries(legs.map((l) => [l.side, l]));
+    expect(by.right?.knee).toEqual({ x: 178, y: 50 });
+    expect(by.top?.edge).toEqual({ x: 130, y: 40 });
+    expect(by.top?.knee).toEqual({ x: 130, y: 22 });
+    expect(by.bottom?.knee).toEqual({ x: 130, y: 78 });
   });
   it('keeps the knee short of a close tip and skips tips inside the box', () => {
-    expect(calloutKnee([{ x: 90, y: 50 }], { x: 100, y: 40, w: 60, h: 20 }, 18)?.knee).toEqual({ x: 95, y: 50 });
-    expect(calloutKnee([{ x: 120, y: 50 }], { x: 100, y: 40, w: 60, h: 20 }, 18)).toBeNull();
+    expect(calloutLegs([{ x: 90, y: 50 }, { x: 100, y: 40 }], box, 18)[0]?.knee).toEqual({ x: 95, y: 50 });
+    expect(calloutLegs([{ x: 120, y: 50 }, { x: 100, y: 40 }], box, 18)).toEqual([]);
   });
 });

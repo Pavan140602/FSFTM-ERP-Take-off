@@ -232,41 +232,70 @@ export function calloutKneeLen(size: number): number {
 const inBox = (t: Point, b: { x: number; y: number; w: number; h: number }) =>
   t.x >= b.x && t.x <= b.x + b.w && t.y >= b.y && t.y <= b.y + b.h;
 
-/** Where a callout's arrows leave the box: the middle of the side facing the
- *  tips (``edge``), then a short level line out to the ``knee``; every arrow
- *  runs from the knee to its tip. Null when every tip is inside the box. */
-export function calloutKnee(tips: Point[], box: { x: number; y: number; w: number; h: number }, kneeLen: number): { edge: Point; knee: Point } | null {
-  const out = tips.filter((t) => !inBox(t, box));
-  if (out.length === 0) return null;
-  const mx = out.reduce((s, t) => s + t.x, 0) / out.length;
-  const left = mx < box.x + box.w / 2;
-  const ex = left ? box.x : box.x + box.w;
-  const edge = { x: ex, y: box.y + box.h / 2 };
-  // Never past the nearest tip: half way to it at most.
-  const gaps = out.map((t) => (left ? ex - t.x : t.x - ex)).filter((g) => g > 0);
-  const len = gaps.length === out.length ? Math.min(kneeLen, Math.min(...gaps) / 2) : kneeLen;
-  return { edge, knee: { x: left ? ex - len : ex + len, y: edge.y } };
+/** The side of a callout box an arrow leaves from: left / right when the
+ *  tip is beside the box, top / bottom when it is above / below it - so an
+ *  arrow swings round the box as its tip is moved. */
+export type CalloutSide = 'left' | 'right' | 'top' | 'bottom';
+export function calloutSideFor(t: Point, box: { x: number; y: number; w: number; h: number }): CalloutSide {
+  if (t.x < box.x) return 'left';
+  if (t.x > box.x + box.w) return 'right';
+  return t.y < box.y + box.h / 2 ? 'top' : 'bottom';
+}
+
+/** One side's arrows: they leave the middle of that side (``edge``), run a
+ *  short straight piece out to a shared ``knee``, then on to each tip.
+ *  ``idx`` are the tips' point indices. */
+export interface CalloutLeg {
+  side: CalloutSide;
+  edge: Point;
+  knee: Point;
+  tips: Point[];
+  idx: number[];
+}
+
+/** A callout's arrows grouped by the box side they leave from (tips inside
+ *  the box have no arrow). */
+export function calloutLegs(pts: Point[], box: { x: number; y: number; w: number; h: number }, kneeLen: number): CalloutLeg[] {
+  const idx = pts.length < 2 ? [0] : [0, ...pts.map((_, i) => i).slice(2)];
+  const by = new Map<CalloutSide, number[]>();
+  for (const i of idx) {
+    const t = pts[i];
+    if (!t || inBox(t, box)) continue;
+    const sd = calloutSideFor(t, box);
+    by.set(sd, [...(by.get(sd) ?? []), i]);
+  }
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  const legs: CalloutLeg[] = [];
+  for (const [side, ii] of by) {
+    const tips = ii.map((i) => pts[i]!);
+    const edge = side === 'left' ? { x: box.x, y: cy } : side === 'right' ? { x: box.x + box.w, y: cy } : side === 'top' ? { x: cx, y: box.y } : { x: cx, y: box.y + box.h };
+    const n = side === 'left' ? { x: -1, y: 0 } : side === 'right' ? { x: 1, y: 0 } : side === 'top' ? { x: 0, y: -1 } : { x: 0, y: 1 };
+    // Never past the nearest tip: half way to it at most.
+    const gaps = tips.map((t) => (t.x - edge.x) * n.x + (t.y - edge.y) * n.y).filter((g) => g > 0);
+    const len = gaps.length ? Math.min(kneeLen, Math.min(...gaps) / 2) : kneeLen;
+    legs.push({ side, edge, knee: { x: edge.x + n.x * len, y: edge.y + n.y * len }, tips, idx: ii });
+  }
+  return legs;
 }
 
 /** Box size of a callout holding ``text`` in its look: exactly the text with
- *  Auto size, else at least 80 x 22. */
+ *  Auto size (an empty one still shows a small box), else at least 80 x 22. */
 export function calloutBoxFor(text: string, st: TextStyle, auto: boolean): { width: number; height: number } {
   const fit = autoBoxSize(text || ' ', st);
-  return auto ? { width: fit.w, height: fit.h } : { width: Math.max(fit.w, 80), height: Math.max(fit.h, 22) };
+  return auto ? { width: text.trim() ? fit.w : Math.max(fit.w, 60), height: fit.h } : { width: Math.max(fit.w, 80), height: Math.max(fit.h, 22) };
 }
 
-/** A callout's box, knee and tips (PDF units), for drawing and hit tests. */
+/** A callout's box and arrows (PDF units), for drawing and hit tests. */
 export function calloutGeom(m: { points: Point[]; width?: number; height?: number; textStyle?: Partial<TextStyle> }): {
   box: { x: number; y: number; w: number; h: number };
-  tips: Point[];
-  knee: { edge: Point; knee: Point } | null;
+  legs: CalloutLeg[];
 } | null {
   const a = m.points[1];
   if (!m.points[0] || !a) return null;
   const st = resolveCalloutStyle(m.textStyle);
   const box = { x: a.x, y: a.y, w: m.width ?? 0, h: m.height ?? 0 };
-  const tips = calloutTips(m.points);
-  return { box, tips: tips.filter((t) => !inBox(t, box)), knee: calloutKnee(tips, box, calloutKneeLen(st.size)) };
+  return { box, legs: calloutLegs(m.points, box, calloutKneeLen(st.size)) };
 }
 
 /* ── Hit-testing ─────────────────────────────────────────────────────── */
@@ -315,9 +344,8 @@ export function hitFSFTMBody(
         return true;
       }
       const g = calloutGeom(m);
-      if (!g || !g.knee) return false;
-      if (distToSegment(pt, g.knee.edge, g.knee.knee) <= tol) return true;
-      return g.tips.some((t) => distToSegment(pt, g.knee!.knee, t) <= tol);
+      if (!g) return false;
+      return g.legs.some((l) => distToSegment(pt, l.edge, l.knee) <= tol || l.tips.some((t) => distToSegment(pt, l.knee, t) <= tol));
     }
     case 'arc': {
       const s = arcSamplePoints(pts);
@@ -424,24 +452,25 @@ export function drawFSFTMMarkup(
     case 'callout': {
       const [tip, anchor] = pts;
       if (!tip || !anchor) { ok = false; break; }
-      // Arrows in the markup (Arrow) colour, all from one knee beside the
-      // box; the box itself is a text box with its own look.
+      // Arrows in the markup (Arrow) colour, from the box side facing each
+      // tip (arrows on one side share its knee); the box is a text box with
+      // its own look.
       const g = calloutGeom(m)!;
-      if (g.knee) {
-        const E = P(g.knee.edge);
-        const K = P(g.knee.knee);
-        ctx.setLineDash([]);
+      ctx.setLineDash([]);
+      const head = Math.max(9 * o.dpr, ctx.lineWidth * 4);
+      for (const leg of g.legs) {
+        const E = P(leg.edge);
+        const K = P(leg.knee);
         ctx.beginPath();
         ctx.moveTo(E.x, E.y);
         ctx.lineTo(K.x, K.y);
-        for (const t of g.tips) {
+        for (const t of leg.tips) {
           const T = P(t);
           ctx.moveTo(K.x, K.y);
           ctx.lineTo(T.x, T.y);
         }
         ctx.stroke();
-        const head = Math.max(9 * o.dpr, ctx.lineWidth * 4);
-        for (const t of g.tips) drawOpenArrow(ctx, K, P(t), head);
+        for (const t of leg.tips) drawOpenArrow(ctx, K, P(t), head);
       }
       const st = resolveCalloutStyle(m.textStyle);
       // An empty comment stays empty (Cloud+ filled in later, update 12).

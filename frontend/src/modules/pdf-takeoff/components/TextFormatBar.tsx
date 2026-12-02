@@ -117,10 +117,10 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
               onClick={onAddArrow}
               aria-pressed={!!addingArrow}
               className={addingArrow ? 'h-6 rounded border border-oe-blue bg-oe-blue px-2 font-semibold text-white' : 'h-6 rounded border border-border bg-surface-primary px-2 font-semibold hover:bg-surface-secondary'}
-              title="Add more arrows to this callout: click each point to point at; Esc or right-click when done"
+              title="Add one more arrow to this callout: then click the point it should point at (Esc cancels)"
               data-testid="callout-add-arrow"
             >
-              {addingArrow ? 'Adding arrows… (Esc)' : '+ Add Arrow'}
+              {addingArrow ? 'Click where it points (Esc)' : '+ Add Arrow'}
             </button>
           )}
           {sep}
