@@ -378,7 +378,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           <NumberCombo
             value={value.countSize ?? COUNT_MARK_R}
             onChange={(v) => onPatch({ countSize: v })}
-            presets={[2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]}
+            presets={[5, 10, 15, 20, 25, 30, 40, 50, 60, 80, 100]}
             unit="pt"
             min={COUNT_SIZE_MIN}
             max={COUNT_SIZE_MAX}

@@ -5,7 +5,7 @@
  */
 /** Marker radius in PDF units: it scales with the sheet like a printed
  *  symbol (never smaller than a few screen pixels). */
-export const COUNT_MARK_R = 12;
+export const COUNT_MARK_R = 30;
 
 /** Marker size limits (radius, PDF units) for the Size box. */
 export const COUNT_SIZE_MIN = 1;
