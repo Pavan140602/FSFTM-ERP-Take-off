@@ -489,7 +489,7 @@ import type { WallOpening, Measurement as BaseMeasurement } from '../../features
 import { WallAreaPanel } from '../../features/takeoff/components/WallAreaPanel';
 import { linkedQuantityDrift } from '../../features/takeoff/lib/takeoff-linked-drift';
 import { replicateMeasurementsToPages } from '../../features/takeoff/lib/takeoff-replicate';
-import { findStackedMarkups, stackHaloColor } from './data/overlap-stacks';
+import { findStackedMarkups, stackHaloColor, type StackInfo } from './data/overlap-stacks';
 import { drawMarkupEndings, type LineEnding } from './data/line-endings';
 
 /** Split-pane view API used by the exact view sync. */
@@ -6925,10 +6925,19 @@ export default function TakeoffViewerModule({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  /** Coloured halos + "xN" badge on markups lying on top of each other: a
+   *  check for doubled-up takeoff, off by default so duplicates and copies
+   *  look normal (View > Mark Overlapping Markups turns it on). */
+  const [showStacked, setShowStacked] = useState<boolean>(() => {
+    try { return localStorage.getItem('takeoff.showStacked') === '1'; } catch { return false; }
+  });
+  useEffect(() => {
+    try { localStorage.setItem('takeoff.showStacked', showStacked ? '1' : '0'); } catch { /* ignore */ }
+  }, [showStacked]);
   /** Markups on the current page that sit on top of another markup. */
   const stackedOnPage = useMemo(
-    () => findStackedMarkups(measurements.filter((m) => m.page === currentPage && !m.suggested), 4),
-    [measurements, currentPage],
+    () => (showStacked ? findStackedMarkups(measurements.filter((m) => m.page === currentPage && !m.suggested), 4) : new Map<string, StackInfo>()),
+    [measurements, currentPage, showStacked],
   );
   const stackedOnPageRef = useRef(stackedOnPage);
   stackedOnPageRef.current = stackedOnPage;
@@ -10635,7 +10644,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides]);
+  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -22691,6 +22700,7 @@ export default function TakeoffViewerModule({
                 { label: `Show/Hide Markup Types…${hiddenTypes.size > 0 ? ` (${hiddenTypes.size} hidden)` : ''}`, checked: hiddenTypes.size > 0, onClick: () => setShowTypeFilter(true), testId: 'fsftm-view-show-hide' },
                 { label: 'Show Labels', checked: showLabels, onClick: () => setShowLabels((x) => !x) },
                 { label: 'Show Dimensions', checked: showDimensions, onClick: () => setShowDimensions((x) => !x) },
+                { label: 'Mark Overlapping Markups (×2)', checked: showStacked, onClick: () => setShowStacked((x) => !x), testId: 'fsftm-view-stacked' },
                 { separator: true },
                 { label: 'Full Screen', shortcut: 'F11', checked: isTakeoffFullscreen, onClick: () => toggleTakeoffFullscreen() },
                 { label: 'Full-window Workspace', checked: fsftmWorkspace, onClick: () => setFSFTMWorkspace((w) => !w), testId: 'fsftm-view-workspace' },
