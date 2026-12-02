@@ -535,7 +535,7 @@ export function renderMeasurementsOnCanvas(
 
     if (m.type === 'count') {
       const shape = m.countShape ?? 'circle';
-      const cr = Math.max(3 * dpr, countRadius(m) * zoom * dpr);
+      const cr = Math.max(6 * dpr, countRadius(m) * zoom * dpr);
       ctx.save();
       ctx.lineWidth = countMarkLineWidth(shape, cr, 1 * dpr);
       for (const p of m.points) {

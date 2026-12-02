@@ -9364,7 +9364,7 @@ export default function TakeoffViewerModule({
         // Sized on the sheet (zooms with it), thin outline; the count itself
         // shows on the Properties bar at the top, not on the sheet.
         const shape = m.countShape ?? 'circle';
-        const cr = Math.max(3 * dpr, countRadius(m) * zoom * dpr);
+        const cr = Math.max(6 * dpr, countRadius(m) * zoom * dpr);
         ctx.save();
         ctx.setLineDash([]);
         ctx.lineWidth = countMarkLineWidth(shape, cr, 1 * dpr);
