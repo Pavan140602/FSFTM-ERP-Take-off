@@ -255,10 +255,12 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
   const [chestOpen, setChestOpen] = useState(false);
   const off = mode === 'none';
   const areal = AREAL.has(type) && type !== 'count';
+  /** A highlighter has only its colour and opacity. */
+  const hl = type === 'highlight';
   const measure = MEASURE.has(type);
   const stroke = !NO_STROKE.has(type);
   const textCtl = !NO_TEXT.has(type);
-  const opacity = Math.round(((areal ? value.fillAlpha : value.strokeAlpha) ?? (areal ? 0.3 : 1)) * 100);
+  const opacity = Math.round(((areal ? value.fillAlpha : value.strokeAlpha) ?? (hl ? 0.4 : areal ? 0.3 : 1)) * 100);
   /** Filled shapes also get a Line Opacity of their own (outline). */
   const lineOpacity = Math.round((value.strokeAlpha ?? 1) * 100);
   const toggle = (k: 'labelBold' | 'labelItalic' | 'labelUnderline', fallback: boolean) => onPatch({ [k]: !(value[k] ?? fallback) });
@@ -341,12 +343,12 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           </div>
         )}
       </div>
-      {subject !== undefined && (
+      {!hl && subject !== undefined && (
         <Field label="Subject">
           <TextField value={subject} onCommit={(v) => onSubject?.(v)} placeholder="Subject" width="w-24" testId="props-subject" />
         </Field>
       )}
-      {label !== undefined && (
+      {!hl && label !== undefined && (
         <Field label="Label">
           <TextField value={label} onCommit={(v) => onLabel?.(v)} placeholder="Label" width="w-28" testId="props-label" />
         </Field>
@@ -391,7 +393,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         />
       </Field>
       </>)}
-      {areal && (
+      {areal && !hl && (
         <Field label="Fill">
           {off ? (
             <input type="color" disabled value={value.fillColor ?? value.color ?? defaults.color} readOnly className="h-6 w-7 rounded border border-border bg-transparent p-0 opacity-40" data-testid="props-fill" />
@@ -400,7 +402,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           )}
         </Field>
       )}
-      {areal && (
+      {areal && !hl && (
         <Field label="Line Opacity">
           <NumberCombo
             value={lineOpacity}
@@ -416,7 +418,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           />
         </Field>
       )}
-      <Field label={areal ? 'Fill Opacity' : 'Opacity'}>
+      <Field label={areal && !hl ? 'Fill Opacity' : 'Opacity'}>
         <NumberCombo
           value={opacity}
           onChange={(pct) => {
@@ -518,7 +520,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         })}
       </div>
       </>)}
-      {totals && (
+      {totals && !hl && (
         <>
           <Sep />
           <span className="shrink-0 whitespace-nowrap text-[11px] font-semibold tabular-nums text-content-primary" data-testid="props-totals">

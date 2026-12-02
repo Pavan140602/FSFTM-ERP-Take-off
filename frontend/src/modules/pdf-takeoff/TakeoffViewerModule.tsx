@@ -54,7 +54,7 @@
 // DDC-CWICR-OE-2026
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
-import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace, autoBoxSize } from './data/text-box';
+import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace, autoBoxSize, naturalWidth } from './data/text-box';
 import NumberCombo from './components/NumberCombo';
 import TextFormatBar from './components/TextFormatBar';
 import ColorPicklist from './components/ColorPicklist'; // OE-DELIVERY 2026-11-12-fsftm-ui
@@ -6829,6 +6829,21 @@ export default function TakeoffViewerModule({
   const pasteMarkupsRef = useRef<(at?: Point | null) => void>(() => {});
   /** Last pointer position over the sheet, in PDF units (paste-at-cursor). */
   const lastPointerPdfRef = useRef<Point | null>(null);
+  /** The next browser copy marks the clipboard as markups copied here. */
+  const copyMarkupsMarkRef = useRef(false);
+  /** Text the next browser copy puts on the clipboard (Text Select). */
+  const copyTextRef = useRef<string | null>(null);
+  /** Paste text from the clipboard as a new text box (set below). */
+  const pasteTextRef = useRef<(text: string) => void>(() => {});
+  /** Mark the clipboard as markups: on Ctrl+C the key's own copy event does
+   *  it; from a button the copy is run here. */
+  const markClipboardAsMarkups = (runCopy: boolean) => {
+    copyMarkupsMarkRef.current = true;
+    if (runCopy) {
+      try { document.execCommand('copy'); } catch { /* ignore */ }
+    }
+    window.setTimeout(() => { copyMarkupsMarkRef.current = false; }, 0);
+  };
   /** Where the previous paste landed, so a repeat paste at the same spot
    *  steps diagonally instead of stacking copies on top of each other. */
   const lastPasteRef = useRef<{ x: number; y: number; n: number } | null>(null);
@@ -13969,8 +13984,11 @@ export default function TakeoffViewerModule({
               : null;
             if (tr) snapped = tr.point;
             // A ghost guide while the segment is exactly level or plumb.
+            // Shown only when a sloped segment was made straight (a line
+            // already drawn level / plumb needs no guide).
+            const straightened = Math.hypot(pt.x - snapped.x, pt.y - snapped.y) * (zoomRef.current || 1) > 0.75;
             const levelGuide =
-              !tr && anchor && AXIS_SNAP_TOOLS.has(activeTool) &&
+              !tr && anchor && straightened && AXIS_SNAP_TOOLS.has(activeTool) &&
               Math.hypot(snapped.x - anchor.x, snapped.y - anchor.y) > 1e-6 &&
               (Math.abs(snapped.x - anchor.x) < 1e-6 || Math.abs(snapped.y - anchor.y) < 1e-6)
                 ? [{ from: anchor, to: snapped }]
@@ -14098,12 +14116,19 @@ export default function TakeoffViewerModule({
         }
         const text = textOf(sel);
         setTextSel({ page: pg, boxes: lineBoxes(sel), text });
+        let copied = false;
         try {
           await navigator.clipboard.writeText(text);
-          addToast({ type: 'success', title: `${sel.length} word${sel.length === 1 ? '' : 's'} copied`, message: text.length > 80 ? `${text.slice(0, 80)}…` : text });
+          copied = true;
         } catch {
-          addToast({ type: 'info', title: 'Text selected', message: text.slice(0, 120) });
+          // No clipboard API (plain http on the network): the browser's own copy.
+          copyTextRef.current = text;
+          try { copied = document.execCommand('copy'); } catch { /* ignore */ }
+          window.setTimeout(() => { copyTextRef.current = null; }, 0);
         }
+        addToast(copied
+          ? { type: 'success', title: `${sel.length} word${sel.length === 1 ? '' : 's'} copied`, message: text.length > 80 ? `${text.slice(0, 80)}…` : text }
+          : { type: 'info', title: 'Text selected', message: `Press Ctrl+C to copy. ${text.slice(0, 100)}` });
       })();
       return;
     }
@@ -14272,6 +14297,92 @@ export default function TakeoffViewerModule({
     setTextInputValue('');
   }, [textInputValue, textInputPos, currentPage, activeGroup, annotationColor, pushUndo, nextAnnotation, editingTextId, textInputWidth, textInputStyle, textInputMinH, toolTextStyle]);
   handleTextConfirmRef.current = handleTextConfirm;
+
+  /* ── Copy / paste with the system clipboard ─────────────────────────
+   * Ctrl+V pastes what was copied last: markups copied here, or text copied
+   * anywhere (Word, e-mail, this sheet) as a new text box at the mouse. Uses
+   * the browser's copy / paste events, so it works on plain http too. */
+  pasteTextRef.current = (raw: string) => {
+    const text = tidyText(raw);
+    if (!text || !pdfDoc) return;
+    const st = resolveTextStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle });
+    const own = { ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle };
+    let w: number;
+    let h: number;
+    if (st.autoSize) {
+      const fit = autoBoxSize(text, st);
+      w = fit.w;
+      h = fit.h;
+    } else {
+      // Long text wraps at a readable width; short text fits its line.
+      w = Math.max(TEXT_BOX_MIN_W, Math.min(naturalWidth(text, st), 360));
+      h = layoutTextBox(text, w, st).contentHeight;
+    }
+    const at = lastPointerPdfRef.current ?? { x: 72, y: 72 };
+    const m: Measurement = {
+      id: `m_${Date.now()}`,
+      type: 'text',
+      points: [{ x: at.x, y: at.y }],
+      value: 0,
+      unit: '',
+      label: '',
+      annotation: nextAnnotation('text'),
+      text,
+      width: w,
+      height: h,
+      textStyle: own,
+      page: currentPageRef.current,
+      group: activeGroup,
+      color: '#000000',
+      author: useAuthStore.getState().userFullName || undefined,
+      createdAt: new Date().toISOString(),
+    };
+    pushUndo({ kind: 'complete_measurement', measurement: m, previousActivePoints: [] });
+    setMeasurements((prev) => [...prev, m]);
+    setSelectedMeasurementId(m.id);
+    addToast({ type: 'success', title: 'Text pasted', message: text.length > 80 ? `${text.slice(0, 80)}…` : text });
+  };
+  useEffect(() => {
+    const editable = (t: EventTarget | null) => {
+      const el = t as HTMLElement | null;
+      return !!el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+    };
+    const onCopy = (e: ClipboardEvent) => {
+      if (hiddenRef.current || editable(e.target)) return;
+      if (copyMarkupsMarkRef.current) {
+        copyMarkupsMarkRef.current = false;
+        e.clipboardData?.setData('text/plain', `oe-markups:${Date.now()}`);
+        e.preventDefault();
+        return;
+      }
+      if (copyTextRef.current != null) {
+        e.clipboardData?.setData('text/plain', copyTextRef.current);
+        copyTextRef.current = null;
+        e.preventDefault();
+      }
+    };
+    const onPaste = (e: ClipboardEvent) => {
+      if (hiddenRef.current || editable(e.target)) return;
+      const txt = e.clipboardData?.getData('text/plain') ?? '';
+      const markups = !!markupClipRef.current?.length;
+      if (txt.startsWith('oe-markups:') || (!txt.trim() && markups)) {
+        if (!markups) return;
+        e.preventDefault();
+        pasteMarkupsRef.current();
+        return;
+      }
+      if (txt.trim()) {
+        e.preventDefault();
+        pasteTextRef.current(txt);
+      }
+    };
+    document.addEventListener('copy', onCopy);
+    document.addEventListener('paste', onPaste);
+    return () => {
+      document.removeEventListener('copy', onCopy);
+      document.removeEventListener('paste', onPaste);
+    };
+  }, []);
 
   /* ── Scale dialog confirm ────────────────────────────────────────── */
 
@@ -16512,6 +16623,8 @@ export default function TakeoffViewerModule({
   const textSelStartRef = useRef<Point | null>(null);
   const [textSelBox, setTextSelBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null);
   const [textSel, setTextSel] = useState<{ page: number; boxes: { x: number; y: number; w: number; h: number }[]; text: string } | null>(null);
+  const textSelRef = useRef(textSel);
+  textSelRef.current = textSel;
 
   /** Combine PDFs / New PDF windows (update 21). */
   const [combineOpen, setCombineOpen] = useState(false);
@@ -21451,18 +21564,18 @@ export default function TakeoffViewerModule({
             : selectedMeasurementIdRef.current ? [selectedMeasurementIdRef.current] : [];
           const picked = measurementsRef.current.filter((m) => ids.includes(m.id));
           if (picked.length) {
-            e.preventDefault();
+            // No preventDefault: the copy event below marks the clipboard as
+            // markups, so Ctrl+V knows them from text copied elsewhere.
+            markClipboardAsMarkups(false);
             markupClipRef.current = picked.map((m) => JSON.parse(JSON.stringify(m)) as Measurement);
             lastPasteRef.current = null;
             addToast({ type: 'success', title: `${picked.length} markup${picked.length === 1 ? '' : 's'} copied`, message: 'Go to any page and press Ctrl+V - they paste in the same place.' });
             return;
           }
         }
-        if (k === 'v' && markupClipRef.current?.length) {
-          e.preventDefault();
-          pasteMarkupsRef.current();
-          return;
-        }
+        // Selected sheet text (Text Select) goes to the clipboard as text.
+        if (k === 'c' && textSelRef.current?.text) copyTextRef.current = textSelRef.current.text;
+        // Ctrl+V: handled by the paste event (markups, or text from anywhere).
       }
 
       // Ctrl+S saves the work (update 15).
@@ -24031,7 +24144,7 @@ export default function TakeoffViewerModule({
                 return (
                   <div className="flex flex-wrap items-center gap-0.5 rounded-lg border border-oe-blue/40 bg-surface-primary px-1 py-0.5" role="toolbar" aria-label="Markup actions" data-testid="markup-actions-bar">
                     <span className="mr-1 text-[10px] uppercase tracking-wide text-content-tertiary">{sel.length} selected</span>
-                    <B id="copy" title="Copy (Ctrl+C)" onClick={() => { markupClipRef.current = sel.map((x) => JSON.parse(JSON.stringify(x)) as Measurement); lastPasteRef.current = null; addToast({ type: 'info', title: `${sel.length} markup${sel.length === 1 ? '' : 's'} copied`, message: 'Press Ctrl+V over the spot, or use Paste.' }); }}><Copy size={14} /></B>
+                    <B id="copy" title="Copy (Ctrl+C)" onClick={() => { markClipboardAsMarkups(true); markupClipRef.current = sel.map((x) => JSON.parse(JSON.stringify(x)) as Measurement); lastPasteRef.current = null; addToast({ type: 'info', title: `${sel.length} markup${sel.length === 1 ? '' : 's'} copied`, message: 'Press Ctrl+V over the spot, or use Paste.' }); }}><Copy size={14} /></B>
                     {!!markupClipRef.current?.length && <B id="paste" title="Paste (Ctrl+V)" onClick={() => pasteMarkupsRef.current()}><ClipboardPaste size={14} /></B>}
                     <B id="duplicate" title="Duplicate (Ctrl+D)" onClick={() => duplicateMeasurement(anchor)}><Copy size={14} /><Plus size={10} /></B>
                     <B id="format-painter" title={painter ? 'Format Painter is on: click markups to paint them (click here or Esc to stop)' : 'Format Painter: copy this look onto the markups you click next'} on={!!painter} onClick={() => (painter ? setPainter(null) : startFormatPainter(anchor))}><Paintbrush size={14} /></B>
@@ -29434,6 +29547,7 @@ export default function TakeoffViewerModule({
                 const ids = new Set(contextMenu.ids ?? [contextMenu.measurementId]);
                 const picked = measurements.filter((x) => ids.has(x.id));
                 if (picked.length) {
+                  markClipboardAsMarkups(true);
                   markupClipRef.current = picked.map((x) => JSON.parse(JSON.stringify(x)) as Measurement);
                   lastPasteRef.current = null;
                   addToast({ type: 'info', title: `${picked.length} markup${picked.length === 1 ? '' : 's'} copied`, message: 'Right-click the sheet and choose Paste here, or press Ctrl+V over the spot.' });
