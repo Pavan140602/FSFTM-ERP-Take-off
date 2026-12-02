@@ -9,6 +9,7 @@
 import { useTranslation } from 'react-i18next';
 import { LABEL_MODES, LINE_STYLES, type LabelMode, type LineStyle, type ToolStyle } from './data/fsftm-style';
 import ColorPicklist from './components/ColorPicklist';
+import NumberCombo from './components/NumberCombo';
 
 export type StyleField = 'color' | 'fillColor' | 'strokeWidth' | 'lineStyle' | 'fillAlpha' | 'strokeAlpha' | 'labelMode';
 
@@ -89,7 +90,18 @@ export function FSFTMStyleFields({
           <div className="flex items-center justify-between text-xs text-content-secondary">
             <span>{t('takeoff_viewer.prop_line_width', { defaultValue: 'Line width' })}</span>
             <span className="flex items-center gap-2">
-              <span className="tabular-nums">{value.strokeWidth ?? 2} px</span>
+              <NumberCombo
+                value={value.strokeWidth ?? 2}
+                onChange={(v) => onChange({ strokeWidth: v })}
+                presets={[0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20]}
+                unit="px"
+                min={0.1}
+                max={50}
+                step={0.5}
+                sliderMax={20}
+                title="Line width: type a value, or pick one from the list"
+                testId={`${testIdPrefix}-strokeWidth-value`}
+              />
               {reset({ strokeWidth: undefined }, value.strokeWidth != null)}
             </span>
           </div>
@@ -98,7 +110,7 @@ export function FSFTMStyleFields({
             min={0.5}
             max={20}
             step={0.5}
-            value={value.strokeWidth ?? 2}
+            value={Math.min(20, value.strokeWidth ?? 2)}
             onChange={(e) => onChange({ strokeWidth: Number(e.target.value) })}
             className="w-full"
             data-testid={`${testIdPrefix}-strokeWidth`}
@@ -137,7 +149,17 @@ export function FSFTMStyleFields({
                 : t('takeoff_viewer.prop_stroke_opacity', { defaultValue: 'Line opacity' })}
             </span>
             <span className="flex items-center gap-2">
-              <span className="tabular-nums">{Math.round((value[key] ?? (key === 'fillAlpha' ? 0.15 : 1)) * 100)}%</span>
+              <NumberCombo
+                value={Math.round((value[key] ?? (key === 'fillAlpha' ? 0.15 : 1)) * 100)}
+                onChange={(pct) => onChange({ [key]: Math.max(0, Math.min(100, pct)) / 100 })}
+                presets={[0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100]}
+                unit="%"
+                min={0}
+                max={100}
+                step={5}
+                title="Type a value, pick one, or drag the slider"
+                testId={`${testIdPrefix}-${key}-value`}
+              />
               {reset({ [key]: undefined }, value[key] != null)}
             </span>
           </div>

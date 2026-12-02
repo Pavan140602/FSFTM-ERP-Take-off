@@ -25,6 +25,7 @@ import {
 import { FT_TO_M, formatFeetInches, parseFeetInches } from '../data/auto-takeoff';
 import { LINE_ENDING_TYPES, type LineEnding } from '../data/line-endings';
 import LineEndingPicker from './LineEndingPicker';
+import NumberCombo from './NumberCombo';
 
 export interface PropsBarValue {
   color?: string;
@@ -134,6 +135,7 @@ const WALLABLE = new Set(['distance', 'polyline']);
 const AREAL = new Set(['area', 'rectarea', 'volume', 'count', 'rectangle', 'highlight', 'polygon', 'ellipse', 'cloud', 'dynamicFill', 'polygonCutout', 'ellipseCutout', 'callout']);
 const FONTS = ['Arial', 'Helvetica', 'Calibri', 'Segoe UI', 'Tahoma', 'Verdana', 'Times New Roman', 'Georgia', 'Courier New', 'Consolas'];
 const WIDTHS = [0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20];
+const OPACITIES = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 72];
 
 const sel = 'h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none disabled:opacity-40';
@@ -361,11 +363,19 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         </span>
       )}
       <Field label="Width">
-        <select disabled={off} value={String(value.strokeWidth ?? 2)} onChange={(e) => onPatch({ strokeWidth: Number(e.target.value) })} className={sel} data-testid="props-width">
-          {Array.from(new Set([...WIDTHS, value.strokeWidth ?? 2])).sort((a, b) => a - b).map((w) => (
-            <option key={w} value={w}>{w} px</option>
-          ))}
-        </select>
+        <NumberCombo
+          value={value.strokeWidth ?? 2}
+          onChange={(v) => onPatch({ strokeWidth: v })}
+          presets={WIDTHS}
+          unit="px"
+          min={0.1}
+          max={50}
+          step={0.5}
+          sliderMax={20}
+          disabled={off}
+          title="Line width: type a value, or pick one from the list"
+          testId="props-width"
+        />
       </Field>
       </>)}
       {areal && (
@@ -378,22 +388,21 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         </Field>
       )}
       <Field label="Opacity">
-        <input
-          type="number"
+        <NumberCombo
+          value={opacity}
+          onChange={(pct) => {
+            const v = Math.max(0, Math.min(100, pct)) / 100;
+            onPatch(areal ? { fillAlpha: v } : { strokeAlpha: v });
+          }}
+          presets={OPACITIES}
+          unit="%"
           min={0}
           max={100}
           step={5}
           disabled={off}
-          value={opacity}
-          onChange={(e) => {
-            const v = Math.max(0, Math.min(100, Number(e.target.value) || 0)) / 100;
-            onPatch(areal ? { fillAlpha: v } : { strokeAlpha: v });
-          }}
-          onKeyDown={(e) => e.stopPropagation()}
-          className={clsx(sel, 'w-12 text-right')}
-          data-testid="props-opacity"
+          title={areal ? 'Fill opacity: type a value, pick one, or drag the slider' : 'Opacity: type a value, pick one, or drag the slider'}
+          testId="props-opacity"
         />
-        <span className={lab}>%</span>
       </Field>
       <Sep />
       {measure && type !== 'angle' && type !== 'count' && hasLengthUnit(type) && (
