@@ -248,6 +248,8 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
   const stroke = !NO_STROKE.has(type);
   const textCtl = !NO_TEXT.has(type);
   const opacity = Math.round(((areal ? value.fillAlpha : value.strokeAlpha) ?? (areal ? 0.3 : 1)) * 100);
+  /** Filled shapes also get a Line Opacity of their own (outline). */
+  const lineOpacity = Math.round((value.strokeAlpha ?? 1) * 100);
   const toggle = (k: 'labelBold' | 'labelItalic' | 'labelUnderline', fallback: boolean) => onPatch({ [k]: !(value[k] ?? fallback) });
   const metricHeight = value.dispUnit === 'mm' || value.dispUnit === 'cm' || value.dispUnit === 'm' || value.dispUnit === 'km';
   const heightText = value.wallHeight
@@ -387,7 +389,23 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           )}
         </Field>
       )}
-      <Field label="Opacity">
+      {areal && (
+        <Field label="Line Opacity">
+          <NumberCombo
+            value={lineOpacity}
+            onChange={(pct) => onPatch({ strokeAlpha: Math.max(0, Math.min(100, pct)) / 100 })}
+            presets={OPACITIES}
+            unit="%"
+            min={0}
+            max={100}
+            step={5}
+            disabled={off}
+            title="Line opacity (outline): type a value, pick one, or drag the slider"
+            testId="props-line-opacity"
+          />
+        </Field>
+      )}
+      <Field label={areal ? 'Fill Opacity' : 'Opacity'}>
         <NumberCombo
           value={opacity}
           onChange={(pct) => {
