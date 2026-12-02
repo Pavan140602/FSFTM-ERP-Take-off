@@ -54,7 +54,7 @@
 // DDC-CWICR-OE-2026
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
-import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace } from './data/text-box';
+import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace, autoBoxSize } from './data/text-box';
 import NumberCombo from './components/NumberCombo';
 import TextFormatBar from './components/TextFormatBar';
 import ColorPicklist from './components/ColorPicklist'; // OE-DELIVERY 2026-11-12-fsftm-ui
@@ -812,6 +812,19 @@ const ANNOTATION_TOOLS: AnnotationToolType[] = [
 // toolbar button given its on/off state and which accent its active state
 // uses (blue = measure, orange = markup, purple = scale, neutral = view).
 const TB_GROUP = 'inline-flex items-center gap-0.5 rounded-lg bg-surface-secondary/70 p-0.5';
+
+/** Callout / Cloud+ comment box for ``text``: exactly its text with Auto
+ *  size, else at least 80 x 22. The box stays on the same side of the tip. */
+function refitCallout<M extends { points: { x: number; y: number }[]; width?: number; height?: number }>(x: M, text: string, auto: boolean): M {
+  const sz = calloutBoxSize(text || ' ');
+  const w = auto ? sz.width : Math.max(sz.width, 80);
+  const h = auto ? sz.height : Math.max(sz.height, 22);
+  const box = x.points[1];
+  if (!box) return { ...x, width: w, height: h };
+  const right = box.x + (x.width ?? 0) <= (x.points[0]?.x ?? 0) + 0.5;
+  const nb = { ...box, x: right ? box.x + (x.width ?? 0) - w : box.x, y: box.y + (x.height ?? 0) / 2 - h / 2 };
+  return { ...x, points: [x.points[0]!, nb, ...x.points.slice(2)], width: w, height: h };
+}
 
 /** Line tools that get the level / plumb guide while drawing freely. */
 const AXIS_SNAP_TOOLS = new Set<string>(['distance', 'polyline', 'area', 'perimeter', 'volume', 'polygonCutout', 'polylineMarkup', 'cloudPlus', 'cloud', 'arrow', 'line', 'polygon', 'callout']);
@@ -10876,13 +10889,7 @@ export default function TakeoffViewerModule({
       const id = prompt.editId;
       setMeasurements((prev) => prev.map((x) => {
         if (x.id !== id || x.type !== 'callout') return x;
-        const sz = calloutBoxSize(text || ' ');
-        const w = Math.max(sz.width, 80);
-        const h = Math.max(sz.height, 22);
-        const box = x.points[1]!;
-        const right = box.x + (x.width ?? 0) <= (x.points[0]?.x ?? 0) + 0.5;
-        const nb = { x: right ? box.x + (x.width ?? 0) - w : box.x, y: box.y + (x.height ?? 0) / 2 - h / 2 };
-        const next = { ...x, text, annotation: (text.split('\n')[0] ?? '').slice(0, 120) || x.annotation, points: [x.points[0]!, nb], width: w, height: h };
+        const next = refitCallout({ ...x, text, annotation: (text.split('\n')[0] ?? '').slice(0, 120) || x.annotation }, text, !!x.textStyle?.autoSize);
         pushUndo({ kind: 'edit_geometry', measurementId: x.id, previousMeasurement: { ...x, points: [...x.points] }, nextMeasurement: { ...next, points: [...next.points] } });
         return next;
       }));
@@ -10895,8 +10902,10 @@ export default function TakeoffViewerModule({
       return;
     }
     if (!anchor) return;
+    // Auto size (tool setting): the box fits the text exactly.
+    const autoBox = !!toolStylesRef.current[sketchCtxRef.current.activeTool]?.autoSize;
     const box0 = calloutBoxSize(text || ' ');
-    const box = { width: Math.max(box0.width, 80), height: Math.max(box0.height, 22) };
+    const box = autoBox ? box0 : { width: Math.max(box0.width, 80), height: Math.max(box0.height, 22) };
     // Grow the box away from the tip so the leader never runs under it.
     const boxAnchor: Point = { x: anchor.x < tip.x ? anchor.x - box.width : anchor.x, y: anchor.y - box.height / 2 };
     const newMeasurement: Measurement = {
@@ -10909,6 +10918,7 @@ export default function TakeoffViewerModule({
       annotation: (text.split('\n')[0] ?? '').slice(0, 120) || nextAnnotation('callout'),
       ...toolFieldSpread(),
       text,
+      ...(autoBox ? { textStyle: { autoSize: true } } : {}),
       page: currentPage,
       group: activeGroup,
       color: annotationColor,
@@ -13060,7 +13070,9 @@ export default function TakeoffViewerModule({
           const h0 = rs.origH ?? need;
           const nh = Math.max(need, bottom ? h0 + dy : top ? h0 - dy : h0);
           const ny = top ? y0 + (h0 - nh) : y0;
-          return { ...m, points: [{ ...m.points[0]!, x: nx, y: ny }, ...m.points.slice(1)], width: nw, height: nh };
+          // Sizing by hand turns Auto size off for this box.
+          const ts = m.textStyle.autoSize ? { ...m.textStyle, autoSize: false } : m.textStyle;
+          return { ...m, points: [{ ...m.points[0]!, x: nx, y: ny }, ...m.points.slice(1)], width: nw, height: nh, textStyle: ts };
         }),
       );
     },
@@ -14203,13 +14215,16 @@ export default function TakeoffViewerModule({
     }
     // Height the content needs in its style; a box drawn taller keeps its size.
     const tst = resolveTextStyle(textInputStyle);
-    const fitH = Math.max(layoutTextBox(trimmed, textInputWidth, tst).contentHeight, textInputMinH);
+    // Auto size: the box fits its text exactly (an empty box keeps its size).
+    const autoFit = textInputStyle?.autoSize && trimmed.trim() ? autoBoxSize(trimmed, tst) : null;
+    const boxW = autoFit ? autoFit.w : textInputWidth;
+    const fitH = autoFit ? autoFit.h : Math.max(layoutTextBox(trimmed, textInputWidth, tst).contentHeight, textInputMinH);
     if (editingTextId) {
       // Edit mode: update the existing text annotation in place (an emptied
       // box stays as an empty box), as one undo step.
       const before = measurementsRef.current.find((m) => m.id === editingTextId);
       if (before) {
-        const next = { ...before, text: trimmed, width: textInputWidth, height: textInputStyle ? fitH : textBoxHeight(trimmed, textInputWidth), textStyle: textInputStyle };
+        const next = { ...before, text: trimmed, width: boxW, height: textInputStyle ? fitH : textBoxHeight(trimmed, textInputWidth), textStyle: textInputStyle };
         if (before.text !== next.text || before.width !== next.width || before.height !== next.height || before.textStyle !== next.textStyle) {
           pushUndo({ kind: 'edit_geometry', measurementId: before.id, previousMeasurement: { ...before, points: [...before.points] }, nextMeasurement: { ...next, points: [...next.points] } });
         }
@@ -14231,7 +14246,7 @@ export default function TakeoffViewerModule({
       annotation: nextAnnotation('text'),
       ...toolFieldSpread(),
       text: trimmed,
-      width: textInputWidth,
+      width: boxW,
       height: fitH,
       textStyle: textInputStyle ?? { ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle },
       page: currentPage,
@@ -20868,8 +20883,12 @@ export default function TakeoffViewerModule({
               prev.map((m) => {
                 if (!ids.has(m.id) || m.locked || m.flattened) return m;
                 const own = { ...(m.textStyle ?? LEGACY_TEXT_STYLE), ...patch };
-                const need = layoutTextBox(m.text || '', m.width || TEXT_BOX_DEFAULT_W, resolveTextStyle(own)).contentHeight;
-                const next = { ...m, textStyle: own, height: Math.max(m.height ?? 0, need) };
+                const rst = resolveTextStyle(own);
+                const fit = own.autoSize && (m.text ?? '').trim() ? autoBoxSize(m.text ?? '', rst) : null;
+                const need = layoutTextBox(m.text || '', m.width || TEXT_BOX_DEFAULT_W, rst).contentHeight;
+                const next = fit
+                  ? { ...m, textStyle: own, width: fit.w, height: fit.h }
+                  : { ...m, textStyle: own, height: Math.max(m.height ?? 0, need) };
                 pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
                 return next;
               }),
@@ -20919,7 +20938,7 @@ export default function TakeoffViewerModule({
         mode: 'selection' as const,
         type: first.type as string,
         title: propsSelected.length > 1 ? `${TYPE_LABELS[first.type] ?? first.type} · ${propsSelected.length} markups` : (TYPE_LABELS[first.type] ?? first.type),
-        value: first,
+        value: { ...first, autoSize: !!propsSelected.find((x) => x.type === 'callout')?.textStyle?.autoSize },
         // FSFTM: Subject = category (Markups list Label column), Label = sheet text.
         subject: first.customFields?.Subject ?? '',
         label: first.auto ? (first.annotation?.trim() || first.auto.des) : (first.annotation ?? ''),
@@ -20946,6 +20965,22 @@ export default function TakeoffViewerModule({
       // The label (Subject / Label / value) has its own colour: changing the
       // line colour leaves it as it is (it only followed the line before).
       const freezeLabel = 'color' in patch && !('labelNameColor' in patch) && labelStyle === 'fsftm';
+      if (propsSelectedIds.size > 0 && 'autoSize' in patch) {
+        // Auto size of callout / Cloud+ comment boxes (a selected cloud's own
+        // comment box too): refit them to their text now.
+        const auto = !!patch.autoSize;
+        const groups = new Set(propsSelected.map((x) => x.markupGroupId).filter(Boolean));
+        setMeasurements((prev) =>
+          prev.map((m) => {
+            if (m.type !== 'callout' || m.locked || m.flattened) return m;
+            if (!propsSelectedIds.has(m.id) && !(m.markupGroupId && groups.has(m.markupGroupId))) return m;
+            const next = refitCallout({ ...m, textStyle: { ...(m.textStyle ?? {}), autoSize: auto } }, m.text ?? '', auto);
+            pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+            return next;
+          }),
+        );
+        return;
+      }
       if (propsSelectedIds.size > 0) {
         setMeasurements((prev) =>
           prev.map((m) => {
@@ -20966,7 +21001,7 @@ export default function TakeoffViewerModule({
         setAnnotationColor(patch.color ?? DEFAULT_ANNOTATION_COLORS[activeTool]);
       }
     },
-    [propsSelectedIds, activeTool, labelStyle, groupColorMap],
+    [propsSelectedIds, propsSelected, activeTool, labelStyle, groupColorMap, pushUndo],
   );
   const setPropsSubject = useCallback(
     (v: string) => {
@@ -25438,8 +25473,9 @@ export default function TakeoffViewerModule({
                         // No fill = see-through, as it lands (no white sheet, ring or shadow).
                         background: est.fill ? `color-mix(in srgb, ${est.fill} ${Math.round(est.fillAlpha * 100)}%, transparent)` : 'transparent',
                         border: bcol && est.borderWidth > 0 ? `${Math.max(1, est.borderWidth * zoom)}px ${est.borderStyle === 'cloud' ? 'dashed' : est.borderStyle} ${bcol}` : '1px dashed #93c5fd',
-                        width: `${textInputWidth * zoom}px`,
-                        minHeight: textInputMinH > 0 ? `${textInputMinH * zoom}px` : undefined,
+                        width: `${(est.autoSize ? autoBoxSize(textInputValue, est).w : textInputWidth) * zoom}px`,
+                        minHeight: !est.autoSize && textInputMinH > 0 ? `${textInputMinH * zoom}px` : undefined,
+                        whiteSpace: est.autoSize ? 'pre' : undefined,
                         font: fontCss(est, est.size * zoom),
                         lineHeight: est.lineHeight,
                         textAlign: est.align,
@@ -25473,8 +25509,12 @@ export default function TakeoffViewerModule({
                           const ta = (e.currentTarget.parentElement?.querySelector('textarea') ?? null) as HTMLTextAreaElement | null;
                           const sx = e.clientX;
                           const sy = e.clientY;
-                          const w0 = textInputWidth;
+                          const w0 = est.autoSize ? autoBoxSize(textInputValue, est).w : textInputWidth;
                           const h0 = ta ? ta.offsetHeight / zoom : textInputMinH;
+                          if (est.autoSize) {
+                            setTextInputWidth(w0);
+                            setTextInputStyle((s0) => ({ ...(s0 ?? LEGACY_TEXT_STYLE), autoSize: false }));
+                          }
                           const el = e.currentTarget;
                           el.setPointerCapture(e.pointerId);
                           const move = (ev: PointerEvent) => {

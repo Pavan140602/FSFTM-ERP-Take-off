@@ -50,6 +50,8 @@ export interface PropsBarValue {
   labelMode?: 'all' | 'value' | 'name' | 'none';
   /** Wall height in metres (linear measurements; drives Wall Area). */
   wallHeight?: number;
+  /** Callout / Cloud+ comment box fits its text exactly. */
+  autoSize?: boolean;
 }
 
 export type PropsBarPatch = Partial<PropsBarValue> & {
@@ -547,6 +549,22 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
             <Circle size={11} />Round
           </button>
         </span>
+      )}
+      {(type === 'callout' || type === 'cloudPlus') && (
+        <button
+          type="button"
+          disabled={off}
+          onClick={() => onPatch({ autoSize: !value.autoSize })}
+          aria-pressed={!!value.autoSize}
+          className={clsx(
+            'h-6 shrink-0 rounded border px-2 text-[11px] disabled:opacity-40',
+            value.autoSize ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border bg-surface-primary hover:bg-surface-secondary',
+          )}
+          title="Auto size: the comment box fits its text exactly (grows and shrinks with it)"
+          data-testid="props-auto-size"
+        >
+          Auto size
+        </button>
       )}
       {onLayoutFraming && mode === 'selection' && (type === 'area' || type === 'polygon') && (
         <button

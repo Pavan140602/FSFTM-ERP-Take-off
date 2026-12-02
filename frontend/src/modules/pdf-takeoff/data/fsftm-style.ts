@@ -68,6 +68,8 @@ export interface ToolStyle extends LabelStyle {
   fillAlpha?: number;
   strokeAlpha?: number;
   labelMode?: LabelMode;
+  /** Callout / Cloud+ comment box fits its text exactly. */
+  autoSize?: boolean;
 }
 
 export type ToolStyles = Record<string, ToolStyle>;
@@ -86,6 +88,7 @@ function clean(raw: unknown): ToolStyle | null {
   if (typeof o.fillAlpha === 'number' && o.fillAlpha >= 0 && o.fillAlpha <= 1) out.fillAlpha = o.fillAlpha;
   if (typeof o.strokeAlpha === 'number' && o.strokeAlpha >= 0 && o.strokeAlpha <= 1) out.strokeAlpha = o.strokeAlpha;
   if (isLabelMode(o.labelMode)) out.labelMode = o.labelMode;
+  if (typeof o.autoSize === 'boolean') out.autoSize = o.autoSize;
   Object.assign(out, cleanLabelStyle(o));
   return Object.keys(out).length ? out : null;
 }

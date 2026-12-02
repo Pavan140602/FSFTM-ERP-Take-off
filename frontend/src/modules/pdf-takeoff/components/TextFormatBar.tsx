@@ -159,6 +159,22 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       <span className="text-content-tertiary">Margin</span>
       <NumberCombo value={style.padding} onChange={(v) => onChange({ padding: v })} presets={[0, 2, 4, 6, 8, 10, 12, 16, 20]} unit="pt" min={0} max={100} step={1} sliderMax={40} title="Margin inside the box" testId="text-margin" inputClass="w-9" />
 
+      {sep}
+      <button
+        type="button"
+        onMouseDown={keep}
+        onClick={() => onChange({ autoSize: !style.autoSize })}
+        aria-pressed={!!style.autoSize}
+        className={
+          style.autoSize
+            ? 'h-6 rounded border border-oe-blue bg-oe-blue/10 px-2 text-oe-blue'
+            : 'h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary'
+        }
+        title="Auto size: the box grows and shrinks to fit its text (dragging a size handle turns it off)"
+        data-testid="text-auto-size"
+      >
+        Auto size
+      </button>
       {(onSetDefault || onResetDefault) && sep}
       {onSetDefault && (
         <button type="button" onMouseDown={keep} onClick={onSetDefault} className="h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary" title="New text boxes in this project start with this look" data-testid="text-set-default">

@@ -38,6 +38,9 @@ export interface TextStyle {
   opacity: number;
   /** Line height as a multiple of the size. */
   lineHeight: number;
+  /** Auto size: the box grows and shrinks to fit its text (no wrapping
+   *  except typed line breaks). Off = the size the user set. */
+  autoSize?: boolean;
 }
 
 export const TEXT_FONTS = ['Arial', 'Helvetica', 'Calibri', 'Verdana', 'Tahoma', 'Times New Roman', 'Georgia', 'Courier New', 'Consolas'] as const;
@@ -102,6 +105,7 @@ export function cleanTextStyle(raw: unknown): Partial<TextStyle> | undefined {
   if (op !== undefined) out.opacity = op;
   const lh = num(r.lineHeight, 0.8, 3);
   if (lh !== undefined) out.lineHeight = lh;
+  if (typeof r.autoSize === 'boolean') out.autoSize = r.autoSize;
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
@@ -187,6 +191,14 @@ export function layoutTextBox(text: string, width: number, s: TextStyle, measure
 export function naturalWidth(text: string, s: TextStyle): number {
   const longest = Math.max(0, ...(text || '').split('\n').map((l) => measureText(l, s)));
   return Math.ceil(longest + 2 * s.padding + s.borderWidth + 2);
+}
+
+/** Box size that fits ``text`` exactly (Auto size), never smaller than one
+ *  character square. */
+export function autoBoxSize(text: string, s: TextStyle): { w: number; h: number } {
+  const minW = Math.ceil(s.size + 2 * s.padding + s.borderWidth + 2);
+  const w = Math.max(minW, naturalWidth(text || ' ', s));
+  return { w, h: layoutTextBox(text, w, s).contentHeight };
 }
 
 function cloudRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number): void {
