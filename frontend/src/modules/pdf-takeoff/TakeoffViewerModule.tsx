@@ -54,7 +54,8 @@
 // DDC-CWICR-OE-2026
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
-import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, loadToolTextStyle, saveToolTextStyle, LEGACY_TEXT_STYLE } from './data/text-box';
+import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, loadToolTextStyle, saveToolTextStyle, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE } from './data/text-box';
+import NumberCombo from './components/NumberCombo';
 import TextFormatBar from './components/TextFormatBar';
 import ColorPicklist from './components/ColorPicklist'; // OE-DELIVERY 2026-11-12-fsftm-ui
 import { LegendSetupDialog } from './components/LegendSetupDialog';
@@ -6475,26 +6476,86 @@ export default function TakeoffViewerModule({
   const [customColumns, setCustomColumns] = useState<string[]>([]);
   /** Manage Columns dialog visibility. */
   const [manageColumnsOpen, setManageColumnsOpen] = useState(false);
-  /** Hidden built-in ledger columns (FSFTM-style Manage Columns). */
-  const [hiddenLedgerColumns, setHiddenLedgerColumns] = useState<ReadonlySet<string>>(new Set());
+  /** Hidden built-in ledger columns (FSFTM-style Manage Columns), kept
+   *  across reloads. */
+  const [hiddenLedgerColumns, setHiddenLedgerColumns] = useState<ReadonlySet<string>>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('takeoff.hiddenLedgerColumns') || '[]');
+      return new Set(Array.isArray(raw) ? raw.filter((c): c is string => typeof c === 'string') : []);
+    } catch {
+      return new Set();
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('takeoff.hiddenLedgerColumns', JSON.stringify([...hiddenLedgerColumns]));
+    } catch { /* private window */ }
+  }, [hiddenLedgerColumns]);
+  /** Every key the drawing's columns are kept under. While a drawing loads
+   *  its id arrives in steps (file name, then document id), so the columns
+   *  are saved under each and read back from all of them: a reload or a
+   *  re-opened file never loses them. */
+  const columnKeys = useMemo(
+    () => [...new Set([documentId, fileName, ledgerDocKey].filter((k): k is string => !!k && k !== 'local'))].map((k) => `takeoff.customColumns.${k}`),
+    [documentId, fileName, ledgerDocKey],
+  );
+  const columnsLoadedRef = useRef('');
+  /** File the listed columns belong to (null until one is open). */
+  const columnsFileRef = useRef<string | null>(null);
   // Load the document's custom columns (on mount and when the document changes).
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem(`takeoff.customColumns.${ledgerDocKey}`);
-      const parsed = raw ? JSON.parse(raw) : [];
-      setCustomColumns(
-        Array.isArray(parsed) ? parsed.filter((c) => typeof c === 'string') : [],
-      );
-    } catch {
-      setCustomColumns([]);
+    const sig = columnKeys.join('|');
+    const found: string[] = [];
+    for (const key of columnKeys) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key) || '[]');
+        if (Array.isArray(parsed)) for (const c of parsed) if (typeof c === 'string' && c.trim() && !found.includes(c)) found.push(c);
+      } catch { /* bad entry */ }
     }
-  }, [ledgerDocKey]);
-  // Persist on change.
+    columnsLoadedRef.current = sig;
+    // Another drawing opened: its own columns only.
+    const otherFile = columnsFileRef.current !== null && fileName !== null && columnsFileRef.current !== fileName;
+    columnsFileRef.current = fileName;
+    if (otherFile) {
+      setCustomColumns(found);
+      return;
+    }
+    // Same drawing, its id just arrived: add to what is listed (a column
+    // added a moment ago is kept).
+    setCustomColumns((prev) => {
+      const next = [...prev];
+      for (const c of found) if (!next.includes(c)) next.push(c);
+      return next.length === prev.length ? prev : next;
+    });
+    // fileName is part of columnKeys.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [columnKeys]);
+  // Persist on change, under every key of this drawing.
   useEffect(() => {
-    try {
-      localStorage.setItem(`takeoff.customColumns.${ledgerDocKey}`, JSON.stringify(customColumns));
-    } catch { /* ignore */ }
-  }, [customColumns, ledgerDocKey]);
+    if (columnsLoadedRef.current !== columnKeys.join('|')) return; // not read back yet
+    for (const key of columnKeys) {
+      try {
+        localStorage.setItem(key, JSON.stringify(customColumns));
+      } catch { /* ignore */ }
+    }
+  }, [customColumns, columnKeys]);
+  // A column that has values on the markups always shows (a drawing opened
+  // again from its downloaded PDF, on another PC, or after the browser's
+  // storage was cleared).
+  useEffect(() => {
+    const builtIn = new Set(['Subject', 'Material', 'Comments']);
+    const seen: string[] = [];
+    for (const m of measurements) {
+      for (const [k, v] of Object.entries(m.customFields ?? {})) {
+        if (!builtIn.has(k) && v != null && String(v).trim() !== '' && !seen.includes(k)) seen.push(k);
+      }
+    }
+    if (seen.length === 0) return;
+    setCustomColumns((prev) => {
+      const add = seen.filter((k) => !prev.includes(k));
+      return add.length ? [...prev, ...add] : prev;
+    });
+  }, [measurements]);
 
   const handleAddCustomColumn = useCallback((name: string) => {
     setCustomColumns((prev) => (prev.includes(name) ? prev : [...prev, name]));
@@ -11019,7 +11080,7 @@ export default function TakeoffViewerModule({
       setTextInputValue('');
       setTextInputWidth(drawn ? Math.max(TEXT_BOX_MIN_W, drawn.w) : TEXT_BOX_DEFAULT_W);
       setTextInputMinH(drawn ? drawn.h : 0);
-      setTextInputStyle({ ...toolTextStyle });
+      setTextInputStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle });
     }
     setShowTextInput(true);
   };
@@ -14120,7 +14181,7 @@ export default function TakeoffViewerModule({
       text: trimmed,
       width: textInputWidth,
       height: fitH,
-      textStyle: textInputStyle ?? { ...toolTextStyle },
+      textStyle: textInputStyle ?? { ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle },
       page: currentPage,
       group: activeGroup,
       color: annotationColor,
@@ -25055,7 +25116,7 @@ export default function TakeoffViewerModule({
                     return (
                       <div className="absolute left-2 z-20" style={{ top: `${overlayTop + 8}px` }}>
                         <TextFormatBar
-                          style={resolveTextStyle(toolTextStyle)}
+                          style={resolveTextStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle })}
                           markupColour={annotationColor}
                           caption="New text boxes:"
                           onChange={(patch) => setToolTextStyle((s) => ({ ...s, ...patch }))}
@@ -25086,8 +25147,6 @@ export default function TakeoffViewerModule({
                               return next;
                             }),
                           );
-                          // The look you set becomes the Text Box tool's default too (FSFTM).
-                          setToolTextStyle((s) => ({ ...s, ...patch }));
                         }}
                       />
                     </div>
@@ -25179,7 +25238,6 @@ export default function TakeoffViewerModule({
                         markupColour={annotationColor}
                         onChange={(patch) => {
                           setTextInputStyle((s0) => ({ ...(s0 ?? LEGACY_TEXT_STYLE), ...patch }));
-                          setToolTextStyle((s0) => ({ ...s0, ...patch }));
                         }}
                       />
                     </div>
@@ -26624,9 +26682,20 @@ export default function TakeoffViewerModule({
                           className="flex-1 accent-oe-blue disabled:opacity-30"
                           aria-label={`${row.label} text size`}
                         />
-                        <span className="text-[10px] text-content-tertiary tabular-nums w-8 text-right shrink-0">
-                          {row.size}px
-                        </span>
+                        <NumberCombo
+                          value={row.size}
+                          onChange={(v) => row.setSize(v)}
+                          presets={[8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32]}
+                          unit="px"
+                          min={4}
+                          max={72}
+                          step={1}
+                          sliderMax={32}
+                          disabled={!hasSel}
+                          title={`${row.label} text size`}
+                          testId={`label-row-size-${row.label}`}
+                          inputClass="w-9"
+                        />
                         {hasSel && row.hasOverride && (
                           <button
                             type="button"
@@ -27286,6 +27355,18 @@ export default function TakeoffViewerModule({
                         className="flex-1"
                         data-testid="prop-fill-opacity"
                       />
+                      <NumberCombo
+                        value={Math.round((selectedMeasurement.fillAlpha ?? (selectedMeasurement.type === 'count' ? 0.3 : 0.15)) * 100)}
+                        onChange={(v) => updateSelectedMeasurement({ fillAlpha: v / 100 })}
+                        presets={[0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100]}
+                        unit="%"
+                        min={0}
+                        max={100}
+                        step={5}
+                        title="Fill opacity"
+                        testId="prop-fill-opacity-value"
+                        inputClass="w-10"
+                      />
                       {selectedMeasurement.fillAlpha != null && (
                         <button
                           type="button"
@@ -27347,22 +27428,18 @@ export default function TakeoffViewerModule({
                             for very wide elements like a continuous footing (issue #338);
                             clamped to 1-100px. The slider value above is capped at its own
                             max so the thumb stays valid when a larger width is typed here. */}
-                        <input
-                          type="number"
-                          min={1}
-                          max={100}
-                          step={1}
+                        <NumberCombo
                           value={selectedMeasurement.strokeWidth ?? 2}
-                          onChange={(e) => {
-                            const v = Number(e.target.value);
-                            if (!Number.isFinite(v) || v < 1) return;
-                            updateSelectedMeasurement({
-                              strokeWidth: Math.min(100, Math.round(v)),
-                              strokeWidthReal: undefined,
-                            });
-                          }}
-                          className="w-16 rounded border border-border bg-surface-primary px-1.5 py-1 text-xs text-content-primary tabular-nums"
-                          data-testid="prop-stroke-width-num"
+                          onChange={(v) => updateSelectedMeasurement({ strokeWidth: v, strokeWidthReal: undefined })}
+                          presets={[0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 30, 50]}
+                          unit="px"
+                          min={0.5}
+                          max={100}
+                          step={0.5}
+                          sliderMax={50}
+                          title="Line width"
+                          testId="prop-stroke-width-num"
+                          inputClass="w-10"
                         />
                         {selectedMeasurement.strokeWidth != null && (
                           <button
@@ -27537,6 +27614,18 @@ export default function TakeoffViewerModule({
                         }
                         className="flex-1"
                         data-testid="prop-stroke-opacity"
+                      />
+                      <NumberCombo
+                        value={Math.round((selectedMeasurement.strokeAlpha ?? 1) * 100)}
+                        onChange={(v) => updateSelectedMeasurement({ strokeAlpha: v / 100 })}
+                        presets={[0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100]}
+                        unit="%"
+                        min={0}
+                        max={100}
+                        step={5}
+                        title="Line opacity"
+                        testId="prop-stroke-opacity-value"
+                        inputClass="w-10"
                       />
                       {selectedMeasurement.strokeAlpha != null && (
                         <button

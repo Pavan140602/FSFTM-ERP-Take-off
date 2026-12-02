@@ -11,6 +11,8 @@
 import { useState, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronRight, Minus, Plus, X } from 'lucide-react';
 import ColorPicklist from './ColorPicklist';
+import NumberCombo from './NumberCombo';
+const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 import { BorderPreview } from './LegendSetupDialog';
 import {
   LEGEND_BORDERS,
@@ -43,7 +45,18 @@ function Stepper({ value, min, max, step, onChange, testId, suffix }: { value: n
       <button type="button" className={btn} onClick={() => onChange(clamp(value - step))} aria-label="Smaller" data-testid={`${testId}-minus`}>
         <Minus size={10} />
       </button>
-      <span className="min-w-[38px] text-center tabular-nums">{value}{suffix ?? ''}</span>
+      <NumberCombo
+        value={value}
+        onChange={(v) => onChange(clamp(v))}
+        presets={Array.from({ length: Math.min(24, Math.floor((max - min) / step) + 1) }, (_, i) => Math.round((min + i * step * Math.max(1, Math.ceil((max - min) / step / 23))) * 100) / 100).filter((v) => v <= max)}
+        unit={(suffix ?? '').trim()}
+        min={min}
+        max={max}
+        step={step}
+        title="Value"
+        testId={`${testId}-value`}
+        inputClass="w-9"
+      />
       <button type="button" className={btn} onClick={() => onChange(clamp(value + step))} aria-label="Bigger" data-testid={`${testId}-plus`}>
         <Plus size={10} />
       </button>
@@ -238,7 +251,7 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
         {drop('cells', 'Cells', `${look.cell.size} pt`, 'legend-props-cells')}
         <span className="flex items-center gap-1">{lab('Opacity')}
           <input type="range" min={10} max={100} value={Math.round(look.opacity * 100)} onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })} className="w-16" data-testid="legend-props-opacity-range" />
-          <span className="w-8 tabular-nums">{Math.round(look.opacity * 100)}%</span>
+          <NumberCombo value={Math.round(look.opacity * 100)} onChange={(v) => onChange({ opacity: v / 100 })} presets={PCTS.filter((p) => p >= 10)} unit="%" min={10} max={100} step={5} title="Opacity" testId="legend-props-opacity-value" inputClass="w-9" />
         </span>
         <span className="flex items-center gap-1">{lab('Line')}<ColorPicklist value={look.lineColor} onChange={(x) => x && onChange({ lineColor: x })} title="Line colour" testId="legend-props-line-colour-pick" size={20} /></span>
         {drop('style', 'Style', LEGEND_BORDERS.find((bd) => bd.key === look.border)?.label ?? '', 'legend-props-style')}
@@ -246,7 +259,7 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
         <span className="flex items-center gap-1">{lab('Fill')}<ColorPicklist value={look.fill} allowNone onChange={(x) => onChange({ fill: x })} title="Fill" testId="legend-props-fill-pick" size={20} /></span>
         <span className="flex items-center gap-1">{lab('Fill opacity')}
           <input type="range" min={0} max={100} value={Math.round(look.fillOpacity * 100)} onChange={(e) => onChange({ fillOpacity: Number(e.target.value) / 100 })} className="w-16" data-testid="legend-props-fill-opacity-range" />
-          <span className="w-8 tabular-nums">{Math.round(look.fillOpacity * 100)}%</span>
+          <NumberCombo value={Math.round(look.fillOpacity * 100)} onChange={(v) => onChange({ fillOpacity: v / 100 })} presets={PCTS} unit="%" min={0} max={100} step={5} title="Fill opacity" testId="legend-props-fill-opacity-value" inputClass="w-9" />
         </span>
         <label className="flex items-center gap-1 text-content-secondary">
           <input type="checkbox" checked={setup?.live !== false} onChange={(e) => onChange({ live: e.target.checked })} data-testid="legend-props-live" />
@@ -283,7 +296,7 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
       </Row>
       <Row label="Opacity" testId="legend-props-opacity">
         <input type="range" min={10} max={100} value={Math.round(look.opacity * 100)} onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })} className="w-24" data-testid="legend-props-opacity-range" />
-        <span className="w-8 text-right tabular-nums">{Math.round(look.opacity * 100)}%</span>
+        <NumberCombo value={Math.round(look.opacity * 100)} onChange={(v) => onChange({ opacity: v / 100 })} presets={PCTS.filter((p) => p >= 10)} unit="%" min={10} max={100} step={5} title="Opacity" testId="legend-props-opacity-num" inputClass="w-9" />
       </Row>
       <Row label="Line colour" testId="legend-props-line-colour">
         <ColorPicklist value={look.lineColor} onChange={(c) => c && onChange({ lineColor: c })} title="Line colour" testId="legend-props-line-colour-pick" size={20} />
@@ -299,7 +312,7 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
       </Row>
       <Row label="Fill opacity" testId="legend-props-fill-opacity">
         <input type="range" min={0} max={100} value={Math.round(look.fillOpacity * 100)} onChange={(e) => onChange({ fillOpacity: Number(e.target.value) / 100 })} className="w-24" data-testid="legend-props-fill-opacity-range" />
-        <span className="w-8 text-right tabular-nums">{Math.round(look.fillOpacity * 100)}%</span>
+        <NumberCombo value={Math.round(look.fillOpacity * 100)} onChange={(v) => onChange({ fillOpacity: v / 100 })} presets={PCTS} unit="%" min={0} max={100} step={5} title="Fill opacity" testId="legend-props-fill-opacity-num" inputClass="w-9" />
       </Row>
       <label className="flex items-center gap-1.5 px-2.5 py-2 text-content-secondary">
         <input type="checkbox" checked={setup?.live !== false} onChange={(e) => onChange({ live: e.target.checked })} data-testid="legend-props-live" />

@@ -289,7 +289,13 @@ export function drawTextBox(
   ctx.restore();
 }
 
-const STYLE_KEY = 'takeoff.textBox.style.v1';
+// v2: new boxes start plain (black text, no border, no fill); the v1 key also
+// held every look last used on any box, which new boxes then copied.
+const STYLE_KEY = 'takeoff.textBox.style.v2';
+
+/** A new text box starts plain: black text, no border, no fill. The user
+ *  then picks colour, border, fill... for it. */
+export const PLAIN_NEW_TEXT_STYLE: Partial<TextStyle> = { color: '#000000', border: null, fill: null };
 
 /** The style new text boxes start with (the last one set with the Text Box
  *  tool active, like FSFTM's tool defaults). */

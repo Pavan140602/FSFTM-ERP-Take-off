@@ -463,20 +463,19 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         </select>
       </Field>
       <Field label="Size">
-        <select
+        <NumberCombo
+          value={Math.round((value.labelTextSize ?? defaults.size) * 2) / 2}
+          onChange={(s) => onPatch({ labelTextSize: s, labelMaterialSize: s, labelDimSize: s })}
+          presets={SIZES}
+          unit="pt"
+          min={4}
+          max={96}
+          step={1}
+          sliderMax={48}
           disabled={off}
-          value={String(Math.round((value.labelTextSize ?? defaults.size) * 2) / 2)}
-          onChange={(e) => {
-            const s = Number(e.target.value);
-            onPatch({ labelTextSize: s, labelMaterialSize: s, labelDimSize: s });
-          }}
-          className={sel}
-          data-testid="props-text-size"
-        >
-          {Array.from(new Set([...SIZES, Math.round((value.labelTextSize ?? defaults.size) * 2) / 2])).sort((a, b) => a - b).map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
+          title="Text size: type a value, step it, or pick one"
+          testId="props-text-size"
+        />
       </Field>
       {off ? (
         <span className="h-6 w-7 shrink-0 rounded border border-border opacity-40" style={{ background: value.labelNameColor ?? value.color ?? defaults.textColor }} data-testid="props-text-color" />

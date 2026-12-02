@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { CheckCircle2, Eraser, Info, Loader2, Paintbrush, Sparkles, Wand2 } from 'lucide-react';
 import AutoTakeoffList, { type AutoTakeoffListProps } from './AutoTakeoffList';
+import NumberCombo from './components/NumberCombo';
 import { apiGet, apiPost, getErrorMessage } from '../../shared/lib/api';
 import {
   MEMBER_TYPES,
@@ -553,12 +554,12 @@ export default function AutoTakeoffPanel(props: AutoTakeoffPanelProps) {
         <label className="flex items-center gap-2">
           <span className="w-16 text-content-secondary">Line weight</span>
           <input type="range" min={0.5} max={8} step={0.5} value={prefs.style.width} onChange={(e) => setStyle({ width: Number(e.target.value) })} className="flex-1" />
-          <span className="w-8 text-right">{prefs.style.width}</span>
+          <NumberCombo value={prefs.style.width} onChange={(v) => setStyle({ width: v })} presets={[0.5, 1, 1.5, 2, 2.5, 3, 4, 5, 6, 8]} unit="pt" min={0.25} max={20} step={0.5} sliderMax={8} title="Line weight" testId="auto-style-width" inputClass="w-9" />
         </label>
         <label className="flex items-center gap-2">
           <span className="w-16 text-content-secondary">Opacity</span>
           <input type="range" min={0.1} max={1} step={0.05} value={prefs.style.alpha} onChange={(e) => setStyle({ alpha: Number(e.target.value) })} className="flex-1" />
-          <span className="w-8 text-right">{Math.round(prefs.style.alpha * 100)}%</span>
+          <NumberCombo value={Math.round(prefs.style.alpha * 100)} onChange={(v) => setStyle({ alpha: v / 100 })} presets={[0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100].filter((p) => p >= 10)} unit="%" min={10} max={100} step={5} title="Opacity" testId="auto-style-alpha" inputClass="w-9" />
         </label>
         <div className="flex items-center gap-1 flex-wrap">
           <span className="w-16 text-content-secondary">Label</span>

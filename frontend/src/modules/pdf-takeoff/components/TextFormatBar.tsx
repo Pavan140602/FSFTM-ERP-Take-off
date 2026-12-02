@@ -14,6 +14,7 @@ import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Strikethrough, Underl
 import type { BorderStyle, TextAlign, TextStyle } from '../data/text-box';
 import { TEXT_FONTS, TEXT_SIZES } from '../data/text-box';
 import ColorPicklist from './ColorPicklist';
+import NumberCombo from './NumberCombo';
 
 export interface TextFormatBarProps {
   style: TextStyle;
@@ -25,6 +26,7 @@ export interface TextFormatBarProps {
 }
 
 const keep = (e: React.MouseEvent) => e.preventDefault();
+const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 
 function Toggle({ on, title, onClick, children, testId }: { on: boolean; title: string; onClick: () => void; children: React.ReactNode; testId: string }) {
   return (
@@ -102,26 +104,7 @@ export default function TextFormatBar({ style, markupColour, onChange, caption }
           </option>
         ))}
       </select>
-      <input
-        list="text-box-sizes"
-        type="number"
-        min={2}
-        max={400}
-        step={0.5}
-        value={style.size}
-        onChange={(e) => {
-          const v = Number(e.target.value);
-          if (v >= 2 && v <= 400) onChange({ size: v });
-        }}
-        className="h-6 w-14 rounded border border-border bg-surface-primary px-1"
-        title="Font size (pt)"
-        data-testid="text-size"
-      />
-      <datalist id="text-box-sizes">
-        {TEXT_SIZES.map((s) => (
-          <option key={s} value={s} />
-        ))}
-      </datalist>
+      <NumberCombo value={style.size} onChange={(v) => onChange({ size: v })} presets={TEXT_SIZES} unit="pt" min={2} max={400} step={1} sliderMax={72} title="Font size" testId="text-size" />
       {sep}
       <Toggle on={style.bold} title="Bold (Ctrl+B)" onClick={() => onChange({ bold: !style.bold })} testId="text-bold">
         <Bold size={13} />
@@ -147,34 +130,13 @@ export default function TextFormatBar({ style, markupColour, onChange, caption }
       <span className="text-content-tertiary">Fill</span>
       <Swatch value={style.fill} title="Fill" onPick={(v) => onChange({ fill: v })} testId="text-fill" none />
       {style.fill && (
-        <input
-          type="range"
-          min={5}
-          max={100}
-          value={Math.round(style.fillAlpha * 100)}
-          onChange={(e) => onChange({ fillAlpha: Number(e.target.value) / 100 })}
-          className="w-14"
-          title={`Fill opacity ${Math.round(style.fillAlpha * 100)} %`}
-          data-testid="text-fill-alpha"
-        />
+        <NumberCombo value={Math.round(style.fillAlpha * 100)} onChange={(v) => onChange({ fillAlpha: v / 100 })} presets={PCTS} unit="%" min={0} max={100} step={5} title="Fill opacity" testId="text-fill-alpha" inputClass="w-9" />
       )}
       <span className="text-content-tertiary">Border</span>
       <Swatch value={border} title="Border" onPick={(v) => onChange({ border: v })} testId="text-border" none />
       {border && (
         <>
-          <select
-            value={style.borderWidth}
-            onChange={(e) => onChange({ borderWidth: Number(e.target.value) })}
-            className="h-6 rounded border border-border bg-surface-primary px-0.5"
-            title="Border width (pt)"
-            data-testid="text-border-width"
-          >
-            {[0.5, 1, 1.5, 2, 3, 4, 6].map((w) => (
-              <option key={w} value={w}>
-                {w} pt
-              </option>
-            ))}
-          </select>
+          <NumberCombo value={style.borderWidth} onChange={(v) => onChange({ borderWidth: v })} presets={[0.5, 1, 1.5, 2, 3, 4, 6, 8, 10]} unit="pt" min={0.25} max={20} step={0.5} sliderMax={10} title="Border width" testId="text-border-width" inputClass="w-9" />
           <select
             value={style.borderStyle}
             onChange={(e) => onChange({ borderStyle: e.target.value as BorderStyle })}
@@ -190,17 +152,13 @@ export default function TextFormatBar({ style, markupColour, onChange, caption }
         </>
       )}
       {sep}
+      <span className="text-content-tertiary">Line Space</span>
+      <NumberCombo value={style.lineHeight} onChange={(v) => onChange({ lineHeight: v })} presets={[1, 1.15, 1.25, 1.5, 2, 2.5, 3]} unit="×" min={0.8} max={3} step={0.05} title="Line spacing" testId="text-line-space" inputClass="w-9" />
+      <span className="text-content-tertiary">Margin</span>
+      <NumberCombo value={style.padding} onChange={(v) => onChange({ padding: v })} presets={[0, 2, 4, 6, 8, 10, 12, 16, 20]} unit="pt" min={0} max={100} step={1} sliderMax={40} title="Margin inside the box" testId="text-margin" inputClass="w-9" />
+      {sep}
       <span className="text-content-tertiary">Opacity</span>
-      <input
-        type="range"
-        min={10}
-        max={100}
-        value={Math.round(style.opacity * 100)}
-        onChange={(e) => onChange({ opacity: Number(e.target.value) / 100 })}
-        className="w-14"
-        title={`Opacity ${Math.round(style.opacity * 100)} %`}
-        data-testid="text-opacity"
-      />
+      <NumberCombo value={Math.round(style.opacity * 100)} onChange={(v) => onChange({ opacity: v / 100 })} presets={PCTS.filter((p) => p >= 10)} unit="%" min={10} max={100} step={5} title="Opacity" testId="text-opacity" inputClass="w-9" />
     </div>
   );
 }
