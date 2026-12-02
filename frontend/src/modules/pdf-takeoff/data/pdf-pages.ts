@@ -80,6 +80,9 @@ export interface AnnotInput {
   strokeW?: number;
   /** Radius of the vertex dots the ERP draws on polylines (0 / unset = none). */
   dotR?: number;
+  /** A placed legend, drawn by the ERP as a PNG: its box in viewport (scale 1)
+   *  space, top-left at (x, y). The legend goes on the sheet as this picture. */
+  image?: { png: Uint8Array; x: number; y: number; w: number; h: number };
 }
 
 /** One text line of a caption. `y` is the baseline in the caption's local
@@ -177,10 +180,11 @@ const n2 = (v: number) => (Math.round(v * 100) / 100).toString();
 /** A drawn appearance (/AP /N) in page coordinates: BBox = Rect, so the
  *  stream draws exactly where the annotation sits. Every viewer (Chrome,
  *  Edge, Acrobat, FSFTM, FSFTM, pdf.js) then shows it the same. */
-function apRef(doc: PDFDocument, rect: number[], ops: string, opts: { CA?: number; ca?: number; fonts?: Fonts }): PDFRef {
+function apRef(doc: PDFDocument, rect: number[], ops: string, opts: { CA?: number; ca?: number; fonts?: Fonts; images?: Record<string, PDFRef> }): PDFRef {
   const resources: Record<string, unknown> = {
     ExtGState: { GS1: { Type: 'ExtGState', CA: opts.CA ?? 1, ca: opts.ca ?? opts.CA ?? 1 } },
   };
+  if (opts.images) resources.XObject = opts.images;
   if (opts.fonts) {
     resources.Font = {
       F1: opts.fonts.regular.ref,
@@ -251,7 +255,7 @@ function cloudOps(pts: Pt[], r: number): string {
  *  with /Rotate 90 or 270 no longer shows its labels sideways across the
  *  lines. Captions follow the ERP canvas: name over material over dimension,
  *  turned with the line, in the markup's colour and caption sizes. */
-function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fonts: Fonts): number {
+function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fonts: Fonts, images: Map<AnnotInput, PDFRef> = new Map()): number {
   const layer = ensureLayer(doc);
   const page = doc.getPage(pageIndex);
   const ctx = doc.context;
@@ -320,7 +324,8 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     });
   };
 
-  for (const { m, color, toPdf, text, dim, caption: cap, strokeW, dotR } of items) {
+  for (const it of items) {
+    const { m, color, toPdf, text, dim, caption: cap, strokeW, dotR } = it;
     if (!m.points || m.points.length === 0) continue;
     const pts = m.points.map(toPdf);
     // Display axes in PDF space: right and up as the sheet is SHOWN.
@@ -371,6 +376,30 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     };
     const above = (p: Pt, d: number): Pt => ({ x: p.x + upv.x * d, y: p.y + upv.y * d });
     const pad = w + 2;
+    const imgRef = images.get(it);
+    if (m.type === 'legend') {
+      // The legend as the ERP draws it: its picture, stretched over the box
+      // (mapped corner by corner, so it reads upright on rotated sheets too).
+      const im = it.image;
+      if (!im || !imgRef) continue;
+      const bl = toPdf({ x: im.x, y: im.y + im.h });
+      const br = toPdf({ x: im.x + im.w, y: im.y + im.h });
+      const tl = toPdf({ x: im.x, y: im.y });
+      const tr = toPdf({ x: im.x + im.w, y: im.y });
+      const a = sub(br, bl);
+      const d = sub(tl, bl);
+      const rect = rectOf([bl, br, tl, tr], 0);
+      const cm = [a.x, a.y, d.x, d.y, bl.x, bl.y].map((v) => (Math.round(v * 1000) / 1000).toString()).join(' ');
+      put({
+        ...common,
+        Subtype: 'Stamp',
+        Rect: rect,
+        CA: 1,
+        Contents: PDFHexString.fromText(String(m.legendSetup?.title || 'Legend')),
+        AP: { N: apRef(doc, rect, `q ${cm} cm /Im1 Do Q`, { CA: 1, images: { Im1: imgRef } }) },
+      });
+      continue;
+    }
     if (m.type === 'count') {
       for (const q of pts) {
         const rect = [q.x - 5, q.y - 5, q.x + 5, q.y + 5];
@@ -535,9 +564,21 @@ export async function saveVectorPdf(
     italic: await doc.embedFont(StandardFonts.HelveticaOblique),
     boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
   };
+  // Legend pictures are embedded once each, before the (sync) annotation pass.
+  const images = new Map<AnnotInput, PDFRef>();
+  for (const items of byPage.values()) {
+    for (const it of items) {
+      if (!it.image) continue;
+      try {
+        images.set(it, (await doc.embedPng(it.image.png)).ref);
+      } catch {
+        /* a picture that will not embed is skipped, never the whole save */
+      }
+    }
+  }
   let annots = 0;
   for (const [page, items] of byPage) {
-    if (page >= 1 && page <= doc.getPageCount()) annots += addAnnots(doc, page - 1, items, fonts);
+    if (page >= 1 && page <= doc.getPageCount()) annots += addAnnots(doc, page - 1, items, fonts, images);
   }
   setSnapshot(doc, snapshot);
   doc.setModificationDate(new Date());

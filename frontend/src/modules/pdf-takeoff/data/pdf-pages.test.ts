@@ -96,6 +96,33 @@ describe('pdf-pages', () => {
     expect(d.getPageCount()).toBe(3);
     expect(d.getKeywords()?.startsWith('OE-TAKEOFF:')).toBe(true);
   });
+  it('puts a placed legend on the sheet as its picture (and a re-save does not stack it)', async () => {
+    // 1 x 1 PNG.
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));
+    const lg = { id: 'L1', type: 'legend', page: 1, points: [{ x: 50, y: 60 }], value: 0, unit: '', label: '', annotation: 'Legend', group: 'General' } as unknown as Measurement;
+    const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
+    const byPage = new Map<number, AnnotInput[]>([
+      [1, [{ m: lg, color: '#000000', toPdf, text: '', image: { png, x: 50, y: 60, w: 200, h: 80 } }]],
+    ]);
+    const snap = makeSnapshot([lg], { 1: 1 }, { 1: { w: 600, h: 400 } });
+    const first = await saveVectorPdf(await threePages(), byPage, snap);
+    expect(first.annots).toBe(1);
+    const again = await saveVectorPdf(first.bytes, byPage, snap);
+    const d = await PDFDocument.load(again.bytes);
+    const annots = d.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+    expect(annots.size()).toBe(1);
+    const a = d.context.lookup(annots.get(0)) as unknown as { get: (k: PDFName) => unknown; lookup: (k: PDFName) => unknown };
+    expect(String(a.get(PDFName.of('Subtype')))).toBe('/Stamp');
+    // Box on the sheet: x 50..250, y (PDF, y up) 260..340.
+    const rect = (a.lookup(PDFName.of('Rect')) as PDFArray).asArray().map((v) => Math.round(Number(String(v))));
+    expect(rect).toEqual([50, 260, 250, 340]);
+  });
+  it('skips a legend that has no picture', async () => {
+    const lg = { id: 'L2', type: 'legend', page: 1, points: [{ x: 50, y: 60 }], value: 0, unit: '', label: '', annotation: 'Legend', group: 'General' } as unknown as Measurement;
+    const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
+    const r = await saveVectorPdf(await threePages(), new Map([[1, [{ m: lg, color: '#000000', toPdf, text: '' }]]]), makeSnapshot([lg], { 1: 1 }, { 1: { w: 600, h: 400 } }));
+    expect(r.annots).toBe(0);
+  });
 });
 
 describe('combine + blank (u21)', () => {

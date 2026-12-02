@@ -91,6 +91,9 @@ export interface PdfExportContext extends ExportContext {
   renderScale?: number;
   /** JPEG quality 0..1 (default 0.85). */
   jpegQuality?: number;
+  /** Extra drawing on each baked page, after the markups (the viewer passes
+   *  its placed-legend painter). `zoom` = canvas px per sheet unit. */
+  paintExtra?: (ctx: CanvasRenderingContext2D, pageNumber: number, zoom: number) => void;
 }
 
 export interface ExcelExportContext extends ExportContext {
@@ -812,6 +815,7 @@ export async function buildTakeoffPdf(ctx: PdfExportContext): Promise<JsPDF> {
       hiddenMeasurements,
       measurementSystem: ctx.measurementSystem,
     });
+    ctx.paintExtra?.(canvasCtx, pageNum, renderScale);
 
     const imageData = canvas.toDataURL('image/jpeg', jpegQuality);
     const orientation: 'portrait' | 'landscape' = width > height ? 'landscape' : 'portrait';
