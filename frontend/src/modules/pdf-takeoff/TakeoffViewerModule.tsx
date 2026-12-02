@@ -14952,6 +14952,12 @@ export default function TakeoffViewerModule({
       ),
     [pageMeasurements, orderedMeasurements, ledgerScope, markupFilter],
   );
+  /** Every markup of the drawing (all sheets, no list filter) for the
+   *  Markups list's CSV / Open in Excel, so nothing is left out. */
+  const allLedgerMeasurements = useMemo(
+    () => [...orderedMeasurements].sort((a, b) => a.page - b.page).filter((m) => m.type !== 'legend'),
+    [orderedMeasurements],
+  );
 
 
   /** FSFTM-style legend rows: measurements grouped by type (annotations
@@ -17187,6 +17193,9 @@ export default function TakeoffViewerModule({
         groupColorMap,
         projectName: exportProjectName,
         measurementSystem,
+        // Every column of the Markups list, the user's own ones too.
+        customColumns,
+        pageLabelOf: (pg) => shortPageLabel(displayPageLabels?.[pg - 1], `p.${pg}`),
       });
       const buf = await wb.xlsx.writeBuffer();
       const blob = new Blob([buf], {
@@ -17216,7 +17225,7 @@ export default function TakeoffViewerModule({
     } finally {
       setIsExportingXlsx(false);
     }
-  }, [measurements, scale, exportProjectName, addToast, t, measurementSystem, groupColorMap]);
+  }, [measurements, scale, exportProjectName, addToast, t, measurementSystem, groupColorMap, customColumns, displayPageLabels]);
 
   const deleteMeasurement = useCallback((id: string, opts?: { reject?: boolean }) => {
     // Capture the target up front so we can both push an undo frame and queue
@@ -25748,6 +25757,7 @@ export default function TakeoffViewerModule({
                     onAddToBoq={handleLedgerAddToBoq}
                     onCreateRfi={openRfiForMeasurement}
                     customColumns={customColumns}
+                    exportAllMeasurements={allLedgerMeasurements as BaseMeasurement[]}
                     onAddCustomColumn={handleAddCustomColumn}
                     onDeleteCustomColumn={handleDeleteCustomColumn}
                     onCustomFieldChange={handleCustomFieldChange}

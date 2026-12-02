@@ -106,6 +106,9 @@ export interface MeasurementLedgerProps {
   /** User-defined column names (managed + persisted per document by the
    *  parent). Rendered after the built-in columns; each cell is editable. */
   customColumns?: string[];
+  /** Every markup of the drawing (all sheets). When given, CSV / Open in
+   *  Excel can export all of them, not only the rows listed. */
+  exportAllMeasurements?: Measurement[];
   /** Add a user-defined column. */
   onAddCustomColumn?: (name: string) => void;
   /** Delete a user-defined column (and its cell values). */
@@ -299,6 +302,7 @@ export function MeasurementLedger({
   onAddAllToBoq,
   onCreateRfi,
   customColumns = [],
+  exportAllMeasurements,
   onAddCustomColumn,
   onDeleteCustomColumn,
   onCustomFieldChange,
@@ -396,6 +400,8 @@ export function MeasurementLedger({
   const [textFilterCol, setTextFilterCol] = useState<string>('all');
   /** CSV export: the column picker (null = closed) and its ticked columns. */
   const [csvCols, setCsvCols] = useState<Set<string> | null>(null);
+  /** CSV export rows: every markup of the drawing, or just the rows listed. */
+  const [csvAllRows, setCsvAllRows] = useState(true);
 
   /** Every column shown at the bottom, in order: built-in ones not hidden,
    *  then the user's own columns. */
@@ -406,6 +412,24 @@ export function MeasurementLedger({
     ],
     [hiddenColumns, customColumns, t],
   );
+
+  /** Columns the CSV can export: every built-in one (hidden ones too), the
+   *  user's own columns, then any other hand-entered field found on a markup,
+   *  so nothing typed into the ERP is left out of the file. */
+  const exportColumns = useMemo(() => {
+    const own = new Set(customColumns);
+    const extra = new Set<string>();
+    for (const m of exportAllMeasurements ?? measurements) {
+      for (const [k, v] of Object.entries(m.customFields ?? {})) {
+        if (!own.has(k) && k !== 'Subject' && k !== 'Material' && v != null && String(v).trim() !== '') extra.add(k);
+      }
+    }
+    return [
+      ...COLUMNS.map((c) => ({ key: c.key as string, label: t(c.i18nKey, { defaultValue: c.fallback }), hidden: !!hiddenColumns?.has(c.key) })),
+      ...customColumns.map((name) => ({ key: `custom:${name}`, label: name, hidden: false })),
+      ...[...extra].sort((a, b) => a.localeCompare(b)).map((name) => ({ key: `custom:${name}`, label: name, hidden: false })),
+    ];
+  }, [customColumns, exportAllMeasurements, measurements, hiddenColumns, t]);
 
   /** A row's quantity cells as the list shows them (Length, Unit, Area). */
   const quantityCells = (m: Measurement): { length: string; unit: string; area: string } => {
@@ -566,7 +590,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
   /** CSV of the listed (filtered, sorted) rows with the chosen columns, in
    *  the list's order and wording. */
   const handleExport = (keys: string[], toExcel = false) => {
-    const cols = listColumns.filter((c) => keys.includes(c.key));
+    const cols = exportColumns.filter((c) => keys.includes(c.key));
     if (cols.length === 0) return;
     const esc = (v: string) => {
       // A cell starting with = + @ would run as a formula in a spreadsheet.
@@ -574,7 +598,8 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
       return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
     };
     const lines = [cols.map((c) => esc(c.label)).join(',')];
-    rows.forEach(({ ordinal, measurement }) => {
+    const outRows = csvAllRows && exportAllMeasurements ? withOrdinals(sortMeasurements(exportAllMeasurements, sortCol, sortDir)) : rows;
+    outRows.forEach(({ ordinal, measurement }) => {
       lines.push(cols.map((c) => esc(cellText(measurement, c.key, ordinal))).join(','));
     });
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
@@ -693,8 +718,8 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
       )}
       <button
         type="button"
-        onClick={() => setCsvCols(new Set(listColumns.map((c) => c.key)))}
-        disabled={rows.length === 0}
+        onClick={() => setCsvCols(new Set(exportColumns.map((c) => c.key)))}
+        disabled={rows.length === 0 && !(exportAllMeasurements && exportAllMeasurements.length > 0)}
         className="flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary disabled:pointer-events-none disabled:opacity-40"
         title={t('takeoff_viewer.export_filtered_csv', {
           defaultValue: 'Export filtered view as CSV',
@@ -784,15 +809,27 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
         data-testid="ledger-csv-dialog"
       >
         <p className="text-xs font-semibold text-content-primary">Export to CSV</p>
+        {exportAllMeasurements && (
+          <div className="mb-2 mt-1 space-y-0.5 text-[11px] text-content-primary" role="radiogroup" aria-label="Rows to export">
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" name="ledger-csv-rows" checked={csvAllRows} onChange={() => setCsvAllRows(true)} className="accent-oe-blue" data-testid="ledger-csv-rows-all" />
+              All markups in the drawing ({exportAllMeasurements.length})
+            </label>
+            <label className="flex cursor-pointer items-center gap-2">
+              <input type="radio" name="ledger-csv-rows" checked={!csvAllRows} onChange={() => setCsvAllRows(false)} className="accent-oe-blue" data-testid="ledger-csv-rows-listed" />
+              Only the rows listed ({rows.length})
+            </label>
+          </div>
+        )}
         <p className="mb-2 text-[10px] text-content-tertiary">
-          Columns to export ({rows.length} row{rows.length === 1 ? '' : 's'}, as listed):
+          Columns to export{exportAllMeasurements ? '' : ` (${rows.length} row${rows.length === 1 ? '' : 's'}, as listed)`}:
         </p>
         <div className="mb-2 flex gap-2 text-[10px]">
-          <button type="button" className="text-oe-blue hover:underline" onClick={() => setCsvCols(new Set(listColumns.map((c) => c.key)))}>All</button>
+          <button type="button" className="text-oe-blue hover:underline" onClick={() => setCsvCols(new Set(exportColumns.map((c) => c.key)))}>All</button>
           <button type="button" className="text-oe-blue hover:underline" onClick={() => setCsvCols(new Set())}>None</button>
         </div>
         <div className="max-h-60 space-y-0.5 overflow-y-auto">
-          {listColumns.map((c) => (
+          {exportColumns.map((c) => (
             <label key={c.key} className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 text-[11px] text-content-primary hover:bg-surface-secondary">
               <input
                 type="checkbox"
@@ -807,6 +844,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 data-testid={`ledger-csv-col-${c.key}`}
               />
               {c.label}
+              {c.hidden && <span className="text-[10px] text-content-tertiary">(hidden in the list)</span>}
             </label>
           ))}
         </div>
@@ -815,7 +853,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           <button
             type="button"
             disabled={csvCols.size === 0}
-            onClick={() => { handleExport(listColumns.map((c) => c.key).filter((k) => csvCols.has(k)), true); setCsvCols(null); }}
+            onClick={() => { handleExport(exportColumns.map((c) => c.key).filter((k) => csvCols.has(k)), true); setCsvCols(null); }}
             className="rounded border border-oe-blue px-3 py-1 text-[11px] font-semibold text-oe-blue hover:bg-oe-blue/10 disabled:opacity-40"
             title="Open the CSV straight in desktop Excel (save it from Excel)"
             data-testid="ledger-csv-open-excel"
@@ -825,7 +863,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           <button
             type="button"
             disabled={csvCols.size === 0}
-            onClick={() => { handleExport(listColumns.map((c) => c.key).filter((k) => csvCols.has(k))); setCsvCols(null); }}
+            onClick={() => { handleExport(exportColumns.map((c) => c.key).filter((k) => csvCols.has(k))); setCsvCols(null); }}
             className="rounded bg-oe-blue px-3 py-1 text-[11px] font-semibold text-white hover:bg-oe-blue-dark disabled:opacity-40"
             data-testid="ledger-csv-export"
           >

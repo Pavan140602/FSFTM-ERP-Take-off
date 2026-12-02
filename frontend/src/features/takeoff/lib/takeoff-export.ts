@@ -45,7 +45,7 @@ import { drawFSFTMMarkup, isFSFTMMarkupType, fsftmLabelAnchor } from '../../../m
 import { labelParts, lineDashFor } from '../../../modules/pdf-takeoff/data/fsftm-style';
 import { circleFrom3Points } from '../../../modules/pdf-takeoff/data/hit-test';
 import { drawTextBox, layoutTextBox, resolveTextStyle } from '../../../modules/pdf-takeoff/data/text-box';
-import { effectiveQuantity, effectiveUnit, isWallMeasurement, reportingType } from './takeoff-quantity';
+import { effectiveQuantity, effectiveUnit, isWallMeasurement, reportingType, slopeDisplayText } from './takeoff-quantity';
 import type { MeasurementSystem } from '@/stores/usePreferencesStore';
 import {
   convertQuantity,
@@ -98,6 +98,12 @@ export interface PdfExportContext extends ExportContext {
 
 export interface ExcelExportContext extends ExportContext {
   measurements: Measurement[];
+  /** The user's own Markups-list columns, in list order. Every one is a
+   *  column in the sheet (with any other hand-entered field found on a
+   *  markup after them), so nothing typed into the list is left out. */
+  customColumns?: readonly string[];
+  /** Sheet number / name of a page as the list shows it (e.g. "SD1.0b"). */
+  pageLabelOf?: (page: number) => string;
   /** Used to surface the calibrated unit on subtotal rows. */
   scale: ScaleConfig;
   /** Group → color map (used for header row tint). */
@@ -1089,7 +1095,40 @@ export const EXCEL_COLUMNS = [
   // scale behind it, and this is the column that lets a reviewer sort a sheet
   // by provenance instead of taking every number on equal footing.
   { key: 'scaleSource', header: 'Scale From', width: 22 },
+  // Everything else the Markups list shows or the user typed in.
+  { key: 'subject', header: 'Subject', width: 20 },
+  { key: 'material', header: 'Material', width: 18 },
+  { key: 'qty', header: 'Qty', width: 7 },
+  { key: 'slope', header: 'Slope', width: 16 },
+  { key: 'pageLabel', header: 'Page Label', width: 12 },
+  { key: 'author', header: 'Author', width: 18 },
+  { key: 'date', header: 'Date', width: 12 },
 ] as const;
+
+/** Fields with a built-in column (or not meant for the sheet). */
+const BUILT_IN_FIELDS = new Set(['Subject', 'Material']);
+
+/** The user's own columns for the sheet: the list's custom columns in order,
+ *  then any other hand-entered field found on a markup (alphabetical). */
+export function customExcelColumns(measurements: readonly Measurement[], customColumns: readonly string[] = []): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  const add = (name: string) => {
+    const n = name.trim();
+    if (!n || seen.has(n) || BUILT_IN_FIELDS.has(n)) return;
+    seen.add(n);
+    out.push(n);
+  };
+  customColumns.forEach(add);
+  const extra = new Set<string>();
+  for (const m of measurements) {
+    for (const [k, v] of Object.entries(m.customFields ?? {})) {
+      if (v != null && String(v).trim() !== '') extra.add(k);
+    }
+  }
+  [...extra].sort((a, b) => a.localeCompare(b)).forEach(add);
+  return out;
+}
 
 /**
  * Build a takeoff workbook with two sheets:
@@ -1113,11 +1152,15 @@ export async function buildTakeoffWorkbook(
 
   /* ── Measurements sheet ────────────────────────────────────── */
   const ws = wb.addWorksheet('Measurements');
-  ws.columns = EXCEL_COLUMNS.map((c) => ({
-    header: c.header,
-    key: c.key,
-    width: c.width,
-  }));
+  const ownCols = customExcelColumns(ctx.measurements, ctx.customColumns);
+  ws.columns = [
+    ...EXCEL_COLUMNS.map((c) => ({
+      header: c.header,
+      key: c.key,
+      width: c.width,
+    })),
+    ...ownCols.map((name, i) => ({ header: name, key: `own${i}`, width: Math.min(40, Math.max(12, name.length + 4)) })),
+  ];
   const headerRow = ws.getRow(1);
   headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
   headerRow.fill = {
@@ -1193,6 +1236,14 @@ export async function buildTakeoffWorkbook(
         // Everything else reports its provenance, and a row that never
         // recorded one reports that plainly rather than reading as blank.
         scaleSource: isAnno ? '' : scaleSourceLabel(m.scaleSource),
+        subject: m.customFields?.Subject ?? '',
+        material: m.customFields?.Material ?? '',
+        qty: m.multiplier ?? 1,
+        slope: m.slopeFactor != null && m.slopeFactor > 1 ? slopeDisplayText(m.slopeFactor, m.slopeText) : '',
+        pageLabel: ctx.pageLabelOf?.(m.page) ?? '',
+        author: m.author ?? '',
+        date: m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '',
+        ...Object.fromEntries(ownCols.map((name, i) => [`own${i}`, m.customFields?.[name] ?? ''])),
       });
     }
 

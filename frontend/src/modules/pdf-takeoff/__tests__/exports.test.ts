@@ -279,6 +279,42 @@ describe('buildTakeoffWorkbook', () => {
     expect(headers).toEqual(EXCEL_COLUMNS.map((c) => c.header));
   });
 
+  it('exports every hand-entered value: Subject, Material, Qty and the user\'s own columns', async () => {
+    const base = SAMPLE_MEASUREMENTS[0]!;
+    const m = {
+      ...base,
+      multiplier: 3,
+      author: 'Tester',
+      customFields: { Subject: 'Beams', Material: 'W12x22', Remarks: 'check on site', Zone: 'B' },
+    };
+    const wb = await buildTakeoffWorkbook({
+      measurements: [m],
+      scale: { pixelsPerUnit: 100, unitLabel: 'm' },
+      groupColorMap: GROUP_COLORS,
+      projectName: 'Test Project',
+      customColumns: ['Zone'],
+      pageLabelOf: () => 'SD1.0b',
+    });
+    const ws = wb.getWorksheet('Measurements')!;
+    const headers = (ws.getRow(1).values as unknown as Array<string | undefined>).slice(1).map((v) => String(v ?? ''));
+    // The list's own column first, then any other field typed on a markup.
+    expect(headers.slice(-2)).toEqual(['Zone', 'Remarks']);
+    let dataRow: unknown[] | null = null;
+    ws.eachRow((row, n) => {
+      const vals = (row.values as unknown as unknown[]).slice(1);
+      if (n > 1 && vals.includes('Beams')) dataRow = vals;
+    });
+    expect(dataRow).not.toBeNull();
+    const cell = (h: string) => dataRow![headers.indexOf(h)];
+    expect(cell('Subject')).toBe('Beams');
+    expect(cell('Material')).toBe('W12x22');
+    expect(cell('Qty')).toBe(3);
+    expect(cell('Page Label')).toBe('SD1.0b');
+    expect(cell('Author')).toBe('Tester');
+    expect(cell('Zone')).toBe('B');
+    expect(cell('Remarks')).toBe('check on site');
+  });
+
   it('writes a Summary sheet with grand total row matching count semantics', async () => {
     const wb = await buildTakeoffWorkbook({
       measurements: SAMPLE_MEASUREMENTS,
