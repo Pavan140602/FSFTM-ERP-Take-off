@@ -9,7 +9,7 @@
  * The ERP snapshot (OE-TAKEOFF: in Keywords) carries the markups across a
  * page change: `pageMap` says where each original page went.
  */
-import { countShapeParts, isLineShape } from './count-shapes';
+import { countShapeParts, isLineShape, countRadius } from './count-shapes';
 import {
   PDFArray,
   PDFDict,
@@ -460,15 +460,16 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     if (m.type === 'count') {
       const shape = m.countShape ?? 'circle';
       const parts = countShapeParts(shape);
+      const cr = countRadius(m);
       for (const q of pts) {
-        const rect = [q.x - 7, q.y - 7, q.x + 7, q.y + 7];
+        const rect = [q.x - cr - 1, q.y - cr - 1, q.x + cr + 1, q.y + cr + 1];
         // The count's own shape, as on screen (PDF y runs up: flip the offsets).
         const ops = parts.length === 0
-          ? `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 6, 6)} f`
+          ? `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, cr, cr)} f`
           : parts
               .map((p) => {
-                const path = pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * 6, y: q.y - dy * 6 })), p.closed);
-                return isLineShape(shape) ? `${C.map(n2).join(' ')} RG 1.2 w ${path} S` : `${C.map(n2).join(' ')} rg ${path} f`;
+                const path = pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * cr, y: q.y - dy * cr })), p.closed);
+                return isLineShape(shape) ? `${C.map(n2).join(' ')} RG ${n2(Math.max(0.6, cr * 0.2))} w ${path} S` : `${C.map(n2).join(' ')} rg ${path} f`;
               })
               .join('\n');
         put({ ...common, Subtype: parts.length === 0 ? 'Circle' : 'Square', Rect: rect, IC: C, AP: { N: apRef(doc, rect, ops, { CA }) } }, groupHead !== null);

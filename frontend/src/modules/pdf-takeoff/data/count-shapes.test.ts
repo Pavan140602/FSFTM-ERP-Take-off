@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { COUNT_SHAPES, countShapeParts, countShapeSvgPath, isCountShape, isLineShape } from './count-shapes';
+import { COUNT_MARK_R, COUNT_SHAPES, countRadius, countShapeParts, countShapeSvgPath, isCountShape, isLineShape } from './count-shapes';
 
 describe('count shapes', () => {
   it('knows its shapes', () => {
@@ -23,5 +23,14 @@ describe('count shapes', () => {
   });
   it('every shape has an icon path', () => {
     for (const s of COUNT_SHAPES) expect(countShapeSvgPath(s)).toMatch(/^M /);
+  });
+});
+
+describe('count size', () => {
+  it('uses its own size, else the default, kept in range', () => {
+    expect(countRadius({})).toBe(COUNT_MARK_R);
+    expect(countRadius({ countSize: 12 })).toBe(12);
+    expect(countRadius({ countSize: 0 })).toBe(1);
+    expect(countRadius({ countSize: 999 })).toBe(100);
   });
 });

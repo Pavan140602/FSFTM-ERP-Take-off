@@ -26,7 +26,7 @@
  * here so the exported PDF matches what the user sees on screen.
  */
 
-import { traceCountShape, isLineShape, COUNT_MARK_R, countMarkLineWidth } from '../../../modules/pdf-takeoff/data/count-shapes';
+import { traceCountShape, isLineShape, countRadius, countMarkLineWidth } from '../../../modules/pdf-takeoff/data/count-shapes';
 import { drawMarkupEndings } from '@/modules/pdf-takeoff/data/line-endings';
 import { noteDownload } from '@/shared/lib/downloadNotice';
 import type { jsPDF as JsPDF } from 'jspdf';
@@ -535,7 +535,7 @@ export function renderMeasurementsOnCanvas(
 
     if (m.type === 'count') {
       const shape = m.countShape ?? 'circle';
-      const cr = Math.max(3 * dpr, COUNT_MARK_R * zoom * dpr);
+      const cr = Math.max(3 * dpr, countRadius(m) * zoom * dpr);
       ctx.save();
       ctx.lineWidth = countMarkLineWidth(shape, cr, 1 * dpr);
       for (const p of m.points) {

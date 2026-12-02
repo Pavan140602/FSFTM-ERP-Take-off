@@ -73,6 +73,8 @@ export interface ToolStyle extends LabelStyle {
   autoSize?: boolean;
   /** Count marker symbol. */
   countShape?: CountShape;
+  /** Count marker size (radius, PDF units). */
+  countSize?: number;
 }
 
 export type ToolStyles = Record<string, ToolStyle>;
@@ -93,6 +95,7 @@ function clean(raw: unknown): ToolStyle | null {
   if (isLabelMode(o.labelMode)) out.labelMode = o.labelMode;
   if (typeof o.autoSize === 'boolean') out.autoSize = o.autoSize;
   if (isCountShape(o.countShape)) out.countShape = o.countShape;
+  if (typeof o.countSize === 'number' && o.countSize >= 1 && o.countSize <= 100) out.countSize = o.countSize;
   Object.assign(out, cleanLabelStyle(o));
   return Object.keys(out).length ? out : null;
 }

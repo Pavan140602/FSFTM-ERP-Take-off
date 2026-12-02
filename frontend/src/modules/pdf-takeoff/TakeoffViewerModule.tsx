@@ -488,7 +488,7 @@ import { WallAreaPanel } from '../../features/takeoff/components/WallAreaPanel';
 import { linkedQuantityDrift } from '../../features/takeoff/lib/takeoff-linked-drift';
 import { replicateMeasurementsToPages } from '../../features/takeoff/lib/takeoff-replicate';
 import { findStackedMarkups, stackHaloColor, type StackInfo } from './data/overlap-stacks';
-import { traceCountShape, isLineShape, COUNT_MARK_R, countMarkLineWidth } from './data/count-shapes';
+import { traceCountShape, isLineShape, countRadius, countMarkLineWidth } from './data/count-shapes';
 import { drawMarkupEndings, type LineEnding } from './data/line-endings';
 
 /** Split-pane view API used by the exact view sync. */
@@ -999,6 +999,8 @@ interface Measurement {
   strokeAlpha?: number; // Per-measurement LINE opacity 0..1 for linear types (issue #332)
   /** Count marker symbol (circle when unset). */
   countShape?: import('./data/count-shapes').CountShape;
+  /** Count marker size (radius, PDF units). */
+  countSize?: number;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */
@@ -9362,7 +9364,7 @@ export default function TakeoffViewerModule({
         // Sized on the sheet (zooms with it), thin outline; the count itself
         // shows on the Properties bar at the top, not on the sheet.
         const shape = m.countShape ?? 'circle';
-        const cr = Math.max(3 * dpr, COUNT_MARK_R * zoom * dpr);
+        const cr = Math.max(3 * dpr, countRadius(m) * zoom * dpr);
         ctx.save();
         ctx.setLineDash([]);
         ctx.lineWidth = countMarkLineWidth(shape, cr, 1 * dpr);

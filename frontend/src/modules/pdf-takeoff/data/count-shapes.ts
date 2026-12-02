@@ -7,6 +7,16 @@
  *  symbol (never smaller than a few screen pixels). */
 export const COUNT_MARK_R = 6;
 
+/** Marker size limits (radius, PDF units) for the Size box. */
+export const COUNT_SIZE_MIN = 1;
+export const COUNT_SIZE_MAX = 100;
+
+/** A count's marker radius: its own Size, else the default. */
+export function countRadius(m: { countSize?: number }): number {
+  const v = m.countSize;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.min(COUNT_SIZE_MAX, Math.max(COUNT_SIZE_MIN, v)) : COUNT_MARK_R;
+}
+
 /** Outline width for a marker of radius ``r`` (thin, so shapes stay crisp). */
 export function countMarkLineWidth(shape: CountShape, r: number, minPx: number): number {
   return Math.max(minPx, r * (isLineShape(shape) ? 0.22 : 0.1));

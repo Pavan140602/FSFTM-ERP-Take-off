@@ -10,7 +10,7 @@ import type { ComponentType } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import ColorPicklist from './ColorPicklist';
 import CountShapePicker from './CountShapePicker';
-import type { CountShape } from '../data/count-shapes';
+import { COUNT_MARK_R, COUNT_SIZE_MIN, COUNT_SIZE_MAX, type CountShape } from '../data/count-shapes';
 import { tidyName, blockExtraSpace } from '../data/text-box';
 import clsx from 'clsx';
 import { Bold, Briefcase, ChevronDown, Circle, Italic, Scissors, Underline } from 'lucide-react';
@@ -56,6 +56,8 @@ export interface PropsBarValue {
   autoSize?: boolean;
   /** Count marker symbol. */
   countShape?: CountShape;
+  /** Count marker size (radius, PDF units). */
+  countSize?: number;
 }
 
 export type PropsBarPatch = Partial<PropsBarValue> & {
@@ -369,6 +371,23 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
       {type === 'count' && (
         <Field label="Shape">
           <CountShapePicker value={value.countShape ?? 'circle'} color={value.color ?? defaults.color} onChange={(s) => onPatch({ countShape: s })} disabled={off} />
+        </Field>
+      )}
+      {type === 'count' && (
+        <Field label="Size">
+          <NumberCombo
+            value={value.countSize ?? COUNT_MARK_R}
+            onChange={(v) => onPatch({ countSize: v })}
+            presets={[2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32]}
+            unit="pt"
+            min={COUNT_SIZE_MIN}
+            max={COUNT_SIZE_MAX}
+            step={1}
+            disabled={off}
+            title="Count marker size: type a value, or step it up / down"
+            testId="props-count-size"
+            inputClass="w-9"
+          />
         </Field>
       )}
       {stroke && (<>

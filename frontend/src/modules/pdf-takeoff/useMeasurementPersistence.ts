@@ -112,6 +112,8 @@ interface Measurement {
   strokeAlpha?: number;
   /** Count marker symbol (circle when unset). */
   countShape?: import('./data/count-shapes').CountShape;
+  /** Count marker size (radius, PDF units). */
+  countSize?: number;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */
@@ -483,6 +485,7 @@ function toApiFormat(
       stroke_width_real: m.strokeWidthReal,
       stroke_alpha: m.strokeAlpha,
       count_shape: m.countShape,
+      count_size: m.countSize,
       // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties).
       line_style: m.lineStyle,
       line_start: m.lineStart,
@@ -575,6 +578,7 @@ function syncSignature(m: Measurement): string {
     swr: m.strokeWidthReal ?? null,
     sa: m.strokeAlpha ?? null,
     csh: m.countShape ?? null,
+    csz: m.countSize ?? null,
     ls: m.lineStyle ?? null,
     lnS: m.lineStart ?? null,
     lo: m.labelOffset ? `${m.labelOffset.dx.toFixed(2)},${m.labelOffset.dy.toFixed(2)}` : null,
@@ -684,6 +688,7 @@ function toApiUpdate(
     stroke_width_real: m.strokeWidthReal,
     stroke_alpha: m.strokeAlpha,
     count_shape: m.countShape ?? null,
+    count_size: m.countSize ?? null,
     // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties); NULL clears.
     line_style: m.lineStyle ?? null,
     line_start: m.lineStart ?? null,
@@ -825,6 +830,7 @@ function fromApiFormat(r: MeasurementResponse): Measurement {
     strokeWidthReal: (meta.stroke_width_real as number) ?? undefined,
     strokeAlpha: (meta.stroke_alpha as number) ?? undefined,
     countShape: isCountShape(meta.count_shape) ? meta.count_shape : undefined,
+    countSize: typeof meta.count_size === 'number' && meta.count_size > 0 ? (meta.count_size as number) : undefined,
     lineStyle: isLineStyle(meta.line_style) ? meta.line_style : undefined,
     lineStart: isLineEnding(meta.line_start) ? meta.line_start : undefined,
     labelOffset: isLabelOffset(meta.label_offset) ? meta.label_offset : undefined,

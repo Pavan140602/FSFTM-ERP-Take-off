@@ -18,6 +18,7 @@
  * module emits are read back by the ledger / CSV / Excel export.
  */
 
+import { countRadius } from './count-shapes';
 import {
   pointInPolygon,
   pointToSegmentDistance,
@@ -297,8 +298,22 @@ export function hitTest(
   }
   if (bestVertex >= 0) return { kind: 'vertex', index: bestVertex };
 
-  // Count markers have no edges / interior - a dot miss is a full miss.
-  if (m.type === 'count') return null;
+  // Count markers: a click anywhere on a marker (its Size) picks that dot;
+  // they have no edges / interior beyond that.
+  if (m.type === 'count') {
+    const r = countRadius(m as { countSize?: number });
+    let best = -1;
+    let bestD = Infinity;
+    for (let i = 0; i < n; i++) {
+      const p = pts[i]!;
+      const d = pixelDistance(pt.x, pt.y, p.x, p.y);
+      if (d <= r && d < bestD) {
+        bestD = d;
+        best = i;
+      }
+    }
+    return best >= 0 ? { kind: 'vertex', index: best } : null;
+  }
 
   // Text box: the body is the stored box (anchor = top-left corner);
   // the bottom-right corner is the width-resize handle when selected.
