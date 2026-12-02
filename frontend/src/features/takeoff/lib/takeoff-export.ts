@@ -26,7 +26,7 @@
  * here so the exported PDF matches what the user sees on screen.
  */
 
-import { traceCountShape, isLineShape } from '../../../modules/pdf-takeoff/data/count-shapes';
+import { traceCountShape, isLineShape, COUNT_MARK_R, countMarkLineWidth } from '../../../modules/pdf-takeoff/data/count-shapes';
 import { drawMarkupEndings } from '@/modules/pdf-takeoff/data/line-endings';
 import { noteDownload } from '@/shared/lib/downloadNotice';
 import type { jsPDF as JsPDF } from 'jspdf';
@@ -535,9 +535,12 @@ export function renderMeasurementsOnCanvas(
 
     if (m.type === 'count') {
       const shape = m.countShape ?? 'circle';
+      const cr = Math.max(3 * dpr, COUNT_MARK_R * zoom * dpr);
+      ctx.save();
+      ctx.lineWidth = countMarkLineWidth(shape, cr, 1 * dpr);
       for (const p of m.points) {
         ctx.beginPath();
-        traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, 8 * dpr);
+        traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, cr);
         if (!isLineShape(shape)) {
           ctx.globalAlpha = m.fillAlpha ?? 0.3;
           ctx.fill();
@@ -545,15 +548,7 @@ export function renderMeasurementsOnCanvas(
         ctx.globalAlpha = 1;
         ctx.stroke();
       }
-      if (m.points.length > 0) {
-        const fp = m.points[0]!;
-        drawLabel(
-          `${m.annotation} (${m.points.length})`,
-          fp.x * dpr * zoom + 12 * dpr,
-          fp.y * dpr * zoom - 4 * dpr,
-          color,
-        );
-      }
+      ctx.restore();
       continue;
     }
 

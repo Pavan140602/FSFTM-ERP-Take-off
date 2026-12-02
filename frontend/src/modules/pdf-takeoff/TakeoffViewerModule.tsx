@@ -64,7 +64,7 @@ import { legendFont, legendLook, legendMetrics, legendTotalHeight, LEGEND_DEFAUL
 import { LegendPropertiesPanel } from './components/LegendPropertiesPanel';
 import { SetScaleDialog } from './components/SetScaleDialog';
 import { CombineDialog, NewPdfDialog, type CombineItem } from './components/PdfCreateDialogs';
-import { wordsFromItems, wordsInRect, wordsBetween, markerBand, lineBoxes, textOf, type Word, type RawItem } from './data/text-words';
+import { wordsFromItems, wordsInRect, wordsBetween, markerBand, wordChunks, groupBox, textOf, type Word, type RawItem } from './data/text-words';
 import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDialog, type ExtractOptions } from './components/PageToolsDialogs';
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import * as pdfPages from './data/pdf-pages';
@@ -488,7 +488,7 @@ import { WallAreaPanel } from '../../features/takeoff/components/WallAreaPanel';
 import { linkedQuantityDrift } from '../../features/takeoff/lib/takeoff-linked-drift';
 import { replicateMeasurementsToPages } from '../../features/takeoff/lib/takeoff-replicate';
 import { findStackedMarkups, stackHaloColor, type StackInfo } from './data/overlap-stacks';
-import { traceCountShape, isLineShape } from './data/count-shapes';
+import { traceCountShape, isLineShape, COUNT_MARK_R, countMarkLineWidth } from './data/count-shapes';
 import { drawMarkupEndings, type LineEnding } from './data/line-endings';
 
 /** Split-pane view API used by the exact view sync. */
@@ -9359,10 +9359,16 @@ export default function TakeoffViewerModule({
 
       if (m.type === 'count') {
         // Each spot is marked with the count's own shape (circle by default).
+        // Sized on the sheet (zooms with it), thin outline; the count itself
+        // shows on the Properties bar at the top, not on the sheet.
         const shape = m.countShape ?? 'circle';
+        const cr = Math.max(3 * dpr, COUNT_MARK_R * zoom * dpr);
+        ctx.save();
+        ctx.setLineDash([]);
+        ctx.lineWidth = countMarkLineWidth(shape, cr, 1 * dpr);
         for (const p of m.points) {
           ctx.beginPath();
-          traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, 8 * dpr);
+          traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, cr);
           if (!isLineShape(shape)) {
             ctx.globalAlpha = m.fillAlpha ?? 0.3;
             ctx.fill();
@@ -9371,16 +9377,7 @@ export default function TakeoffViewerModule({
           ctx.stroke();
           ctx.globalAlpha = 1;
         }
-        // Annotation near first point
-        if (m.points.length > 0) {
-          const fp = m.points[0]!;
-          drawAnnotationLabel(
-            `${m.annotation} (${m.points.length})`,
-            fp.x * dpr * zoom + 12 * dpr,
-            fp.y * dpr * zoom - 4 * dpr,
-            color,
-          );
-        }
+        ctx.restore();
       }
 
       /* ── Annotation markup rendering ────────────────────────────── */
@@ -10460,9 +10457,11 @@ export default function TakeoffViewerModule({
         const pw = pageWordsRef.current.get(currentPage);
         const ha = { x: boxDragRect.x0, y: boxDragRect.y0 };
         const hb = { x: boxDragRect.x1, y: boxDragRect.y1 };
-        const flow = pw ? wordsBetween(pw, ha, hb) : null;
+        // Only the words are inked: from the word pressed on, or the words
+        // inside the box when the drag starts off text.
+        const flow = pw ? (wordsBetween(pw, ha, hb) ?? wordsInRect(pw, { x0: ha.x, y0: ha.y, x1: hb.x, y1: hb.y })) : null;
         const hk = dpr * zoom;
-        for (const r of flow && flow.length ? lineBoxes(flow) : [markerBand(ha, hb)]) ctx.fillRect(r.x * hk, r.y * hk, r.w * hk, r.h * hk);
+        for (const r of flow && flow.length ? wordChunks(flow).map(groupBox) : [markerBand(ha, hb)]) ctx.fillRect(r.x * hk, r.y * hk, r.w * hk, r.h * hk);
       } else if (activeTool === 'cloud' || activeTool === 'cloudPlus') {
         // Track box while dragging; scallops once released (update 12).
         ctx.setLineDash([6 * dpr, 4 * dpr]);
@@ -11873,8 +11872,11 @@ export default function TakeoffViewerModule({
             void (async () => {
               // Like Word / a highlighter: from the word pressed on to the
               // word let go on, in reading order; off text, a marker band.
-              const sel = wordsBetween(await wordsOfPageRef.current(pg), a, ep) ?? [];
-              const boxes = sel.length ? lineBoxes(sel) : [markerBand(a, ep)];
+              const pw = await wordsOfPageRef.current(pg);
+              // Only the text is inked (word groups), never the space around it.
+              const sel = wordsBetween(pw, a, ep) ?? wordsInRect(pw, { x0: a.x, y0: a.y, x1: ep.x, y1: ep.y });
+              const groups = sel.length ? wordChunks(sel) : [];
+              const boxes = groups.length ? groups.map(groupBox) : [markerBand(a, ep)];
               const stamp = Date.now();
               // One highlight: its lines share the name and move / delete together.
               const hlName = nextAnnotation(tool);
@@ -11889,7 +11891,7 @@ export default function TakeoffViewerModule({
                 annotation: hlName,
                 ...(hlGroup ? { markupGroupId: hlGroup } : {}),
                 // The highlighted words, kept for the list / export (not drawn).
-                customFields: { ...((extra as { customFields?: Record<string, string> }).customFields ?? {}), ...(sel.length ? { Text: textOf(sel).split('\n')[i]?.slice(0, 200) ?? '' } : {}) },
+                customFields: { ...((extra as { customFields?: Record<string, string> }).customFields ?? {}), ...(groups[i] ? { Text: groups[i]!.map((w) => w.str).join(' ').slice(0, 200) } : {}) },
                 ...extra,
                 page: pg,
                 group: grp,
@@ -14130,7 +14132,7 @@ export default function TakeoffViewerModule({
           return;
         }
         const text = textOf(sel);
-        setTextSel({ page: pg, boxes: lineBoxes(sel), text });
+        setTextSel({ page: pg, boxes: wordChunks(sel).map(groupBox), text });
         let copied = false;
         try {
           await navigator.clipboard.writeText(text);
@@ -21058,6 +21060,12 @@ export default function TakeoffViewerModule({
     return null;
   };
 
+  /** The count the Count tool is adding to on this page (shown at the top). */
+  const activeCountM = useMemo(() => {
+    if (activeTool !== 'count') return undefined;
+    const resumed = resumeCountIdRef.current ? measurements.find((m) => m.id === resumeCountIdRef.current && m.type === 'count' && m.page === currentPage) : undefined;
+    return resumed ?? measurements.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage);
+  }, [activeTool, measurements, countLabel, currentPage]);
   const propsBar = useMemo(() => {
     const first = propsSelected[0];
     const defaults = {
@@ -21096,12 +21104,13 @@ export default function TakeoffViewerModule({
         value: { ...plainStyleFor(activeTool), ...(toolStyles[activeTool] ?? {}) },
         subject: undefined,
         label: undefined,
-        totals: undefined,
+        // Counting: the running total sits up here, not on the sheet.
+        totals: activeTool === 'count' ? `${activeCountM ? `${activeCountM.annotation} · ` : ''}${activeCountM?.points.length ?? 0} ea` : undefined,
         defaults,
       };
     }
     return { mode: 'none' as const, type: 'select', title: 'Properties', value: {}, subject: undefined, label: undefined, totals: undefined, defaults };
-  }, [propsSelected, activeTool, toolStyles, groupColorMap, annotationColor, labelFont, labelTextSize, labelBold, labelItalic, pageScales, measurementSystem]);
+  }, [propsSelected, activeTool, toolStyles, groupColorMap, annotationColor, labelFont, labelTextSize, labelBold, labelItalic, pageScales, measurementSystem, activeCountM]);
   const applyPropsPatch = useCallback(
     (patch: PropsBarPatch) => {
       // The label (Subject / Label / value) has its own colour: changing the
@@ -21134,6 +21143,10 @@ export default function TakeoffViewerModule({
         return;
       }
       if (activeTool === 'select') return;
+      if (activeTool === 'count' && activeCountM && !activeCountM.locked && !activeCountM.flattened) {
+        const cid = activeCountM.id;
+        setMeasurements((prev) => prev.map((m) => (m.id === cid ? { ...m, ...(patch as Partial<Measurement>) } : m)));
+      }
       setToolStyles((prev) => {
         const cur = { ...plainStyleFor(activeTool), ...(prev[activeTool] ?? {}) };
         const keep = freezeLabel && !cur.labelNameColor ? (cur.color ?? (isAnnotationTool(activeTool) ? DEFAULT_ANNOTATION_COLORS[activeTool] : '#000000')) : null;
@@ -21143,7 +21156,7 @@ export default function TakeoffViewerModule({
         setAnnotationColor(patch.color ?? DEFAULT_ANNOTATION_COLORS[activeTool]);
       }
     },
-    [propsSelectedIds, propsSelected, activeTool, labelStyle, groupColorMap, pushUndo],
+    [propsSelectedIds, propsSelected, activeTool, labelStyle, groupColorMap, pushUndo, activeCountM],
   );
   const setPropsSubject = useCallback(
     (v: string) => {
@@ -25386,7 +25399,7 @@ export default function TakeoffViewerModule({
                   const pw = pageWordsRef.current.get(currentPage);
                   const flow = pw ? wordsBetween(pw, { x: textSelBox.x0, y: textSelBox.y0 }, { x: textSelBox.x1, y: textSelBox.y1 }) : null;
                   if (flow && flow.length) {
-                    return lineBoxes(flow).map((b, i) => (
+                    return wordChunks(flow).map(groupBox).map((b, i) => (
                       <div
                         key={i}
                         className="pointer-events-none absolute z-20 bg-sky-400/35 mix-blend-multiply"

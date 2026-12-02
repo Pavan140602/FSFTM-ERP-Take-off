@@ -461,19 +461,18 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       const shape = m.countShape ?? 'circle';
       const parts = countShapeParts(shape);
       for (const q of pts) {
-        const rect = [q.x - 5, q.y - 5, q.x + 5, q.y + 5];
+        const rect = [q.x - 7, q.y - 7, q.x + 7, q.y + 7];
         // The count's own shape, as on screen (PDF y runs up: flip the offsets).
         const ops = parts.length === 0
-          ? `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 4, 4)} f`
+          ? `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, 6, 6)} f`
           : parts
               .map((p) => {
-                const path = pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * 4.5, y: q.y - dy * 4.5 })), p.closed);
+                const path = pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * 6, y: q.y - dy * 6 })), p.closed);
                 return isLineShape(shape) ? `${C.map(n2).join(' ')} RG 1.2 w ${path} S` : `${C.map(n2).join(' ')} rg ${path} f`;
               })
               .join('\n');
         put({ ...common, Subtype: parts.length === 0 ? 'Circle' : 'Square', Rect: rect, IC: C, AP: { N: apRef(doc, rect, ops, { CA }) } }, groupHead !== null);
       }
-      if (dim && pts[0]) label(dim, { x: pts[0].x + ux.x * 14 + upv.x * 10, y: pts[0].y + ux.y * 14 + upv.y * 10 }, 8);
     } else if (CLOSED.has(m.type) && pts.length >= 3) {
       const rect = bbox(pts, pad + (m.type === 'cloud' ? 10 : 0));
       const filled = m.type === 'area' || m.type === 'volume' || m.type === 'dynamicFill' || m.type === 'polygon';

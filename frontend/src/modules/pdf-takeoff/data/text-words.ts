@@ -113,6 +113,21 @@ function chunksOf(line: Word[]): Word[][] {
   return out;
 }
 
+/** Words grouped into runs of text: per line, split where the gap is wide
+ *  (table cells, columns), so a highlight inks the text only. */
+export function wordChunks(words: Word[]): Word[][] {
+  return linesOf(words).flatMap((l) => chunksOf(l));
+}
+
+/** The box around a group of words. */
+export function groupBox(g: Word[]): { x: number; y: number; w: number; h: number } {
+  const x = Math.min(...g.map((w) => w.x));
+  const y = Math.min(...g.map((w) => w.y));
+  const r = Math.max(...g.map((w) => w.x + w.w));
+  const b = Math.max(...g.map((w) => w.y + w.h));
+  return { x, y, w: r - x, h: b - y };
+}
+
 /** The words from the one pressed on (``a``) to the one let go on (``b``)
  *  in reading order, the way Word selects text: the rest of the first line,
  *  the whole lines between (within that text column) and the last line up to

@@ -3,6 +3,15 @@
  * square, triangle, diamond, wide flange, star, cross, check). Offsets are in
  * marker radii, screen orientation (y down).
  */
+/** Marker radius in PDF units: it scales with the sheet like a printed
+ *  symbol (never smaller than a few screen pixels). */
+export const COUNT_MARK_R = 6;
+
+/** Outline width for a marker of radius ``r`` (thin, so shapes stay crisp). */
+export function countMarkLineWidth(shape: CountShape, r: number, minPx: number): number {
+  return Math.max(minPx, r * (isLineShape(shape) ? 0.22 : 0.1));
+}
+
 export const COUNT_SHAPES = ['circle', 'square', 'triangle', 'diamond', 'wideFlange', 'star', 'cross', 'check'] as const;
 export type CountShape = (typeof COUNT_SHAPES)[number];
 

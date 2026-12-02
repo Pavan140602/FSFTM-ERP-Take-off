@@ -155,9 +155,6 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
           </select>
         </>
       )}
-      {sep}
-      <span className="text-content-tertiary">Margin</span>
-      <NumberCombo value={style.padding} onChange={(v) => onChange({ padding: v })} presets={[0, 2, 4, 6, 8, 10, 12, 16, 20]} unit="pt" min={0} max={100} step={1} sliderMax={40} title="Margin inside the box" testId="text-margin" inputClass="w-9" />
 
       {sep}
       <button
