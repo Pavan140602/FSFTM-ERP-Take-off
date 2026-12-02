@@ -25426,13 +25426,15 @@ export default function TakeoffViewerModule({
                       }}
                       autoFocus
                       rows={1}
-                      placeholder="Type text… (Enter: new line · Ctrl+Enter, Esc or click outside: done)"
-                      className="block outline-none shadow-xl resize-none overflow-hidden ring-2 ring-blue-500/60"
+                      placeholder="Type text…"
+                      title="Enter: new line · Ctrl+Enter, Esc or click outside: done"
+                      className="block resize-none overflow-hidden outline-none"
                       data-testid="text-box-editor"
                       style={{
                         // Exactly the box as it will land on the sheet.
                         color: tcol,
-                        background: est.fill ? `color-mix(in srgb, ${est.fill} ${Math.round(est.fillAlpha * 100)}%, white)` : 'rgba(255,255,255,0.92)',
+                        // No fill = see-through, as it lands (no white sheet, ring or shadow).
+                        background: est.fill ? `color-mix(in srgb, ${est.fill} ${Math.round(est.fillAlpha * 100)}%, transparent)` : 'transparent',
                         border: bcol && est.borderWidth > 0 ? `${Math.max(1, est.borderWidth * zoom)}px ${est.borderStyle === 'cloud' ? 'dashed' : est.borderStyle} ${bcol}` : '1px dashed #93c5fd',
                         width: `${textInputWidth * zoom}px`,
                         minHeight: textInputMinH > 0 ? `${textInputMinH * zoom}px` : undefined,
@@ -25443,18 +25445,22 @@ export default function TakeoffViewerModule({
                         opacity: est.opacity,
                         padding: `${est.padding * zoom}px`,
                         boxSizing: 'border-box',
+                        // No app focus ring / rounded corners: the box as it lands.
+                        outline: 'none',
+                        borderRadius: 0,
+                        boxShadow: 'none',
                       }}
                     />
                     {/* Grab the right side, bottom or corner to size the box
                         while typing (focus stays in the text). */}
                     {([
-                      ['r', 'ew-resize', { right: -5, top: '50%', marginTop: -5 }],
-                      ['b', 'ns-resize', { bottom: -5, left: '50%', marginLeft: -5 }],
-                      ['rb', 'nwse-resize', { right: -5, bottom: -5 }],
+                      ['r', 'ew-resize', { right: -3, top: '50%', marginTop: -3 }],
+                      ['b', 'ns-resize', { bottom: -3, left: '50%', marginLeft: -3 }],
+                      ['rb', 'nwse-resize', { right: -3, bottom: -3 }],
                     ] as const).map(([mode, cursor, pos]) => (
                       <span
                         key={mode}
-                        className="absolute h-2.5 w-2.5 rounded-sm border border-blue-600 bg-white shadow"
+                        className="absolute h-1.5 w-1.5 border border-blue-600 bg-white"
                         style={{ ...pos, cursor }}
                         title="Drag to size the box"
                         data-testid={`text-editor-size-${mode}`}
