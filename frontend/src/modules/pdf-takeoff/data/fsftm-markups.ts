@@ -14,14 +14,16 @@
  *  - polygon  [p0..pn]           closed outline, light fill
  *  - ellipse  [cornerA, cornerB] inscribed in the two-corner box
  *  - pen      [p0..pn]           freehand stroke (simplified on release)
- *  - callout  [tip, boxAnchor]   leader + arrowhead, text box at boxAnchor
- *                                (top-left), size in width/height
+ *  - callout  [tip, boxAnchor, tip2, tip3...]  text box at boxAnchor
+ *                                (top-left, size in width/height); every
+ *                                arrow runs from one knee beside the box
  *  - stamp    [anchor]           top-left of the stamp box, text in `text`
  *                                (first line = stamp, rest = date / user)
  *  - arc      [start, onArc, end] measured arc length
  */
 
 import type { Point } from './hit-test';
+import { type TextStyle, resolveCalloutStyle, autoBoxSize, layoutTextBox, drawTextBox } from './text-box';
 
 export type FSFTMMarkupType = 'line' | 'polygon' | 'ellipse' | 'pen' | 'callout' | 'stamp';
 
@@ -216,6 +218,57 @@ export function calloutLeaderEnd(tip: Point, box: { x: number; y: number; w: num
   return { x: cx, y: cy };
 }
 
+/** A callout's arrow tips: the first point, then any added arrows (points 2+). */
+export function calloutTips(pts: Point[]): Point[] {
+  if (pts.length < 2) return pts.slice(0, 1);
+  return [pts[0]!, ...pts.slice(2)];
+}
+
+/** The level knee length for a callout box with text of ``size``. */
+export function calloutKneeLen(size: number): number {
+  return Math.min(40, Math.max(10, size * 1.5));
+}
+
+const inBox = (t: Point, b: { x: number; y: number; w: number; h: number }) =>
+  t.x >= b.x && t.x <= b.x + b.w && t.y >= b.y && t.y <= b.y + b.h;
+
+/** Where a callout's arrows leave the box: the middle of the side facing the
+ *  tips (``edge``), then a short level line out to the ``knee``; every arrow
+ *  runs from the knee to its tip. Null when every tip is inside the box. */
+export function calloutKnee(tips: Point[], box: { x: number; y: number; w: number; h: number }, kneeLen: number): { edge: Point; knee: Point } | null {
+  const out = tips.filter((t) => !inBox(t, box));
+  if (out.length === 0) return null;
+  const mx = out.reduce((s, t) => s + t.x, 0) / out.length;
+  const left = mx < box.x + box.w / 2;
+  const ex = left ? box.x : box.x + box.w;
+  const edge = { x: ex, y: box.y + box.h / 2 };
+  // Never past the nearest tip: half way to it at most.
+  const gaps = out.map((t) => (left ? ex - t.x : t.x - ex)).filter((g) => g > 0);
+  const len = gaps.length === out.length ? Math.min(kneeLen, Math.min(...gaps) / 2) : kneeLen;
+  return { edge, knee: { x: left ? ex - len : ex + len, y: edge.y } };
+}
+
+/** Box size of a callout holding ``text`` in its look: exactly the text with
+ *  Auto size, else at least 80 x 22. */
+export function calloutBoxFor(text: string, st: TextStyle, auto: boolean): { width: number; height: number } {
+  const fit = autoBoxSize(text || ' ', st);
+  return auto ? { width: fit.w, height: fit.h } : { width: Math.max(fit.w, 80), height: Math.max(fit.h, 22) };
+}
+
+/** A callout's box, knee and tips (PDF units), for drawing and hit tests. */
+export function calloutGeom(m: { points: Point[]; width?: number; height?: number; textStyle?: Partial<TextStyle> }): {
+  box: { x: number; y: number; w: number; h: number };
+  tips: Point[];
+  knee: { edge: Point; knee: Point } | null;
+} | null {
+  const a = m.points[1];
+  if (!m.points[0] || !a) return null;
+  const st = resolveCalloutStyle(m.textStyle);
+  const box = { x: a.x, y: a.y, w: m.width ?? 0, h: m.height ?? 0 };
+  const tips = calloutTips(m.points);
+  return { box, tips: tips.filter((t) => !inBox(t, box)), knee: calloutKnee(tips, box, calloutKneeLen(st.size)) };
+}
+
 /* ── Hit-testing ─────────────────────────────────────────────────────── */
 
 function distToSegment(p: Point, a: Point, b: Point): number {
@@ -232,7 +285,7 @@ function distToSegment(p: Point, a: Point, b: Point): number {
  *  Returns true on a hit, false on a miss, null when not handled here. */
 export function hitFSFTMBody(
   pt: Point,
-  m: { type: string; points: Point[]; width?: number; height?: number },
+  m: { type: string; points: Point[]; width?: number; height?: number; textStyle?: Partial<TextStyle> },
   tol: number,
 ): boolean | null {
   const pts = m.points;
@@ -261,8 +314,10 @@ export function hitFSFTMBody(
       if (pt.x >= anchor.x - tol && pt.x <= anchor.x + w + tol && pt.y >= anchor.y - tol && pt.y <= anchor.y + h + tol) {
         return true;
       }
-      const end = calloutLeaderEnd(tip, { x: anchor.x, y: anchor.y, w, h });
-      return distToSegment(pt, tip, end) <= tol;
+      const g = calloutGeom(m);
+      if (!g || !g.knee) return false;
+      if (distToSegment(pt, g.knee.edge, g.knee.knee) <= tol) return true;
+      return g.tips.some((t) => distToSegment(pt, g.knee!.knee, t) <= tol);
     }
     case 'arc': {
       const s = arcSamplePoints(pts);
@@ -290,20 +345,21 @@ export interface DrawOpts {
   strokeAlpha?: number;
 }
 
-function drawArrowHead(ctx: CanvasRenderingContext2D, from: Point, to: Point, size: number): void {
+
+/** An open (V) arrow head at ``to``, coming from ``from``. */
+function drawOpenArrow(ctx: CanvasRenderingContext2D, from: Point, to: Point, size: number): void {
   const ang = Math.atan2(to.y - from.y, to.x - from.x);
   ctx.beginPath();
-  ctx.moveTo(to.x, to.y);
-  ctx.lineTo(to.x - size * Math.cos(ang - Math.PI / 7), to.y - size * Math.sin(ang - Math.PI / 7));
+  ctx.moveTo(to.x - size * Math.cos(ang - Math.PI / 7), to.y - size * Math.sin(ang - Math.PI / 7));
+  ctx.lineTo(to.x, to.y);
   ctx.lineTo(to.x - size * Math.cos(ang + Math.PI / 7), to.y - size * Math.sin(ang + Math.PI / 7));
-  ctx.closePath();
-  ctx.fill();
+  ctx.stroke();
 }
 
 /** Paint a stored FSFTM markup. Returns false when the shape is incomplete. */
 export function drawFSFTMMarkup(
   ctx: CanvasRenderingContext2D,
-  m: { type: string; points: Point[]; text?: string; annotation?: string; width?: number; height?: number },
+  m: { type: string; points: Point[]; text?: string; annotation?: string; width?: number; height?: number; textStyle?: Partial<TextStyle> },
   o: DrawOpts,
 ): boolean {
   const k = o.k;
@@ -368,28 +424,31 @@ export function drawFSFTMMarkup(
     case 'callout': {
       const [tip, anchor] = pts;
       if (!tip || !anchor) { ok = false; break; }
-      const w = m.width ?? 0;
-      const h = m.height ?? 0;
-      const end = calloutLeaderEnd(tip, { x: anchor.x, y: anchor.y, w, h });
-      const T = P(tip); const E = P(end);
-      ctx.beginPath(); ctx.moveTo(E.x, E.y); ctx.lineTo(T.x, T.y); ctx.stroke();
-      drawArrowHead(ctx, E, T, 10 * o.dpr);
-      const bx = anchor.x * k; const by = anchor.y * k;
-      ctx.globalAlpha = 0.92;
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(bx, by, w * k, h * k);
-      ctx.globalAlpha = o.strokeAlpha ?? 1;
-      ctx.strokeRect(bx, by, w * k, h * k);
-      ctx.fillStyle = o.color;
-      ctx.font = `${CALLOUT_FONT_PX * k}px sans-serif`;
-      ctx.textBaseline = 'top';
-      // A centred align left over from other drawing put the text off the box.
-      ctx.textAlign = 'left';
+      // Arrows in the markup (Arrow) colour, all from one knee beside the
+      // box; the box itself is a text box with its own look.
+      const g = calloutGeom(m)!;
+      if (g.knee) {
+        const E = P(g.knee.edge);
+        const K = P(g.knee.knee);
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.moveTo(E.x, E.y);
+        ctx.lineTo(K.x, K.y);
+        for (const t of g.tips) {
+          const T = P(t);
+          ctx.moveTo(K.x, K.y);
+          ctx.lineTo(T.x, T.y);
+        }
+        ctx.stroke();
+        const head = Math.max(9 * o.dpr, ctx.lineWidth * 4);
+        for (const t of g.tips) drawOpenArrow(ctx, K, P(t), head);
+      }
+      const st = resolveCalloutStyle(m.textStyle);
       // An empty comment stays empty (Cloud+ filled in later, update 12).
-      const lines = (m.text ?? m.annotation ?? '').split('\n');
-      lines.forEach((line, i) => {
-        ctx.fillText(line, bx + CALLOUT_PAD * k, by + (CALLOUT_PAD + i * CALLOUT_LINE_H + 2) * k);
-      });
+      const lay = layoutTextBox(m.text ?? m.annotation ?? '', g.box.w, st);
+      ctx.globalAlpha = 1;
+      ctx.textAlign = 'left';
+      drawTextBox(ctx, anchor.x, anchor.y, g.box.w, Math.max(g.box.h, lay.contentHeight), lay.lines, st, k, o.color);
       break;
     }
     case 'stamp': {

@@ -70,7 +70,8 @@ describe('hit-testing', () => {
   it('hits a stamp box and a callout leader', () => {
     expect(hitFSFTMBody({ x: 20, y: 10 }, { type: 'stamp', points: [{ x: 0, y: 0 }], width: 100, height: 40 }, 1)).toBe(true);
     const callout = { type: 'callout', points: [{ x: 0, y: 0 }, { x: 100, y: 100 }], width: 50, height: 20 };
-    expect(hitFSFTMBody({ x: 50, y: 50 }, callout, 2)).toBe(true);
+    // The arrow runs from the knee (82, 110) beside the box to the tip.
+    expect(hitFSFTMBody({ x: 41, y: 55 }, callout, 2)).toBe(true);
     expect(hitFSFTMBody({ x: 0, y: 80 }, callout, 2)).toBe(false);
   });
 
@@ -97,5 +98,24 @@ describe('misc', () => {
     expect(isFSFTMMarkupType('stamp')).toBe(true);
     expect(isFSFTMMarkupType('arc')).toBe(false);
     expect(isFSFTMMarkupType('area')).toBe(false);
+  });
+});
+
+describe('callout arrows', () => {
+  it('lists the first tip then added arrows', () => {
+    const a = { x: 0, y: 0 }; const box = { x: 50, y: 50 }; const b = { x: 5, y: 90 };
+    expect(calloutTips([a, box, b])).toEqual([a, b]);
+    expect(calloutTips([a])).toEqual([a]);
+  });
+  it('leaves the box from the side facing the tips, through a level knee', () => {
+    const k = calloutKnee([{ x: 0, y: 0 }, { x: 10, y: 100 }], { x: 100, y: 40, w: 60, h: 20 }, 18);
+    expect(k).toEqual({ edge: { x: 100, y: 50 }, knee: { x: 82, y: 50 } });
+    const r = calloutKnee([{ x: 300, y: 0 }], { x: 100, y: 40, w: 60, h: 20 }, 18);
+    expect(r?.edge).toEqual({ x: 160, y: 50 });
+    expect(r?.knee).toEqual({ x: 178, y: 50 });
+  });
+  it('keeps the knee short of a close tip and skips tips inside the box', () => {
+    expect(calloutKnee([{ x: 90, y: 50 }], { x: 100, y: 40, w: 60, h: 20 }, 18)?.knee).toEqual({ x: 95, y: 50 });
+    expect(calloutKnee([{ x: 120, y: 50 }], { x: 100, y: 40, w: 60, h: 20 }, 18)).toBeNull();
   });
 });

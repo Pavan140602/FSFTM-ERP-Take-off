@@ -360,7 +360,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         </Field>
       )}
       <Sep />
-      <Field label="Colour">
+      <Field label={type === 'count' || hl ? 'Colour' : 'Line Colour'}>
         {off ? (
           <input type="color" disabled value={value.color ?? defaults.color} readOnly className="h-6 w-7 rounded border border-border bg-transparent p-0 opacity-40" data-testid="props-color" />
         ) : (
@@ -421,7 +421,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         </Field>
       )}
       {stroke && (<>
-      <Field label="Line">
+      <Field label="Line Style">
         <select disabled={off} value={value.lineStyle ?? 'solid'} onChange={(e) => onPatch({ lineStyle: e.target.value as PropsBarValue['lineStyle'] })} className={sel} data-testid="props-linestyle">
           <option value="solid">━━ Solid</option>
           <option value="dashed">╍╍ Dashed</option>
@@ -435,7 +435,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           <LineEndingPicker label="End" value={value.lineEnd} onChange={(v) => onPatch({ lineEnd: v })} disabled={off} testId="props-line-end" />
         </span>
       )}
-      <Field label="Width">
+      <Field label="Line Width">
         <NumberCombo
           value={value.strokeWidth ?? 2}
           onChange={(v) => onPatch({ strokeWidth: v })}
@@ -452,7 +452,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
       </Field>
       </>)}
       {areal && !hl && (
-        <Field label="Fill">
+        <Field label="Fill Colour">
           {off ? (
             <input type="color" disabled value={value.fillColor ?? value.color ?? defaults.color} readOnly className="h-6 w-7 rounded border border-border bg-transparent p-0 opacity-40" data-testid="props-fill" />
           ) : (
@@ -526,14 +526,14 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
       )}
       {textCtl && (<>
       <Sep />
-      <Field label="Font">
+      <Field label="Label Font">
         <select disabled={off} value={value.labelFont ?? defaults.font} onChange={(e) => onPatch({ labelFont: e.target.value })} className={clsx(sel, 'w-24')} data-testid="props-font">
           {Array.from(new Set([...FONTS, value.labelFont ?? defaults.font])).map((f) => (
             <option key={f} value={f}>{f}</option>
           ))}
         </select>
       </Field>
-      <Field label="Size">
+      <Field label="Label Size">
         <NumberCombo
           value={Math.round((value.labelTextSize ?? defaults.size) * 2) / 2}
           onChange={(s) => onPatch({ labelTextSize: s, labelMaterialSize: s, labelDimSize: s })}

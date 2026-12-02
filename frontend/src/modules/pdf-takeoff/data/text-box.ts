@@ -309,21 +309,39 @@ const STYLE_KEY = 'takeoff.textBox.style.v2';
  *  The user then picks colour, border, fill... for it. */
 export const PLAIN_NEW_TEXT_STYLE: Partial<TextStyle> = { color: '#000000', border: '#000000', borderWidth: 1, borderStyle: 'solid', fill: null, opacity: 1, lineHeight: 1.25 };
 
-const PROJECT_TEXT_KEY = 'takeoff.textBox.default.v1.';
+/** A callout's box: like a text box; one with no look of its own (made
+ *  before callouts had one) keeps text and border in the markup colour. */
+export const CALLOUT_BASE_STYLE: TextStyle = {
+  ...DEFAULT_TEXT_STYLE,
+  font: 'Arial',
+  size: 12,
+  padding: 5,
+  border: undefined,
+  fill: null,
+  lineHeight: 1.25,
+};
 
-/** The text box look saved with Set as Default, for one project. */
-export function loadProjectTextDefault(project: string): Partial<TextStyle> {
+/** The full look of a callout box: its own settings over the callout base. */
+export function resolveCalloutStyle(own: Partial<TextStyle> | undefined): TextStyle {
+  return { ...CALLOUT_BASE_STYLE, ...(own ?? {}) };
+}
+
+const PROJECT_TEXT_KEY = 'takeoff.textBox.default.v1.';
+const PROJECT_CALLOUT_KEY = 'takeoff.callout.default.v1.';
+
+/** The text box (or callout) look saved with Set as Default, for one project. */
+export function loadProjectTextDefault(project: string, kind: 'text' | 'callout' = 'text'): Partial<TextStyle> {
   try {
-    const raw = localStorage.getItem(PROJECT_TEXT_KEY + project);
+    const raw = localStorage.getItem((kind === 'callout' ? PROJECT_CALLOUT_KEY : PROJECT_TEXT_KEY) + project);
     return (raw && cleanTextStyle(JSON.parse(raw))) || {};
   } catch {
     return {};
   }
 }
 
-export function saveProjectTextDefault(project: string, s: Partial<TextStyle>): void {
+export function saveProjectTextDefault(project: string, s: Partial<TextStyle>, kind: 'text' | 'callout' = 'text'): void {
   try {
-    localStorage.setItem(PROJECT_TEXT_KEY + project, JSON.stringify(s));
+    localStorage.setItem((kind === 'callout' ? PROJECT_CALLOUT_KEY : PROJECT_TEXT_KEY) + project, JSON.stringify(s));
   } catch {
     /* ignore */
   }

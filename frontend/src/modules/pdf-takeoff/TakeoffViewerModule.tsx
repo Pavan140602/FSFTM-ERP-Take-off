@@ -54,7 +54,7 @@
 // DDC-CWICR-OE-2026
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
-import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace, autoBoxSize, naturalWidth } from './data/text-box';
+import { type TextStyle, resolveTextStyle, resolveCalloutStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace, autoBoxSize, naturalWidth } from './data/text-box';
 import NumberCombo from './components/NumberCombo';
 import TextFormatBar from './components/TextFormatBar';
 import ColorPicklist from './components/ColorPicklist'; // OE-DELIVERY 2026-11-12-fsftm-ui
@@ -336,7 +336,9 @@ import {
   STAMP_PRESETS,
   arcLengthPx,
   buildStampText,
-  calloutBoxSize,
+  calloutBoxFor,
+  calloutGeom,
+  calloutTips,
   drawFSFTMMarkup,
   drawFSFTMPreview,
   isFSFTMMarkupType,
@@ -814,10 +816,10 @@ const TB_GROUP = 'inline-flex items-center gap-0.5 rounded-lg bg-surface-seconda
 
 /** Callout / Cloud+ comment box for ``text``: exactly its text with Auto
  *  size, else at least 80 x 22. The box stays on the same side of the tip. */
-function refitCallout<M extends { points: { x: number; y: number }[]; width?: number; height?: number }>(x: M, text: string, auto: boolean): M {
-  const sz = calloutBoxSize(text || ' ');
-  const w = auto ? sz.width : Math.max(sz.width, 80);
-  const h = auto ? sz.height : Math.max(sz.height, 22);
+function refitCallout<M extends { points: { x: number; y: number }[]; width?: number; height?: number; textStyle?: Partial<TextStyle> }>(x: M, text: string, auto: boolean): M {
+  const sz = calloutBoxFor(text, resolveCalloutStyle(x.textStyle), auto);
+  const w = sz.width;
+  const h = sz.height;
   const box = x.points[1];
   if (!box) return { ...x, width: w, height: h };
   const right = box.x + (x.width ?? 0) <= (x.points[0]?.x ?? 0) + 0.5;
@@ -5130,6 +5132,8 @@ export default function TakeoffViewerModule({
    *  the height a dragged-out box keeps, and the drag that draws a box. */
   const [textInputStyle, setTextInputStyle] = useState<Partial<TextStyle> | undefined>(undefined);
   const [toolTextStyle, setToolTextStyle] = useState<Partial<TextStyle>>({});
+  /** The box look new callouts start with (Callout tool bar, Set as Default). */
+  const [toolCalloutStyle, setToolCalloutStyle] = useState<Partial<TextStyle>>({});
   /** Walls shown: one role (Shear Wall ...) or every wall (OE-DELIVERY 2026-11-08-stud-walls). */
   const [autoRoleFilter, setAutoRoleFilter] = useState<string | null>(null);
   const [textInputMinH, setTextInputMinH] = useState(0);
@@ -5241,6 +5245,50 @@ export default function TakeoffViewerModule({
     window.addEventListener('keydown', esc);
     return () => window.removeEventListener('keydown', esc);
   }, [addPointsFor]);
+  /** Add Arrow: each click adds an arrow to this callout (id), until Esc /
+   *  right-click / the button again. */
+  const [addArrowFor, setAddArrowFor] = useState<string | null>(null);
+  const addArrowRef = useRef<string | null>(null);
+  addArrowRef.current = addArrowFor;
+  /** Where the next arrow would point (preview). */
+  const [arrowCursor, setArrowCursor] = useState<Point | null>(null);
+  useEffect(() => {
+    if (!addArrowFor) { setArrowCursor(null); return; }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setAddArrowFor(null); };
+    window.addEventListener('keydown', esc);
+    return () => window.removeEventListener('keydown', esc);
+  }, [addArrowFor]);
+  useEffect(() => {
+    // Picking another markup (or none) ends Add Arrow.
+    if (addArrowFor && selectedMeasurementId !== addArrowFor) setAddArrowFor(null);
+  }, [selectedMeasurementId, addArrowFor]);
+  const startAddArrow = (id: string) => {
+    if (activeToolRef.current !== 'select') selectTool('select');
+    setSelectedMeasurementId(id);
+    setAddArrowFor(id);
+    addToast({ type: 'info', title: 'Add arrows', message: 'Click each point the callout should point at. Esc or right-click when done.' });
+  };
+  /** Add an arrow to the callout at ``p`` (Add Arrow click). */
+  const addCalloutArrow = (id: string, p: Point) => {
+    setMeasurements((prev) => prev.map((x) => {
+      if (x.id !== id || x.type !== 'callout' || x.locked || x.flattened || x.points.length < 2) return x;
+      const next = { ...x, points: [...x.points, { x: p.x, y: p.y }] };
+      pushUndo({ kind: 'edit_geometry', measurementId: x.id, previousMeasurement: { ...x, points: [...x.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+      return next;
+    }));
+  };
+  const addCalloutArrowRef = useRef(addCalloutArrow);
+  addCalloutArrowRef.current = addCalloutArrow;
+  /** Remove one arrow (point index ``pi``: 0 or 2+) from a callout; the last arrow stays. */
+  const removeCalloutArrow = (id: string, pi: number) => {
+    setMeasurements((prev) => prev.map((x) => {
+      if (x.id !== id || x.type !== 'callout' || x.locked || x.flattened || calloutTips(x.points).length < 2) return x;
+      const pts = pi === 0 ? [x.points[2]!, x.points[1]!, ...x.points.slice(3)] : x.points.filter((_, i) => i !== pi);
+      const next = { ...x, points: pts };
+      pushUndo({ kind: 'edit_geometry', measurementId: x.id, previousMeasurement: { ...x, points: [...x.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+      return next;
+    }));
+  };
   /** Whether the area popup should be visible. */
   const showAreaPopup = !areaPopupDismissed && (activeTool === 'area' || activeTool === 'volume' || (() => {
     const m = measurements.find((x) => x.id === selectedMeasurementId);
@@ -6708,6 +6756,7 @@ export default function TakeoffViewerModule({
   useEffect(() => {
     setToolStyles(loadProjectToolDefaults(toolProjectKey));
     setToolTextStyle(loadProjectTextDefault(toolProjectKey));
+    setToolCalloutStyle(loadProjectTextDefault(toolProjectKey, 'callout'));
   }, [toolProjectKey]);
   const activeProjectName = useProjectContextStore((s) => s.activeProjectName);
 
@@ -9911,6 +9960,11 @@ export default function TakeoffViewerModule({
       if (markupTextPrompt?.kind === 'callout' && markupTextPrompt.points.length >= 2) {
         drawLeader(ctx, markupTextPrompt.points[1]!, markupTextPrompt.points[0]!, k, dpr, col);
       }
+      if (addArrowFor && arrowCursor) {
+        const am = measurements.find((x) => x.id === addArrowFor);
+        const g = am ? calloutGeom(am) : null;
+        if (am && g) drawLeader(ctx, g.knee?.knee ?? { x: g.box.x, y: g.box.y + g.box.h / 2 }, arrowCursor, k, dpr, am.color || col);
+      }
     }
 
     // Live tracing (update 9): the shape follows the mouse as in FSFTM.
@@ -10262,7 +10316,20 @@ export default function TakeoffViewerModule({
           ctx.beginPath();
           const isClosed = selected.type === 'area' || selected.type === 'volume' || selected.type === 'cloud';
           const isRect = selected.type === 'rectangle' || selected.type === 'highlight';
-          if (isRect && pts.length === 2) {
+          if (selected.type === 'callout') {
+            // A callout: one dashed frame round its box and all its arrows
+            // (its points are separate arrows, not one line).
+            const bw = selected.width ?? 0;
+            const bh = selected.height ?? 0;
+            const bxA = pts[1]!;
+            const xs = [bxA.x, bxA.x + bw, ...pts.filter((_, i) => i !== 1).map((q) => q.x)];
+            const ys = [bxA.y, bxA.y + bh, ...pts.filter((_, i) => i !== 1).map((q) => q.y)];
+            const pad = 6 / (zoom || 1);
+            const x0 = Math.min(...xs) - pad;
+            const y0 = Math.min(...ys) - pad;
+            ctx.lineWidth = 1 * dpr;
+            ctx.strokeRect(x0 * dpr * zoom, y0 * dpr * zoom, (Math.max(...xs) + pad - x0) * dpr * zoom, (Math.max(...ys) + pad - y0) * dpr * zoom);
+          } else if (isRect && pts.length === 2) {
             const a = pts[0]!;
             const b = pts[1]!;
             ctx.strokeRect(
@@ -10655,7 +10722,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked]);
+  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -10940,9 +11007,13 @@ export default function TakeoffViewerModule({
     }
     if (!anchor) return;
     // Auto size (tool setting): the box fits the text exactly.
-    const autoBox = !!toolStylesRef.current[sketchCtxRef.current.activeTool]?.autoSize;
-    const box0 = calloutBoxSize(text || ' ');
-    const box = autoBox ? box0 : { width: Math.max(box0.width, 80), height: Math.max(box0.height, 22) };
+    const autoBox = !!toolStylesRef.current[sketchCtxRef.current.activeTool]?.autoSize || (!prompt.groupWith && !!toolCalloutStyle.autoSize);
+    // A Callout starts plain (black text, thin black border, no fill) or with
+    // the look set as default; a Cloud+ comment follows the cloud's colour.
+    const cst: Partial<TextStyle> = prompt.groupWith
+      ? (autoBox ? { autoSize: true } : {})
+      : { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle, ...(autoBox ? { autoSize: true } : {}) };
+    const box = calloutBoxFor(text, resolveCalloutStyle(cst), autoBox);
     // Grow the box away from the tip so the leader never runs under it.
     const boxAnchor: Point = { x: anchor.x < tip.x ? anchor.x - box.width : anchor.x, y: anchor.y - box.height / 2 };
     const newMeasurement: Measurement = {
@@ -10955,7 +11026,7 @@ export default function TakeoffViewerModule({
       annotation: (text.split('\n')[0] ?? '').slice(0, 120) || nextAnnotation('callout'),
       ...toolFieldSpread(),
       text,
-      ...(autoBox ? { textStyle: { autoSize: true } } : {}),
+      ...(Object.keys(cst).length > 0 ? { textStyle: cst } : {}),
       page: currentPage,
       group: activeGroup,
       color: annotationColor,
@@ -10970,7 +11041,7 @@ export default function TakeoffViewerModule({
       ...prev.map((x) => (gid && x.id === prompt.groupWith ? { ...x, markupGroupId: gid, text } : x)),
       newMeasurement,
     ]);
-  }, [markupTextPrompt, placeStamp, annotationColor, currentPage, activeGroup, pushUndo]);
+  }, [markupTextPrompt, placeStamp, annotationColor, currentPage, activeGroup, pushUndo, toolCalloutStyle]);
 
   finishPenStrokeRef.current = () => {
     const stroke = penStrokeRef.current;
@@ -11169,6 +11240,12 @@ export default function TakeoffViewerModule({
   const handleCanvasClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (textSelArmedRef.current) return; // the Text Select tool owns the clicks
+      // Add Arrow: this click adds an arrow to the callout.
+      if (addArrowRef.current) {
+        const ap = pointerToPdfRef.current?.(e) ?? lastPointerPdfRef.current;
+        if (ap) addCalloutArrowRef.current(addArrowRef.current, ap);
+        return;
+      }
       // Multiply with live tracking: this click places the copies.
       if (multiplyTrackRef.current) {
         multiplyConfirmRef.current();
@@ -12415,6 +12492,12 @@ export default function TakeoffViewerModule({
         zoomToRef.current((zoomRef.current || 1) / ZOOM_TOOL_STEP, { x: e.clientX, y: e.clientY });
         return;
       }
+      // Right-click ends Add Arrow.
+      if (addArrowRef.current) {
+        e.preventDefault();
+        setAddArrowFor(null);
+        return;
+      }
       if (activeTool === 'polyline' && activePoints.length >= 2) {
         e.preventDefault();
         handleCanvasDblClick(); // Reuse the double-click finish logic
@@ -13160,6 +13243,11 @@ export default function TakeoffViewerModule({
    *  design. */
   const handleCanvasMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
+      // Add Arrow: the press must not select or move anything (the click adds).
+      if (e.button === 0 && addArrowRef.current) {
+        e.preventDefault();
+        return;
+      }
       // A press on the drawing takes the keyboard out of a field (page
       // number, units ...) so Ctrl+C / Ctrl+V and tool keys reach the
       // drawing (update 19). Text editors keep their own commit-on-press.
@@ -13690,6 +13778,7 @@ export default function TakeoffViewerModule({
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       modsRef.current = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey };
       lastPointerPdfRef.current = pointerToPdfRef.current?.(e) ?? null;
+      if (addArrowRef.current) setArrowCursor(lastPointerPdfRef.current);
       if (multiplyTrackRef.current && lastPointerPdfRef.current) trackMultiplyRef.current(lastPointerPdfRef.current);
       if (textSelArmedRef.current && textSelStartRef.current && (e.buttons & 1)) {
         const tp = pointerToPdf(e);
@@ -20999,7 +21088,22 @@ export default function TakeoffViewerModule({
   const selTextBoxes = measurements.filter(
     (m) => m.type === 'text' && m.page === currentPage && (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)) && (m.width ?? 0) > 0,
   );
-  const textBarActive = showTextInput || selTextBoxes.length > 0 || activeTool === 'text';
+  /** Callouts get the same bar (with their Arrow settings) at the top. */
+  const selCallouts = measurements.filter(
+    (m) => m.type === 'callout' && m.page === currentPage && (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)),
+  );
+  const calloutSelOnly = selCallouts.length > 0 && propsSelected.every((x) => x.type === 'callout');
+  const textBarActive = showTextInput || selTextBoxes.length > 0 || activeTool === 'text' || calloutSelOnly || activeTool === 'callout';
+  /** Keep a callout look (box + arrows) as this project's default for new callouts. */
+  const setCalloutDefault = (st: Partial<TextStyle>, arrowLook?: { color?: string; strokeWidth?: number }) => {
+    const keep = { ...st };
+    setToolCalloutStyle(keep);
+    saveProjectTextDefault(toolProjectKey, keep, 'callout');
+    const nextStyles = arrowLook ? patchToolStyle(toolStyles, 'callout', arrowLook) : toolStyles;
+    if (arrowLook) setToolStyles(nextStyles);
+    saveProjectToolDefaults(toolProjectKey, nextStyles);
+    addToast({ type: 'success', title: 'Set as default', message: 'New callouts in this project start with this look.' });
+  };
   /** Keep a text box look as this project's default for new boxes. */
   const setTextDefault = (st: Partial<TextStyle>) => {
     const keep = { ...st };
@@ -21043,6 +21147,67 @@ export default function TakeoffViewerModule({
                 return next;
               }),
             );
+          }}
+        />
+      );
+    }
+    if (calloutSelOnly) {
+      const first = selCallouts[0]!;
+      const ids = new Set(selCallouts.map((x) => x.id));
+      return (
+        <TextFormatBar
+          style={resolveCalloutStyle(first.textStyle)}
+          markupColour={first.color || annotationColor}
+          caption={selCallouts.length > 1 ? `${selCallouts.length} callouts:` : 'Callout:'}
+          noun="callouts"
+          arrow={{
+            colour: first.color || annotationColor,
+            width: first.strokeWidth ?? 2,
+            onColour: (c) => applyPropsPatch({ color: c }),
+            onWidth: (w) => applyPropsPatch({ strokeWidth: w }),
+          }}
+          onAddArrow={selCallouts.length === 1 && !first.locked && !first.flattened ? () => (addArrowFor ? setAddArrowFor(null) : startAddArrow(first.id)) : undefined}
+          addingArrow={addArrowFor === first.id}
+          onSetDefault={() => setCalloutDefault(first.textStyle ?? {}, { color: first.color || annotationColor, strokeWidth: first.strokeWidth ?? 2 })}
+          onChange={(patch) => {
+            setMeasurements((prev) =>
+              prev.map((m) => {
+                if (!ids.has(m.id) || m.locked || m.flattened) return m;
+                const own = { ...(m.textStyle ?? {}), ...patch };
+                const next = refitCallout({ ...m, textStyle: own }, m.text ?? '', !!own.autoSize);
+                pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+                return next;
+              }),
+            );
+          }}
+        />
+      );
+    }
+    if (activeTool === 'callout') {
+      const tcs = { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle };
+      return (
+        <TextFormatBar
+          style={resolveCalloutStyle(tcs)}
+          markupColour={annotationColor}
+          caption="New callouts:"
+          noun="callouts"
+          arrow={{
+            colour: annotationColor,
+            width: toolStyles.callout?.strokeWidth ?? 2,
+            onColour: (c) => applyPropsPatch({ color: c }),
+            onWidth: (w) => applyPropsPatch({ strokeWidth: w }),
+          }}
+          onChange={(patch) => setToolCalloutStyle((s0) => ({ ...s0, ...patch }))}
+          onSetDefault={() => setCalloutDefault(tcs)}
+          onResetDefault={() => {
+            setToolCalloutStyle({});
+            saveProjectTextDefault(toolProjectKey, {}, 'callout');
+            const nextStyles = { ...toolStyles };
+            delete nextStyles.callout;
+            setToolStyles(nextStyles);
+            saveProjectToolDefaults(toolProjectKey, nextStyles);
+            setAnnotationColor(DEFAULT_ANNOTATION_COLORS.callout);
+            addToast({ type: 'info', title: 'Default reset', message: 'New callouts start plain again (black text and arrows, thin border, no fill).' });
           }}
         />
       );
@@ -25441,6 +25606,11 @@ export default function TakeoffViewerModule({
                 {markupTextPrompt?.kind === 'callout' && markupTextPrompt.points.length >= 2 && (() => {
                   const [tip, anchor] = markupTextPrompt.points as [Point, Point];
                   const left = anchor.x < tip.x;
+                  const em = markupTextPrompt.editId ? measurements.find((x) => x.id === markupTextPrompt.editId) : undefined;
+                  const est = resolveCalloutStyle(em ? em.textStyle : markupTextPrompt.groupWith ? {} : { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle });
+                  const emc = em?.color || annotationColor || '#000000';
+                  const etc = est.color || emc;
+                  const ebc = est.border === undefined ? etc : est.border;
                   return (
                     <div
                       className="absolute z-20"
@@ -25479,8 +25649,22 @@ export default function TakeoffViewerModule({
                           }
                         }}
                         onBlur={() => confirmMarkupText()}
-                        className="block w-44 resize-none overflow-hidden border bg-white px-1.5 py-1 text-[12px] leading-4 outline-none"
-                        style={{ borderColor: annotationColor || '#EF4444', color: annotationColor || '#EF4444' }}
+                        className="block resize-none overflow-hidden border px-1.5 py-1"
+                        style={{
+                          width: `${Math.max(176, (em?.width ?? 0) * zoom)}px`,
+                          borderColor: ebc ?? 'rgba(100,116,139,0.6)',
+                          color: etc,
+                          background: est.fill ?? '#ffffff',
+                          fontFamily: fontCss(est, Math.max(8, est.size * zoom)).replace(/^.*?px /, ''),
+                          fontSize: `${Math.max(8, est.size * zoom)}px`,
+                          fontWeight: est.bold ? 700 : 400,
+                          fontStyle: est.italic ? 'italic' : 'normal',
+                          textAlign: est.align,
+                          lineHeight: est.lineHeight,
+                          outline: 'none',
+                          borderRadius: 0,
+                          boxShadow: 'none',
+                        }}
                       />
                     </div>
                   );
@@ -25914,7 +26098,7 @@ export default function TakeoffViewerModule({
                     {activeTool === 'polygon' && t('takeoff_viewer.hint_polygon', { defaultValue: 'Click vertices; double-click or right-click to close.' })}
                     {activeTool === 'ellipse' && t('takeoff_viewer.hint_ellipse', { defaultValue: 'Click two opposite corners of the ellipse box.' })}
                     {activeTool === 'pen' && t('takeoff_viewer.hint_pen', { defaultValue: 'Hold and drag to draw freehand.' })}
-                    {activeTool === 'callout' && t('takeoff_viewer.hint_callout', { defaultValue: 'Click the point to call out, then where the text goes.' })}
+                    {activeTool === 'callout' && t('takeoff_viewer.hint_callout', { defaultValue: 'Click the point to call out, then where the text goes. More arrows: right-click the callout > Add Arrow.' })}
                     {activeTool === 'stamp' && t('takeoff_viewer.hint_stamp', { defaultValue: 'Pick a stamp, then click to place it.' })}
                     {activeTool === 'arc' && t('takeoff_viewer.hint_arc', { defaultValue: 'Click arc start, a point on the arc, then the end.' })}
                     {activeTool === 'text' && 'Drag to draw a text box (or click for a default box). Enter: new line · Ctrl+Enter, Esc or click outside: done.'}
@@ -29092,20 +29276,6 @@ export default function TakeoffViewerModule({
                       <Copy size={13} className="opacity-0" /><span className="flex-1">Go to markup</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className={item}
-                    role="menuitem"
-                    data-testid="context-properties"
-                    onClick={() => {
-                      setRightPanelWidth((w) => (w !== 0 ? w : lastOpenRightWidthRef.current > 0 ? lastOpenRightWidthRef.current : RIGHT_PANEL_DEFAULT));
-                      setShowSidebar(true);
-                      setSidebarTab('properties');
-                      close();
-                    }}
-                  >
-                    <Copy size={13} className="opacity-0" /><span className="flex-1">Properties</span>
-                  </button>
                   <button type="button" className={item} role="menuitem" data-testid="context-status" onClick={() => setContextSub((v) => (v === 'status' ? null : 'status'))}>
                     <Copy size={13} className="opacity-0" /><span className="flex-1">Set Status</span><span className="text-content-tertiary">{contextSub === 'status' ? '▾' : '▸'}</span>
                   </button>
@@ -29476,6 +29646,34 @@ export default function TakeoffViewerModule({
                       </button>
                     </>
                   )}
+                  {cmM.type === 'callout' && !cmM.locked && !cmM.flattened && cmM.points.length >= 2 && (
+                    <>
+                      <button type="button" className={cmItem} role="menuitem" data-testid="context-add-arrow" onClick={() => { startAddArrow(cmM.id); setContextMenu(null); }}>
+                        <Plus size={13} /><span className="flex-1">Add Arrow</span>
+                      </button>
+                      {(() => {
+                        // The arrow under the right-click (its tip or its line).
+                        if (!at || calloutTips(cmM.points).length < 2) return null;
+                        const g = calloutGeom(cmM);
+                        if (!g) return null;
+                        const from = g.knee?.knee ?? { x: g.box.x, y: g.box.y + g.box.h / 2 };
+                        const seg = (a: Point, b: Point) => {
+                          const dx = b.x - a.x; const dy = b.y - a.y; const l2 = dx * dx + dy * dy;
+                          const tt = l2 ? Math.max(0, Math.min(1, ((at.x - a.x) * dx + (at.y - a.y) * dy) / l2)) : 0;
+                          return Math.hypot(at.x - (a.x + tt * dx), at.y - (a.y + tt * dy));
+                        };
+                        const idx = [0, ...cmM.points.map((_, i) => i).slice(2)];
+                        let best = -1; let bestD = 14 / (zoom || 1);
+                        for (const i of idx) { const d = seg(from, cmM.points[i]!); if (d <= bestD) { bestD = d; best = i; } }
+                        if (best < 0) return null;
+                        return (
+                          <button type="button" className={cmItem} role="menuitem" data-testid="context-remove-arrow" onClick={() => { removeCalloutArrow(cmM.id, best); setContextMenu(null); }}>
+                            <X size={13} /><span className="flex-1">Remove This Arrow</span>
+                          </button>
+                        );
+                      })()}
+                    </>
+                  )}
                   {isCount && (
                     <>
                       <button type="button" className={cmItem} role="menuitem" data-testid="context-resume-count" onClick={() => { resumeCount(cmM.id); setContextMenu(null); }}>
@@ -29841,6 +30039,23 @@ export default function TakeoffViewerModule({
               <Trash2 size={13} />
               <span className="flex-1">{t('takeoff_viewer.delete_measurement', { defaultValue: 'Delete measurement' })}</span>
               <span className="text-content-tertiary tabular-nums">Del</span>
+            </button>
+            {/* Properties: last in the menu; opens the Properties panel to edit it. */}
+            <div className="my-1 border-t border-border" />
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs font-semibold text-content-primary hover:bg-surface-secondary transition-colors"
+              role="menuitem"
+              data-testid="context-properties"
+              onClick={() => {
+                setSelectedMeasurementId(contextMenu.measurementId);
+                setRightPanelWidth((w) => (w !== 0 ? w : lastOpenRightWidthRef.current > 0 ? lastOpenRightWidthRef.current : RIGHT_PANEL_DEFAULT));
+                setShowSidebar(true);
+                setSidebarTab('properties');
+                setContextMenu(null);
+              }}
+            >
+              <Settings2 size={13} /><span className="flex-1">Properties</span>
             </button>
           </div>
         </div>

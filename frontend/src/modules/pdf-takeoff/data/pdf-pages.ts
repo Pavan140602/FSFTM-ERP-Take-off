@@ -10,6 +10,8 @@
  * page change: `pageMap` says where each original page went.
  */
 import { countShapeParts, isLineShape, countRadius } from './count-shapes';
+import { calloutGeom } from './fsftm-markups';
+import { resolveCalloutStyle, layoutTextBox } from './text-box';
 import {
   PDFArray,
   PDFDict,
@@ -552,6 +554,64 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     } else if (m.type === 'pen' && pts.length >= 2) {
       const rect = bbox(pts, pad);
       put({ ...common, Subtype: 'Ink', Rect: rect, InkList: [pts.flatMap((q) => [q.x, q.y])], AP: { N: apRef(doc, rect, `${strokeHead}${pathOps(pts, false)}\nS`, { CA }) } });
+    } else if (m.type === 'callout' && m.points.length >= 2) {
+      // Callout: the box in its own look (text / fill / border) and every
+      // arrow from the knee beside it, as on screen.
+      const st = resolveCalloutStyle(m.textStyle);
+      const av = m.points[1]!;
+      const wPt = Math.max(20, Number(m.width ?? 80));
+      const hPt = Math.max(10, Number(m.height ?? 22));
+      const V = (dx: number, dy: number) => toPdf({ x: av.x + dx, y: av.y + dy });
+      const box = [V(0, 0), V(wPt, 0), V(wPt, hPt), V(0, hPt)];
+      const corners = [...box];
+      const TC = rgb(st.color || color);
+      const BC = st.border === undefined ? TC : st.border ? rgb(st.border) : null;
+      let ops = '';
+      if (st.fill) ops += `q /GSF gs ${rgb(st.fill).map(n2).join(' ')} rg ${pathOps(box, true)} f Q\n`;
+      if (BC && st.borderWidth > 0) ops += `${BC.map(n2).join(' ')} RG ${n2(st.borderWidth)} w ${pathOps(box, true)} S\n`;
+      const g = calloutGeom({ points: m.points, width: wPt, height: hPt, textStyle: m.textStyle });
+      let cl: number[] | null = null;
+      if (g?.knee) {
+        const E = toPdf(g.knee.edge);
+        const K = toPdf(g.knee.knee);
+        ops += `${strokeHead}${n2(E.x)} ${n2(E.y)} m ${n2(K.x)} ${n2(K.y)} l S\n`;
+        const hl = Math.max(7, w * 4);
+        for (const tv of g.tips) {
+          const tip = toPdf(tv);
+          const ang = Math.atan2(tip.y - K.y, tip.x - K.x);
+          const p1 = { x: tip.x - hl * Math.cos(ang - 0.45), y: tip.y - hl * Math.sin(ang - 0.45) };
+          const p2 = { x: tip.x - hl * Math.cos(ang + 0.45), y: tip.y - hl * Math.sin(ang + 0.45) };
+          ops += `${n2(K.x)} ${n2(K.y)} m ${n2(tip.x)} ${n2(tip.y)} l S\n${pathOps([p1, tip, p2], false)}\nS\n`;
+          corners.push(tip);
+          if (!cl) cl = [tip.x, tip.y, K.x, K.y, E.x, E.y];
+        }
+        corners.push(K);
+      }
+      const fk = st.bold && st.italic ? 'boldItalic' : st.bold ? 'bold' : st.italic ? 'italic' : 'regular';
+      const font = fonts[fk];
+      const txt = String(m.text ?? text ?? '');
+      const lay = layoutTextBox(txt, wPt, st, (s) => font.widthOfTextAtSize(clean(s), st.size));
+      const lh = st.size * st.lineHeight;
+      const inner = wPt - 2 * st.padding - st.borderWidth;
+      const left = st.padding + st.borderWidth / 2;
+      lay.lines.forEach((ln, li) => {
+        const t = clean(ln);
+        if (!t) return;
+        const tw = font.widthOfTextAtSize(t, st.size);
+        const lx = st.align === 'center' ? left + (inner - tw) / 2 : st.align === 'right' ? left + inner - tw : left;
+        const by = st.padding + st.borderWidth / 2 + li * lh + (lh - st.size) / 2 + st.size * 0.8;
+        ops += `${textRun(t, font, FONT_KEYS[fk], st.size, TC, V(lx, by), ux, upv)}\n`;
+      });
+      const rect = rectOf(corners, 10);
+      put({
+        ...common,
+        Subtype: 'FreeText',
+        Rect: rect,
+        DA: PDFString.of(`/Helv ${n2(st.size)} Tf ${TC.map(n2).join(' ')} rg`),
+        Contents: PDFHexString.fromText(txt),
+        ...(cl ? { CL: cl, IT: 'FreeTextCallout', LE: 'OpenArrow' } : {}),
+        AP: { N: apRef(doc, rect, ops, { CA, fonts, fillCA: st.fill ? st.fillAlpha : 1 }) },
+      });
     } else if ((m.type === 'text' || m.type === 'callout' || m.type === 'stamp') && pts.length >= 1) {
       // The box is laid out in the DISPLAYED orientation (viewport space) and
       // mapped corner by corner, so it reads upright on rotated sheets too.

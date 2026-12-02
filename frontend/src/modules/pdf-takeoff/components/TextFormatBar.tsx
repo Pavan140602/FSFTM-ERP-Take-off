@@ -27,9 +27,20 @@ export interface TextFormatBarProps {
   onSetDefault?: () => void;
   /** Back to the plain look for new text boxes. */
   onResetDefault?: () => void;
+  /** Callouts: the arrows' colour and width (the box has its own Text /
+   *  Fill / Border colours). */
+  arrow?: { colour: string; width: number; onColour: (c: string) => void; onWidth: (w: number) => void };
+  /** Callouts: start adding arrows to the selected callout. */
+  onAddArrow?: () => void;
+  /** Add Arrow is on (clicks add arrows). */
+  addingArrow?: boolean;
+  /** Who Set as Default / Reset speak about (default "text boxes"). */
+  noun?: string;
 }
 
 const keep = (e: React.MouseEvent) => e.preventDefault();
+/** Every control has a name in front of it, so it is clear what it changes. */
+const NAME = 'select-none text-[11px] font-semibold text-content-secondary';
 const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 
 function Toggle({ on, title, onClick, children, testId }: { on: boolean; title: string; onClick: () => void; children: React.ReactNode; testId: string }) {
@@ -81,7 +92,7 @@ export function NativeSwatch({ value, title, onPick, testId, none }: { value: st
   );
 }
 
-export default function TextFormatBar({ style, markupColour, onChange, caption, onSetDefault, onResetDefault }: TextFormatBarProps) {
+export default function TextFormatBar({ style, markupColour, onChange, caption, onSetDefault, onResetDefault, arrow, onAddArrow, addingArrow, noun = 'text boxes' }: TextFormatBarProps) {
   const textColour = style.color || markupColour;
   const border = style.border === undefined ? textColour : style.border;
   const sep = <span className="mx-0.5 h-5 w-px bg-border" />;
@@ -93,7 +104,29 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      {caption && <span className="pr-1 font-semibold text-content-secondary">{caption}</span>}
+      {caption && <span className="pr-1 font-bold text-content-primary">{caption}</span>}
+      {arrow && (
+        <>
+          <span className={NAME}>Arrow</span>
+          <Swatch value={arrow.colour} title="Arrow colour (the arrows and their lines)" onPick={(v) => v && arrow.onColour(v)} testId="callout-arrow-colour" />
+          <NumberCombo value={arrow.width} onChange={arrow.onWidth} presets={[0.5, 1, 1.5, 2, 3, 4, 6]} unit="px" min={0.25} max={20} step={0.5} sliderMax={10} title="Arrow line width" testId="callout-arrow-width" inputClass="w-9" />
+          {onAddArrow && (
+            <button
+              type="button"
+              onMouseDown={keep}
+              onClick={onAddArrow}
+              aria-pressed={!!addingArrow}
+              className={addingArrow ? 'h-6 rounded border border-oe-blue bg-oe-blue px-2 font-semibold text-white' : 'h-6 rounded border border-border bg-surface-primary px-2 font-semibold hover:bg-surface-secondary'}
+              title="Add more arrows to this callout: click each point to point at; Esc or right-click when done"
+              data-testid="callout-add-arrow"
+            >
+              {addingArrow ? 'Adding arrows… (Esc)' : '+ Add Arrow'}
+            </button>
+          )}
+          {sep}
+        </>
+      )}
+      <span className={NAME}>Font</span>
       <select
         value={TEXT_FONTS.includes(style.font as (typeof TEXT_FONTS)[number]) ? style.font : 'Arial'}
         onChange={(e) => onChange({ font: e.target.value })}
@@ -108,6 +141,7 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
           </option>
         ))}
       </select>
+      <span className={NAME}>Size</span>
       <NumberCombo value={style.size} onChange={(v) => onChange({ size: v })} presets={TEXT_SIZES} unit="pt" min={2} max={400} step={1} sliderMax={72} title="Font size" testId="text-size" />
       {sep}
       <Toggle on={style.bold} title="Bold (Ctrl+B)" onClick={() => onChange({ bold: !style.bold })} testId="text-bold">
@@ -129,14 +163,14 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
         </Toggle>
       ))}
       {sep}
-      <span className="text-content-tertiary">Text</span>
+      <span className={NAME}>Text</span>
       <Swatch value={textColour} title="Text colour" onPick={(v) => onChange({ color: v ?? undefined })} testId="text-colour" />
-      <span className="text-content-tertiary">Fill</span>
+      <span className={NAME}>Fill</span>
       <Swatch value={style.fill} title="Fill" onPick={(v) => onChange({ fill: v })} testId="text-fill" none />
       {style.fill && (
         <NumberCombo value={Math.round(style.fillAlpha * 100)} onChange={(v) => onChange({ fillAlpha: v / 100 })} presets={PCTS} unit="%" min={0} max={100} step={5} title="Fill opacity" testId="text-fill-alpha" inputClass="w-9" />
       )}
-      <span className="text-content-tertiary">Border</span>
+      <span className={NAME}>Border</span>
       <Swatch value={border} title="Border" onPick={(v) => onChange({ border: v })} testId="text-border" none />
       {border && (
         <>
@@ -174,12 +208,12 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       </button>
       {(onSetDefault || onResetDefault) && sep}
       {onSetDefault && (
-        <button type="button" onMouseDown={keep} onClick={onSetDefault} className="h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary" title="New text boxes in this project start with this look" data-testid="text-set-default">
+        <button type="button" onMouseDown={keep} onClick={onSetDefault} className="h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary" title={`New ${noun} in this project start with this look`} data-testid="text-set-default">
           Set as Default
         </button>
       )}
       {onResetDefault && (
-        <button type="button" onMouseDown={keep} onClick={onResetDefault} className="h-6 rounded px-1.5 text-content-tertiary hover:bg-surface-secondary hover:text-content-primary" title="New text boxes start plain again (black text, thin border, no fill)" data-testid="text-reset-default">
+        <button type="button" onMouseDown={keep} onClick={onResetDefault} className="h-6 rounded px-1.5 text-content-tertiary hover:bg-surface-secondary hover:text-content-primary" title={`New ${noun} start plain again (black text, thin border, no fill)`} data-testid="text-reset-default">
           Reset
         </button>
       )}
