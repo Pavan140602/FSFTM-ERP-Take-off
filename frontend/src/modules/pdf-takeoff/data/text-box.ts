@@ -335,3 +335,50 @@ export function saveToolTextStyle(s: Partial<TextStyle>): void {
     /* ignore */
   }
 }
+
+
+/* ── Text tidy (extra spaces) ──────────────────────────────────────────── */
+
+/** Clean typed text when the user finishes: one space between words, no
+ *  spaces at line ends or before , ; : ! ? or a closing full stop, at most one
+ *  empty line in a row, no empty lines at the start or end. Line breaks the
+ *  user typed are kept. */
+export function tidyText(raw: string): string {
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) =>
+      line
+        .replace(/[ \t\u00A0]+/g, ' ')
+        .replace(/ +([,;:!?]|\.(?=\s|$))/g, '$1')
+        .trim(),
+    )
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .replace(/^\n+|\n+$/g, '');
+}
+
+/** A one-line name (Subject, Label ...): tidied and on one line. */
+export function tidyName(raw: string): string {
+  return tidyText(raw.replace(/[\r\n]+/g, ' '));
+}
+
+/** Key handler: a space typed next to another space (or at the very start)
+ *  is ignored, so extra spaces never get in while typing. */
+export function blockExtraSpace(e: {
+  key: string;
+  ctrlKey: boolean;
+  metaKey: boolean;
+  altKey: boolean;
+  currentTarget: { value: string; selectionStart: number | null; selectionEnd: number | null };
+  preventDefault: () => void;
+}): void {
+  if (e.key !== ' ' || e.ctrlKey || e.metaKey || e.altKey) return;
+  const el = e.currentTarget;
+  const a = el.selectionStart ?? 0;
+  const b = el.selectionEnd ?? a;
+  if (a !== b) return; // typing over a selection replaces it
+  const before = a === 0 ? '\n' : el.value[a - 1]!;
+  const after = el.value[b] ?? '';
+  if (before === ' ' || before === '\n' || after === ' ') e.preventDefault();
+}

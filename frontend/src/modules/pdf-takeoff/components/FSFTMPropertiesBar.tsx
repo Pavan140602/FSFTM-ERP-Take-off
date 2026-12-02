@@ -9,6 +9,7 @@
 import type { ComponentType } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import ColorPicklist from './ColorPicklist';
+import { tidyName, blockExtraSpace } from '../data/text-box';
 import clsx from 'clsx';
 import { Bold, Briefcase, ChevronDown, Circle, Italic, Scissors, Underline } from 'lucide-react';
 import {
@@ -114,9 +115,15 @@ function TextField({ value, onCommit, placeholder, width, testId }: { value: str
     <input
       value={draft}
       onChange={(e) => setDraft(e.target.value)}
-      onBlur={() => { if (draft !== value) onCommit(draft); }}
+      onBlur={() => {
+        // Extra spaces are removed when the name is kept.
+        const clean = tidyName(draft);
+        setDraft(clean);
+        if (clean !== value) onCommit(clean);
+      }}
       onKeyDown={(e) => {
         e.stopPropagation();
+        blockExtraSpace(e);
         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
         if (e.key === 'Escape') setDraft(value);
       }}

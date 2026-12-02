@@ -54,7 +54,7 @@
 // DDC-CWICR-OE-2026
 import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
-import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault } from './data/text-box';
+import { type TextStyle, resolveTextStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace } from './data/text-box';
 import NumberCombo from './components/NumberCombo';
 import TextFormatBar from './components/TextFormatBar';
 import ColorPicklist from './components/ColorPicklist'; // OE-DELIVERY 2026-11-12-fsftm-ui
@@ -10868,7 +10868,7 @@ export default function TakeoffViewerModule({
     if (!prompt) return;
     if (committedPromptRef.current === prompt) return;
     committedPromptRef.current = prompt;
-    const text = prompt.value.trim();
+    const text = tidyText(prompt.value);
     const [tip, anchor] = prompt.points;
     if (!tip) return;
     // Editing a placed callout's text (double-click, update 12).
@@ -14193,8 +14193,8 @@ export default function TakeoffViewerModule({
   /* ── Confirm text annotation ──────────────────────────────────────── */
 
   const handleTextConfirm = useCallback(() => {
-    // Keep the user's line breaks and spaces inside; drop only blank edges.
-    const trimmed = textInputValue.replace(/^\s*\n/, '').replace(/\s+$/, '');
+    // Keep the user's line breaks; tidy extra spaces and blank edges.
+    const trimmed = tidyText(textInputValue);
     // Nothing typed in a NEW box: a box the user dragged out stays on the
     // sheet (empty, to fill in later); a plain click leaves nothing behind.
     if (!trimmed.trim() && !editingTextId && !textDrawnRef.current) {
@@ -25340,6 +25340,7 @@ export default function TakeoffViewerModule({
                         placeholder="Type…"
                         onKeyDown={(e) => {
                           e.stopPropagation();
+                          blockExtraSpace(e);
                           if (e.key === 'Enter' && !e.shiftKey) {
                             e.preventDefault();
                             confirmMarkupText();
@@ -25384,6 +25385,7 @@ export default function TakeoffViewerModule({
                         }
                       }}
                       onKeyDown={(e) => {
+                        blockExtraSpace(e);
                         // FSFTM: Enter is a new line; Ctrl+Enter or Esc finishes
                         // the box; Ctrl+B / I / U style it (OE-DELIVERY 2026-11-07-text-box).
                         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
@@ -30420,6 +30422,7 @@ export default function TakeoffViewerModule({
                 : t('takeoff_viewer.stamp_text_placeholder', { defaultValue: 'e.g. CHECKED' })}
               autoFocus
               onKeyDown={(e) => {
+                blockExtraSpace(e);
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
                   confirmMarkupText();
