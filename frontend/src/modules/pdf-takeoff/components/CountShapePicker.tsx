@@ -8,7 +8,7 @@ export function CountShapeIcon({ shape, color = 'currentColor', size = 16 }: { s
   const line = isLineShape(shape);
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={countShapeSvgPath(shape)} fill={line ? 'none' : color} fillOpacity={0.3} stroke={color} strokeWidth={line ? 2.5 : 1.8} strokeLinejoin="round" strokeLinecap="round" />
+      <path d={countShapeSvgPath(shape)} fill={line ? 'none' : color} fillOpacity={0.45} stroke={color} strokeWidth={line ? 2.5 : 1.8} strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }
@@ -35,11 +35,12 @@ export default function CountShapePicker({ value, color, onChange, disabled }: {
         aria-expanded={open}
         data-testid="props-count-shape"
       >
-        <CountShapeIcon shape={value} color={color} />
+        <span className="text-content-primary"><CountShapeIcon shape={value} size={18} /></span>
+        {color && <span className="h-2.5 w-2.5 rounded-sm border border-border" style={{ background: color }} aria-hidden="true" />}
         <ChevronDown size={10} className="text-content-tertiary" />
       </button>
       {open && (
-        <span className="absolute left-0 top-full z-50 mt-1 grid w-44 grid-cols-2 gap-0.5 rounded-md border border-border bg-surface-elevated p-1 shadow-xl" role="listbox" data-testid="props-count-shape-list">
+        <span className="absolute left-0 top-full z-50 mt-1 grid w-52 grid-cols-2 gap-1 rounded-md border border-border bg-surface-elevated p-1.5 shadow-xl" role="listbox" data-testid="props-count-shape-list">
           {COUNT_SHAPES.map((s) => (
             <button
               key={s}
@@ -50,10 +51,13 @@ export default function CountShapePicker({ value, color, onChange, disabled }: {
                 onChange(s);
                 setOpen(false);
               }}
-              className={clsx('flex items-center gap-1.5 rounded px-1.5 py-1 text-left text-[11px]', s === value ? 'bg-oe-blue/15 text-oe-blue' : 'text-content-primary hover:bg-surface-secondary')}
+              className={clsx(
+                'flex items-center gap-2 whitespace-nowrap rounded px-2 py-1.5 text-left text-[12px] font-medium',
+                s === value ? 'bg-oe-blue text-white' : 'text-content-primary hover:bg-surface-secondary',
+              )}
               data-testid={`props-count-shape-${s}`}
             >
-              <CountShapeIcon shape={s} color={color} />
+              <CountShapeIcon shape={s} size={18} />
               {COUNT_SHAPE_LABELS[s]}
             </button>
           ))}
