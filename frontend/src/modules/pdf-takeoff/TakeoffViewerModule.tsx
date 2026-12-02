@@ -188,6 +188,9 @@ import {
   ClipboardPaste,
   Lock as LockIcon,
   LockOpen as UnlockIcon,
+  Merge as MergeIcon,
+  Split as SplitIcon,
+  Paintbrush,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useToastStore } from '../../stores/useToastStore';
@@ -9031,8 +9034,10 @@ export default function TakeoffViewerModule({
         } else {
           ctx.globalAlpha = m.fillAlpha ?? 0.15;
           ctx.fill('evenodd');
-          ctx.globalAlpha = 1;
+          // Line opacity of its own (Properties bar: Line Opacity).
+          ctx.globalAlpha = m.strokeAlpha ?? 1;
           ctx.stroke();
+          ctx.globalAlpha = 1;
         }
         if (m.type === 'area') {
           // The same caption as every other markup (Label / Material / value,
@@ -9223,8 +9228,9 @@ export default function TakeoffViewerModule({
           ctx.arc(p.x * dpr * zoom, p.y * dpr * zoom, 8 * dpr, 0, Math.PI * 2);
           ctx.globalAlpha = m.fillAlpha ?? 0.3;
           ctx.fill();
-          ctx.globalAlpha = 1;
+          ctx.globalAlpha = m.strokeAlpha ?? 1;
           ctx.stroke();
+          ctx.globalAlpha = 1;
         }
         // Annotation near first point
         if (m.points.length > 0) {
@@ -11623,7 +11629,8 @@ export default function TakeoffViewerModule({
       if (activeTool === 'count') {
         // Group by label — find existing or create new
         setMeasurements((prev) => {
-          const existing = prev.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage);
+          const resumed = resumeCountIdRef.current ? prev.find((m) => m.id === resumeCountIdRef.current && m.type === 'count' && m.page === currentPage) : undefined;
+          const existing = resumed ?? prev.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage);
           if (existing) {
             pushUndo({ kind: 'add_count_point', measurementId: existing.id, point, wasNew: false, previousMeasurement: { ...existing, points: [...existing.points] } });
             return prev.map((m) => {
@@ -17419,6 +17426,148 @@ export default function TakeoffViewerModule({
     const gid = clicked.markupGroupId;
     setMeasurements((prev) => prev.map((m) => (m.markupGroupId === gid ? { ...m, markupGroupId: undefined } : m)));
   }, [measurements]);
+
+  /* ── Counts: merge / split / resume (FSFTM) ── */
+  /** Join the selected counts on one sheet into the first one. */
+  const mergeCounts = useCallback((idList: Iterable<string>) => {
+    const want = new Set(idList);
+    const counts = measurements.filter((m) => want.has(m.id) && m.type === 'count' && !m.locked && !m.flattened);
+    const keep = counts[0];
+    const others = keep ? counts.slice(1).filter((m) => m.page === keep.page) : [];
+    if (!keep || others.length === 0) {
+      addToast({ type: 'info', title: 'Select two or more counts on the same sheet to merge them' });
+      return;
+    }
+    const points = [...keep.points, ...others.flatMap((m) => m.points)].map((q) => ({ ...q }));
+    const next: Measurement = { ...keep, points, value: points.length };
+    for (const o of others) {
+      pushUndo({ kind: 'delete_measurement', measurement: { ...o, points: [...o.points] } });
+      if (o.serverId) registerDeletion(o.serverId);
+    }
+    pushUndo({ kind: 'edit_geometry', measurementId: keep.id, previousMeasurement: { ...keep, points: [...keep.points] }, nextMeasurement: { ...next, points: [...points] } });
+    const gone = new Set(others.map((o) => o.id));
+    setMeasurements((prev) => prev.filter((m) => !gone.has(m.id)).map((m) => (m.id === keep.id ? next : m)));
+    setSelectedLedgerIds(new Set([keep.id]));
+    setSelectedMeasurementId(keep.id);
+    addToast({ type: 'success', title: `Merged ${others.length + 1} counts`, message: `One count of ${points.length} now.` });
+  }, [measurements, pushUndo, registerDeletion, addToast]);
+
+  /** Split a count: 'one' takes the tick nearest `at` out as its own count,
+   *  'all' makes every tick its own count, 'delete' removes the nearest tick. */
+  const splitCount = useCallback((id: string, mode: 'one' | 'all' | 'delete', at?: Point | null) => {
+    const src = measurements.find((m) => m.id === id);
+    if (!src || src.type !== 'count' || src.locked || src.flattened || src.points.length === 0) return;
+    let idx = src.points.length - 1;
+    if (at) {
+      let best = Infinity;
+      src.points.forEach((q, i) => {
+        const d = Math.hypot(q.x - at.x, q.y - at.y);
+        if (d < best) { best = d; idx = i; }
+      });
+    }
+    const stamp = Date.now();
+    const piece = (q: Point, i: number): Measurement => ({
+      ...src,
+      id: `m_${stamp}_c${i}`,
+      points: [{ ...q }],
+      value: 1,
+      serverId: undefined,
+      linkedPositionId: undefined,
+      linkedPositionOrdinal: undefined,
+      linkedBoqId: undefined,
+      linkedPositionLabel: undefined,
+      createdAt: new Date().toISOString(),
+    });
+    if (mode === 'delete' && src.points.length === 1) {
+      deleteMeasurement(src.id);
+      return;
+    }
+    if (mode === 'all') {
+      if (src.points.length < 2) return;
+      const pieces = src.points.map(piece);
+      pushUndo({ kind: 'delete_measurement', measurement: { ...src, points: [...src.points] } });
+      pushUndo({ kind: 'bulk_add', measurements: pieces });
+      if (src.serverId) registerDeletion(src.serverId);
+      setMeasurements((prev) => [...prev.filter((m) => m.id !== src.id), ...pieces]);
+      setSelectedLedgerIds(new Set(pieces.map((m) => m.id)));
+      setSelectedMeasurementId(null);
+      addToast({ type: 'success', title: `Split into ${pieces.length} counts`, message: 'Every tick is now its own count. Merge Counts joins them again.' });
+      return;
+    }
+    if (src.points.length < 2) return;
+    const rest = src.points.filter((_, i) => i !== idx).map((q) => ({ ...q }));
+    const next: Measurement = { ...src, points: rest, value: rest.length };
+    pushUndo({ kind: 'edit_geometry', measurementId: src.id, previousMeasurement: { ...src, points: [...src.points] }, nextMeasurement: { ...next, points: [...rest] } });
+    if (mode === 'one') {
+      const one = piece(src.points[idx]!, 0);
+      pushUndo({ kind: 'bulk_add', measurements: [one] });
+      setMeasurements((prev) => [...prev.map((m) => (m.id === src.id ? next : m)), one]);
+      setSelectedLedgerIds(new Set([one.id]));
+      setSelectedMeasurementId(one.id);
+      addToast({ type: 'success', title: 'Tick split off', message: `It is its own count now; ${rest.length} left in the first.` });
+    } else {
+      setMeasurements((prev) => prev.map((m) => (m.id === src.id ? next : m)));
+      addToast({ type: 'info', title: 'Tick deleted', message: `${rest.length} left in the count.` });
+    }
+  }, [measurements, pushUndo, registerDeletion, deleteMeasurement, addToast]);
+
+  /** Resume Count: the Count tool adds the next clicks to this count. */
+  const resumeCountIdRef = useRef<string | null>(null);
+  const resumeCount = useCallback((id: string) => {
+    const src = measurements.find((m) => m.id === id);
+    if (!src || src.type !== 'count' || src.locked) return;
+    if (src.page !== currentPage) setCurrentPage(src.page);
+    setCountLabel(src.label || countLabel);
+    selectToolRef.current?.('count');
+    resumeCountIdRef.current = src.id;
+    addToast({ type: 'info', title: 'Resume count', message: `Each click adds to "${src.annotation || src.label}" (${src.points.length} now). Pick another tool or Esc to stop.` });
+  }, [measurements, currentPage, countLabel, addToast]);
+  useEffect(() => {
+    if (activeTool !== 'count') resumeCountIdRef.current = null;
+  }, [activeTool]);
+
+  /* ── Format Painter: copy one markup's look onto the markups clicked next ── */
+  const [painter, setPainter] = useState<{ from: string; style: Partial<Measurement> } | null>(null);
+  const paintedRef = useRef<Set<string>>(new Set());
+  const startFormatPainter = useCallback((id: string) => {
+    const src = measurements.find((m) => m.id === id);
+    if (!src) return;
+    const keys = [
+      'color', 'fillColor', 'fillAlpha', 'strokeWidth', 'strokeAlpha', 'lineStyle', 'lineStart', 'lineEnd',
+      'textStyle', 'labelMode', 'captions', 'labelFont', 'labelBold', 'labelItalic', 'labelUnderline',
+      'labelTextSize', 'labelMaterialSize', 'labelDimSize', 'labelNameColor', 'labelMaterialColor', 'labelDimColor',
+      'dispUnit', 'dispAreaUnit',
+    ] as const;
+    const style: Record<string, unknown> = {};
+    for (const k of keys) style[k] = (src as unknown as Record<string, unknown>)[k];
+    paintedRef.current = new Set([id]);
+    setPainter({ from: id, style: style as Partial<Measurement> });
+    addToast({ type: 'info', title: 'Format Painter on', message: 'Click the markups to give them this look (Ctrl+click for several). Esc or the brush button stops.' });
+  }, [measurements, addToast]);
+  useEffect(() => {
+    if (!painter) return;
+    const ids = new Set<string>(selectedLedgerIds);
+    if (selectedMeasurementId) ids.add(selectedMeasurementId);
+    const fresh = [...ids].filter((x) => !paintedRef.current.has(x));
+    if (fresh.length === 0) return;
+    for (const x of fresh) paintedRef.current.add(x);
+    const freshSet = new Set(fresh);
+    const targets = measurements.filter((m) => freshSet.has(m.id) && !m.locked && !m.flattened);
+    if (targets.length === 0) return;
+    for (const m of targets) {
+      pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...m, ...painter.style, points: [...m.points] } });
+    }
+    const hit = new Set(targets.map((m) => m.id));
+    setMeasurements((prev) => prev.map((m) => (hit.has(m.id) ? { ...m, ...painter.style } : m)));
+  }, [painter, selectedLedgerIds, selectedMeasurementId, measurements, pushUndo]);
+  useEffect(() => {
+    if (!painter) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setPainter(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [painter]);
 
   const duplicateMeasurement = useCallback((id: string) => {
     const src = measurements.find((m) => m.id === id);
@@ -23773,8 +23922,18 @@ export default function TakeoffViewerModule({
                   <B id="copy" title="Copy (Ctrl+C)" onClick={() => { markupClipRef.current = sel.map((x) => JSON.parse(JSON.stringify(x)) as Measurement); lastPasteRef.current = null; addToast({ type: 'info', title: `${sel.length} markup${sel.length === 1 ? '' : 's'} copied`, message: 'Press Ctrl+V over the spot, or use Paste.' }); }}><Copy size={14} /></B>
                   {!!markupClipRef.current?.length && <B id="paste" title="Paste (Ctrl+V)" onClick={() => pasteMarkupsRef.current()}><ClipboardPaste size={14} /></B>}
                   <B id="duplicate" title="Duplicate (Ctrl+D)" onClick={() => duplicateMeasurement(anchor)}><Copy size={14} /><Plus size={10} /></B>
+                  <B id="format-painter" title={painter ? 'Format Painter is on: click markups to paint them (click here or Esc to stop)' : 'Format Painter: copy this look onto the markups you click next'} on={!!painter} onClick={() => (painter ? setPainter(null) : startFormatPainter(anchor))}><Paintbrush size={14} /></B>
                   <B id="multiply" title="Multiply…" onClick={() => { setMultiplyDirection('right'); setMultiplyDistance(`1'-0"`); setMultiplyCopies(8); setMultiplyUnit('ft-in'); multiplyPreviewRef.current = null; setMultiplyGhosts(null); setMultiplyDialog({ measurementId: anchor }); }}><LayoutGrid size={14} /></B>
                   {sep}
+                  {sel.filter((x) => x.type === 'count').length >= 2 && (
+                    <B id="merge-counts" title="Merge Counts: join the selected counts into one" onClick={() => mergeCounts(sel.map((x) => x.id))}><MergeIcon size={14} /><span>Merge</span></B>
+                  )}
+                  {one?.type === 'count' && one.points.length >= 2 && (
+                    <B id="split-all" title="Split All: every tick becomes its own count" onClick={() => splitCount(one.id, 'all')}><SplitIcon size={14} /><span>Split</span></B>
+                  )}
+                  {one?.type === 'count' && !one.locked && (
+                    <B id="resume-count" title="Resume Count: the next clicks add to this count" onClick={() => resumeCount(one.id)}><Plus size={14} /><span>Count</span></B>
+                  )}
                   {canResume && (
                     <B id="resume" title="Resume markup (keep adding points from its end)" onClick={() => {
                       const rm = one!;
@@ -28847,6 +29006,49 @@ export default function TakeoffViewerModule({
                   <Scissors size={13} />
                   <span className="flex-1">Split at points ({sm.points.length - 1} markups)</span>
                 </button>
+              );
+            })()}
+            {(() => {
+              const cmItem = 'flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors';
+              const cmM = measurements.find((x) => x.id === contextMenu.measurementId);
+              if (!cmM) return null;
+              const at = contextMenu.fromList ? null : pasteAnchorRef.current;
+              const selIds = contextMenu.ids ?? (selectedLedgerIds.has(cmM.id) ? [...selectedLedgerIds] : [cmM.id]);
+              const selCounts = measurements.filter((x) => selIds.includes(x.id) && x.type === 'count');
+              const isCount = cmM.type === 'count' && !cmM.locked && !cmM.flattened;
+              return (
+                <>
+                  <button type="button" className={cmItem} role="menuitem" data-testid="context-format-painter" onClick={() => { startFormatPainter(cmM.id); setContextMenu(null); }}>
+                    <Paintbrush size={13} /><span className="flex-1">Format Painter</span>
+                  </button>
+                  {selCounts.length >= 2 && (
+                    <button type="button" className={cmItem} role="menuitem" data-testid="context-merge-counts" onClick={() => { mergeCounts(selCounts.map((x) => x.id)); setContextMenu(null); }}>
+                      <MergeIcon size={13} /><span className="flex-1">Merge Counts ({selCounts.length})</span>
+                    </button>
+                  )}
+                  {isCount && cmM.points.length >= 2 && (
+                    <>
+                      <button type="button" className={cmItem} role="menuitem" data-testid="context-split-count" onClick={() => { splitCount(cmM.id, 'one', at); setContextMenu(null); }}>
+                        <SplitIcon size={13} /><span className="flex-1">Split Count (this tick)</span>
+                      </button>
+                      <button type="button" className={cmItem} role="menuitem" data-testid="context-split-all" onClick={() => { splitCount(cmM.id, 'all'); setContextMenu(null); }}>
+                        <SplitIcon size={13} /><span className="flex-1">Split All ({cmM.points.length} counts)</span>
+                      </button>
+                    </>
+                  )}
+                  {isCount && (
+                    <>
+                      <button type="button" className={cmItem} role="menuitem" data-testid="context-resume-count" onClick={() => { resumeCount(cmM.id); setContextMenu(null); }}>
+                        <Plus size={13} /><span className="flex-1">Resume Count</span>
+                      </button>
+                      {at && (
+                        <button type="button" className={cmItem} role="menuitem" data-testid="context-delete-tick" onClick={() => { splitCount(cmM.id, 'delete', at); setContextMenu(null); }}>
+                          <X size={13} /><span className="flex-1">Delete this tick from the count</span>
+                        </button>
+                      )}
+                    </>
+                  )}
+                </>
               );
             })()}
             <button
