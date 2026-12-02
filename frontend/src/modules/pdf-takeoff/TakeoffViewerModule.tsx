@@ -5050,6 +5050,11 @@ export default function TakeoffViewerModule({
   // restored. View concern only - it never affects CSV/XLSX/BOQ or totals.
   // Session-scoped, like hiddenGroups (not persisted).
   const [hiddenMeasurements, setHiddenMeasurements] = useState<Set<string>>(new Set());
+  /** Markups hidden one by one (right-click > Hide) or by type. */
+  const hiddenMarkupCount = useMemo(
+    () => measurements.reduce((n, m) => n + (hiddenMeasurements.has(m.id) || hiddenTypes.has(m.type) ? 1 : 0), 0),
+    [measurements, hiddenMeasurements, hiddenTypes],
+  );
   const [, setCollapsedGroups] = useState<Set<string>>(new Set());
   // Custom per-group colours (issue #313). Merged over the built-in colours so a
   // user-defined group paints in its chosen colour on the canvas, in the legend
@@ -24176,6 +24181,21 @@ export default function TakeoffViewerModule({
                 onPointerEnter={() => { syncLeaderRef.current = 'main'; }}
                 onWheelCapture={() => { syncLeaderRef.current = 'main'; }}
               >
+                {/* "N Markups Hidden" badge (top-left, stays put while scrolling):
+                    one click shows every hidden markup again. */}
+                {hiddenMarkupCount > 0 && (
+                  <div className="pointer-events-none sticky left-2 top-2 z-30 h-0 w-0 shrink-0 self-start">
+                    <button
+                      type="button"
+                      onClick={() => { setHiddenMeasurements(new Set()); setHiddenTypes(new Set()); }}
+                      className="pointer-events-auto whitespace-nowrap rounded bg-orange-500 px-2 py-0.5 text-[11px] font-semibold text-white shadow hover:bg-orange-600"
+                      title="Click to show them again"
+                      data-testid="hidden-markups-badge"
+                    >
+                      {hiddenMarkupCount} Markup{hiddenMarkupCount === 1 ? '' : 's'} Hidden
+                    </button>
+                  </div>
+                )}
                 {/* Centering + smooth-zoom wrapper: `m-auto` inside the flex
                     scroll container centers the sheet when it is smaller than
                     the viewport and degrades to top-left (fully scrollable,
