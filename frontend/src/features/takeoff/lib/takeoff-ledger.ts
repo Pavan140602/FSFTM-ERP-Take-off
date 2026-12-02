@@ -146,6 +146,8 @@ function compareByColumn(
       return (a.author || '').localeCompare(b.author || '');
     case 'date':
       return (a.createdAt || '').localeCompare(b.createdAt || '');
+    case 'comments':
+      return ((a.customFields?.Comments || '') as string).localeCompare((b.customFields?.Comments || '') as string);
     default: {
       // Custom user column: sort by the custom field value (string compare).
       // The column key is the custom column name.

@@ -1103,10 +1103,12 @@ export const EXCEL_COLUMNS = [
   { key: 'pageLabel', header: 'Page Label', width: 12 },
   { key: 'author', header: 'Author', width: 18 },
   { key: 'date', header: 'Date', width: 12 },
+  // The user's comment, else the measured value (as the Markups list shows).
+  { key: 'comments', header: 'Comments', width: 24 },
 ] as const;
 
 /** Fields with a built-in column (or not meant for the sheet). */
-const BUILT_IN_FIELDS = new Set(['Subject', 'Material']);
+const BUILT_IN_FIELDS = new Set(['Subject', 'Material', 'Comments']);
 
 /** The user's own columns for the sheet: the list's custom columns in order,
  *  then any other hand-entered field found on a markup (alphabetical). */
@@ -1243,6 +1245,7 @@ export async function buildTakeoffWorkbook(
         pageLabel: ctx.pageLabelOf?.(m.page) ?? '',
         author: m.author ?? '',
         date: m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '',
+        comments: m.customFields?.Comments || (isAnno ? '' : `${cellValue} ${disp.unit}`.trim()),
         ...Object.fromEntries(ownCols.map((name, i) => [`own${i}`, m.customFields?.[name] ?? ''])),
       });
     }

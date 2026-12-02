@@ -9,7 +9,7 @@
  * math so the component itself stays purely presentational.
  */
 
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -217,7 +217,11 @@ export const COLUMNS: {
   { key: 'author', i18nKey: 'takeoff_viewer.col_author', fallback: 'Author', align: 'left' },
   { key: 'date', i18nKey: 'takeoff_viewer.col_date', fallback: 'Date', align: 'left' },
   { key: 'group', i18nKey: 'takeoff_viewer.col_group', fallback: 'Group', align: 'left' },
+  // Comments: what the user typed, else the measured value (filled in by itself).
+  { key: 'comments', i18nKey: 'takeoff_viewer.col_comments', fallback: 'Comments', align: 'left' },
 ];
+
+const GROUP_BY_KEY = 'oe.ledger.groupBy';
 
 /** Inline-editable ledger cell. Click to edit; Enter/blur commits,
  *  Escape cancels. Stops propagation so the row click never fires. */
@@ -402,6 +406,25 @@ export function MeasurementLedger({
   const [csvCols, setCsvCols] = useState<Set<string> | null>(null);
   /** CSV export rows: every markup of the drawing, or just the rows listed. */
   const [csvAllRows, setCsvAllRows] = useState(true);
+  /** Group the list by a column ('none' = one flat list). Remembered. */
+  const [groupBy, setGroupByState] = useState<string>(() => {
+    try {
+      return localStorage.getItem(GROUP_BY_KEY) || 'group';
+    } catch {
+      return 'group';
+    }
+  });
+  const setGroupBy = (v: string) => {
+    setGroupByState(v);
+    setCollapsedGroups(new Set());
+    try {
+      localStorage.setItem(GROUP_BY_KEY, v);
+    } catch {
+      /* private window */
+    }
+  };
+  /** Groups folded shut (by their name). */
+  const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
 
   /** Every column shown at the bottom, in order: built-in ones not hidden,
    *  then the user's own columns. */
@@ -421,7 +444,7 @@ export function MeasurementLedger({
     const extra = new Set<string>();
     for (const m of exportAllMeasurements ?? measurements) {
       for (const [k, v] of Object.entries(m.customFields ?? {})) {
-        if (!own.has(k) && k !== 'Subject' && k !== 'Material' && v != null && String(v).trim() !== '') extra.add(k);
+        if (!own.has(k) && k !== 'Subject' && k !== 'Material' && k !== 'Comments' && v != null && String(v).trim() !== '') extra.add(k);
       }
     }
     return [
@@ -462,6 +485,14 @@ export function MeasurementLedger({
     return { length: formatQuantity(disp.value), unit: disp.unit, area: '' };
   };
 
+  /** The Comments cell: the user's comment, else the measured value. */
+  const commentAuto = (m: Measurement): string => {
+    if (ANNOTATION_KINDS.has(m.type)) return '';
+    const q = quantityCells(m);
+    return `${q.length} ${q.unit}`.trim();
+  };
+  const commentText = (m: Measurement): string => m.customFields?.Comments || commentAuto(m);
+
   /** The text of one cell, as listed (used by the text filter and the CSV). */
   const cellText = (m: Measurement, key: string, ordinal?: number): string => {
     if (key.startsWith('custom:')) return m.customFields?.[key.slice(7)] ?? '';
@@ -480,6 +511,7 @@ export function MeasurementLedger({
       case 'author': return m.author ?? '';
       case 'date': return m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '';
       case 'group': return displayGroupName(m.group || 'General');
+      case 'comments': return commentText(m);
       default: return '';
     }
   };
@@ -515,15 +547,23 @@ COLUMNS.length + customColumns.length + (hasActionColumn ? 1 : 0) + (multiSelect
 multiSelect && rows.length > 0 && rows.every((r) => selectedIds?.has(r.measurement.id));
 
   // Build a grouped structure so we can slot subtotal rows between groups.
+  const groupKeyOf = (m: Measurement): string => {
+    if (groupBy === 'none') return '';
+    if (groupBy === 'group') return m.group || 'General';
+    if (groupBy === 'type') return m.type;
+    return cellText(m, groupBy).trim() || '(blank)';
+  };
   const rowsByGroup = useMemo(() => {
 const map = new Map<string, typeof rows>();
 for (const row of rows) {
-  const g = row.measurement.group || 'General';
+  const g = groupKeyOf(row.measurement);
   if (!map.has(g)) map.set(g, []);
   map.get(g)!.push(row);
 }
 return Array.from(map.entries());
-  }, [rows]);
+    // groupKeyOf reads groupBy and the cell formatters.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, groupBy, pageLabels, formatQuantityCell, measurementSystem]);
 
   /** Ctrl+A in the list: select every listed row. */
   const onListKeyDown = (e: React.KeyboardEvent) => {
@@ -534,12 +574,16 @@ return Array.from(map.entries());
     onSetSelection(rows.map((r) => r.measurement.id));
   };
 
-  const subtotals = useMemo(() => groupSubtotals(sorted), [sorted]);
+  /** Subtotals per shown group, whatever column the list is grouped by. */
   const subtotalByGroup = useMemo(() => {
-const map = new Map<string, typeof subtotals[number]>();
-for (const s of subtotals) map.set(s.group, s);
+const map = new Map<string, ReturnType<typeof groupSubtotals>[number]>();
+for (const [g, gr] of rowsByGroup) {
+  const s = groupSubtotals(gr.map((r) => ({ ...r.measurement, group: g || 'All' })))[0];
+  if (s) map.set(g, s);
+}
 return map;
-  }, [subtotals]);
+  }, [rowsByGroup]);
+  const groupByLabel = groupBy === 'none' ? '' : groupBy === 'group' ? 'Group' : (listColumns.find((c) => c.key === groupBy)?.label ?? COLUMNS.find((c) => c.key === groupBy)?.fallback ?? groupBy);
 
   /* ── Scroll the selected row into view + brief flash ──────────────────
    * Triggered when ``selectedMeasurementId`` changes from outside (e.g.
@@ -660,6 +704,24 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           ))}
         </select>
       </div>
+      <label className="flex h-6 items-center gap-1 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-secondary" title="Group the list by a column; click a group's heading to fold it">
+        Group by
+        <select
+          value={groupBy}
+          onChange={(e) => setGroupBy(e.target.value)}
+          className="h-full max-w-[110px] bg-transparent text-[11px] text-content-primary focus:outline-none"
+          data-testid="ledger-group-by"
+        >
+          <option value="none">None</option>
+          <option value="group">Group</option>
+          {COLUMNS.filter((c) => c.key !== 'ordinal' && c.key !== 'group').map((c) => (
+            <option key={c.key} value={c.key}>{t(c.i18nKey, { defaultValue: c.fallback })}</option>
+          ))}
+          {customColumns.map((name) => (
+            <option key={`custom:${name}`} value={`custom:${name}`}>{name}</option>
+          ))}
+        </select>
+      </label>
       <button
         type="button"
         onClick={() => setShowFilters((v) => !v)}
@@ -1039,13 +1101,41 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           {rowsByGroup.map(([group, groupRows]) => {
             const color = groupColorMap[group] ?? '#3B82F6';
             const sub = subtotalByGroup.get(group);
+            const folded = collapsedGroups.has(group);
+            const showHead = groupBy !== 'none' && groupBy !== 'group';
+            const shownName = groupBy === 'group' ? displayGroupName(group) : group;
             return (
+              <Fragment key={group || 'all'}>
+              {showHead && (
+                <tr
+                  className="cursor-pointer border-b border-border bg-surface-secondary/70 hover:bg-surface-secondary"
+                  onClick={() => setCollapsedGroups((prev) => {
+                    const next = new Set(prev);
+                    if (next.has(group)) next.delete(group);
+                    else next.add(group);
+                    return next;
+                  })}
+                  data-testid="ledger-group-header"
+                  data-group={group}
+                  aria-expanded={!folded}
+                >
+                  <td colSpan={columnCount} className="px-1.5 py-1 font-semibold text-content-primary">
+                    <span className="inline-flex items-center gap-1">
+                      <span className="w-3 text-content-tertiary">{folded ? '▸' : '▾'}</span>
+                      <span className="text-content-tertiary font-normal">{groupByLabel}:</span>
+                      {shownName}
+                      <span className="font-normal text-content-tertiary">({groupRows.length})</span>
+                    </span>
+                  </td>
+                </tr>
+              )}
               <GroupRows
-                key={group}
-                group={group}
-                groupRows={groupRows}
+                group={groupBy === 'none' ? 'All' : group}
+                groupRows={folded ? [] : groupRows}
                 color={color}
-                subtotal={showTotals ? sub : undefined}
+                colorOf={(g) => groupColorMap[g] ?? '#3B82F6'}
+                commentAuto={commentAuto}
+                subtotal={showTotals && groupBy !== 'none' ? sub : undefined}
                 selectedId={selectedMeasurementId ?? null}
                 selectedIds={selectedIds}
                 onToggleSelect={checkboxes ? onToggleSelect : undefined}
@@ -1064,6 +1154,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 lengthUnit={lengthUnit}
                 formatQuantityCell={formatQuantityCell}
               />
+              </Fragment>
             );
           })}
         </tbody>
@@ -1099,6 +1190,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                   {localizedUnitCode(disp.unit, i18n.language)}
                 </td>
                 <td className="px-1.5 py-1" />
+                <td className="px-1.5 py-1" />
                 {customColumns.map((col) => (
                   <td key={`custom-total-${col}`} className="px-1.5 py-1" />
                 ))}
@@ -1119,7 +1211,9 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
 function GroupRows({
   group,
   groupRows,
-  color,
+  color: _bucketColor,
+  colorOf,
+  commentAuto,
   subtotal,
   selectedId,
   selectedIds,
@@ -1142,6 +1236,10 @@ function GroupRows({
   group: string;
   groupRows: { ordinal: number; measurement: Measurement }[];
   color: string;
+  /** Colour of a markup's own group (the list may be grouped by another column). */
+  colorOf?: (group: string) => string;
+  /** The measured value the Comments cell shows when nothing is typed. */
+  commentAuto?: (m: Measurement) => string;
   subtotal?: GroupSubtotal;
   selectedId: string | null;
   selectedIds?: ReadonlySet<string>;
@@ -1174,6 +1272,9 @@ function GroupRows({
 <>
   {groupRows.map(({ ordinal, measurement }) => {
     const selected = selectedId === measurement.id || Boolean(selectedIds?.has(measurement.id));
+    // The markup's own group (the list may be grouped by another column).
+    const rowGroup = measurement.group || 'General';
+    const color = colorOf ? colorOf(rowGroup) : _bucketColor;
     // Reported (effective) quantity: folds slope / wastage / typical-
     // multiplier and the opening-deduction sign, so the row reconciles with
     // the net subtotal below and matches the export.
@@ -1447,10 +1548,10 @@ function GroupRows({
                 style={{ backgroundColor: color }}
               />
               <EditableCell
-                value={group}
+                value={rowGroup}
                 onCommit={(v) => {
                   const name = v.trim();
-                  if (name && name !== group) onFieldChange(measurement.id, 'group', name);
+                  if (name && name !== rowGroup) onFieldChange(measurement.id, 'group', name);
                 }}
                 placeholder="Group…"
                 testId={`ledger-group-${measurement.id}`}
@@ -1462,8 +1563,26 @@ function GroupRows({
                 className="h-2 w-2 rounded-full shrink-0"
                 style={{ backgroundColor: color }}
               />
-              {displayGroupName(group)}
+              {displayGroupName(rowGroup)}
             </span>
+          )}
+        </td>
+        )}
+        {isColVisible('comments') && (
+        <td className="px-1.5 py-1 max-w-[160px] text-content-primary" title={measurement.customFields?.Comments ? undefined : 'Filled in with the value; click to type your own comment'}>
+          {onCustomFieldChange ? (
+            <EditableCell
+              value={measurement.customFields?.Comments || commentAuto?.(measurement) || ''}
+              onCommit={(v) => {
+                const auto = commentAuto?.(measurement) ?? '';
+                const typed = v.trim() === auto ? '' : v;
+                if (typed !== (measurement.customFields?.Comments ?? '')) onCustomFieldChange(measurement.id, 'Comments', typed);
+              }}
+              placeholder="Comment…"
+              testId={`ledger-comments-${measurement.id}`}
+            />
+          ) : (
+            <span className={measurement.customFields?.Comments ? undefined : 'text-content-tertiary'}>{measurement.customFields?.Comments || commentAuto?.(measurement) || ''}</span>
           )}
         </td>
         )}
@@ -1575,6 +1694,7 @@ function GroupRows({
           <td className="px-1.5 py-1 text-content-secondary">
             {localizedUnitCode(disp.unit, i18n.language)}
           </td>
+          <td />
           <td />
           {customColumns.map((col) => (
             <td key={`custom-subtotal-${col}`} />
