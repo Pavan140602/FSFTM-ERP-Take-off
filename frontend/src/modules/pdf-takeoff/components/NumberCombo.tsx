@@ -2,7 +2,6 @@
  * A number the user can set three ways (line width, opacity ...):
  *  - type any value in the box (Enter / Tab / click away commits, Esc reverts,
  *    Up / Down step it),
- *  - open the arrow and pick a value from the list,
  *  - or step it with the small up / down buttons (hold to keep stepping).
  * Values are clamped to [min, max].
  */
@@ -13,7 +12,8 @@ import { ChevronDown, ChevronUp } from 'lucide-react';
 interface Props {
   value: number;
   onChange: (v: number) => void;
-  presets: readonly number[];
+  /** Kept for callers (no drop-down list any more). */
+  presets?: readonly number[];
   unit: string;
   min: number;
   max: number;
@@ -32,10 +32,8 @@ const box =
 
 const fmt = (v: number) => String(Math.round(v * 100) / 100);
 
-export default function NumberCombo({ value, onChange, presets, unit, min, max, step = 1, disabled, testId, title, inputClass = 'w-11' }: Props) {
+export default function NumberCombo({ value, onChange, unit, min, max, step = 1, disabled, testId, title, inputClass = 'w-11' }: Props) {
   const [draft, setDraft] = useState(fmt(value));
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLSpanElement>(null);
   /** Latest value for the hold-to-repeat stepper. */
   const valueRef = useRef(value);
   valueRef.current = value;
@@ -47,21 +45,6 @@ export default function NumberCombo({ value, onChange, presets, unit, min, max, 
   };
   useEffect(() => stopHold, []);
   useEffect(() => setDraft(fmt(value)), [value]);
-  useEffect(() => {
-    if (!open) return;
-    const onDown = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDown, true);
-    document.addEventListener('keydown', onKey, true);
-    return () => {
-      document.removeEventListener('mousedown', onDown, true);
-      document.removeEventListener('keydown', onKey, true);
-    };
-  }, [open]);
 
   const clamp = (v: number) => Math.max(min, Math.min(max, v));
   /** One step up or down, snapped to the step so 1.3 + 0.5 reads 1.5. */
@@ -92,7 +75,7 @@ export default function NumberCombo({ value, onChange, presets, unit, min, max, 
   };
 
   return (
-    <span ref={wrapRef} className="relative inline-flex items-center" title={title}>
+    <span className="relative inline-flex items-center" title={title}>
       <input
         type="text"
         inputMode="decimal"
@@ -120,7 +103,7 @@ export default function NumberCombo({ value, onChange, presets, unit, min, max, 
         aria-label={title}
         data-testid={testId}
       />
-      <span className="flex h-6 w-3.5 flex-col border border-l-0 border-border bg-surface-primary">
+      <span className="flex h-6 w-3.5 flex-col overflow-hidden rounded-r border border-l-0 border-border bg-surface-primary">
         {([1, -1] as const).map((dir) => (
           <button
             key={dir}
@@ -144,50 +127,7 @@ export default function NumberCombo({ value, onChange, presets, unit, min, max, 
           </button>
         ))}
       </span>
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={(e) => {
-          e.preventDefault();
-          setOpen((o) => !o);
-        }}
-        className="flex h-6 w-4 items-center justify-center rounded-r border border-l-0 border-border bg-surface-primary text-content-tertiary hover:bg-surface-secondary disabled:opacity-40"
-        aria-label={`${title ?? 'Value'} options`}
-        aria-expanded={open}
-        data-testid={`${testId}-menu`}
-      >
-        <ChevronDown size={10} />
-      </button>
       <span className="ml-0.5 select-none text-[10px] text-content-tertiary">{unit}</span>
-      {open && (
-        <span
-          className="absolute left-0 top-full z-50 mt-1 flex w-36 flex-col rounded-md border border-border bg-surface-elevated p-1.5 shadow-xl"
-          role="listbox"
-          data-testid={`${testId}-list`}
-        >
-          <span className="max-h-56 overflow-y-auto">
-            {presets.map((p) => (
-              <button
-                key={p}
-                type="button"
-                role="option"
-                aria-selected={p === value}
-                onClick={() => {
-                  onChange(clamp(p));
-                  setOpen(false);
-                }}
-                className={clsx(
-                  'block w-full rounded px-2 py-0.5 text-left text-[11px] tabular-nums',
-                  p === value ? 'bg-oe-blue text-white' : 'text-content-primary hover:bg-surface-secondary',
-                )}
-                data-testid={`${testId}-preset-${fmt(p)}`}
-              >
-                {fmt(p)} {unit}
-              </button>
-            ))}
-          </span>
-        </span>
-      )}
     </span>
   );
 }
