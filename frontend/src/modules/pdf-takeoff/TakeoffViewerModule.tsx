@@ -186,6 +186,8 @@ import {
   BookOpen,
   Plus,
   ClipboardPaste,
+  Lock as LockIcon,
+  LockOpen as UnlockIcon,
 } from 'lucide-react';
 import clsx from 'clsx';
 import { useToastStore } from '../../stores/useToastStore';
@@ -4821,7 +4823,7 @@ export default function TakeoffViewerModule({
     ids?: string[];
   } | null>(null);
   /** Which sub-list of the markup menu is open (Status / Colour). */
-  const [contextSub, setContextSub] = useState<'status' | 'colour' | 'chest' | null>(null);
+  const [contextSub, setContextSub] = useState<'status' | 'colour' | 'chest' | 'select' | 'arrange' | null>(null);
   /** Multiply dialog: linear FSFTM-style copy. Null when closed; carries
    *  the source measurement id. Direction/Distance/Copies/Preview mirror
    *  FSFTM's Multiply dialog. */
@@ -23745,6 +23747,94 @@ export default function TakeoffViewerModule({
               />
             </div>
             )}
+            {/* Everyday markup actions at the top while markups are selected,
+                so the user need not right-click for them. */}
+            {propsSelected.length > 0 && activePoints.length === 0 && (() => {
+              const sel = propsSelected;
+              const anchor = (sel.find((x) => selectedLedgerIds.has(x.id)) ?? sel[0]!).id;
+              const one = sel.length === 1 ? sel[0]! : null;
+              const ids = new Set(sel.map((x) => x.id));
+              const anyLocked = sel.some((x) => x.locked);
+              const multi = selectionTargets(anchor).length >= 2;
+              const grouped = sel.some((x) => x.markupGroupId);
+              const canResume = !!one && !one.locked && (one.type === 'distance' || one.type === 'polyline' || one.type === 'line') && one.points.length >= 2;
+              const canAddPts = !!one && !one.locked && !one.flattened && supportsVariableVertices(one.type) && ADD_POINT_TYPES.has(one.type);
+              const btn = 'flex h-7 min-w-7 items-center justify-center gap-1 rounded px-1.5 text-[11px] text-content-secondary hover:bg-surface-secondary hover:text-content-primary disabled:opacity-40';
+              const sep = <span className="mx-0.5 h-5 w-px bg-border" />;
+              const B = ({ id, title, onClick, children, danger, on }: { id: string; title: string; onClick: () => void; children: React.ReactNode; danger?: boolean; on?: boolean }) => (
+                <button type="button" title={title} aria-label={title} onClick={onClick} className={clsx(btn, danger && 'text-semantic-error hover:text-semantic-error', on && 'bg-oe-blue/15 text-oe-blue')} data-testid={`actbar-${id}`}>
+                  {children}
+                </button>
+              );
+              const T = (k: Parameters<typeof transformSelection>[1]) => () => transformSelection(anchor, k);
+              return (
+                <div className="mb-1.5 flex flex-wrap items-center gap-0.5 rounded-md border border-border bg-surface-primary px-1.5 py-0.5" role="toolbar" aria-label="Markup actions" data-testid="markup-actions-bar">
+                  <span className="mr-1 text-[10px] uppercase tracking-wide text-content-tertiary">{sel.length} selected</span>
+                  <B id="copy" title="Copy (Ctrl+C)" onClick={() => { markupClipRef.current = sel.map((x) => JSON.parse(JSON.stringify(x)) as Measurement); lastPasteRef.current = null; addToast({ type: 'info', title: `${sel.length} markup${sel.length === 1 ? '' : 's'} copied`, message: 'Press Ctrl+V over the spot, or use Paste.' }); }}><Copy size={14} /></B>
+                  {!!markupClipRef.current?.length && <B id="paste" title="Paste (Ctrl+V)" onClick={() => pasteMarkupsRef.current()}><ClipboardPaste size={14} /></B>}
+                  <B id="duplicate" title="Duplicate (Ctrl+D)" onClick={() => duplicateMeasurement(anchor)}><Copy size={14} /><Plus size={10} /></B>
+                  <B id="multiply" title="Multiply…" onClick={() => { setMultiplyDirection('right'); setMultiplyDistance(`1'-0"`); setMultiplyCopies(8); setMultiplyUnit('ft-in'); multiplyPreviewRef.current = null; setMultiplyGhosts(null); setMultiplyDialog({ measurementId: anchor }); }}><LayoutGrid size={14} /></B>
+                  {sep}
+                  {canResume && (
+                    <B id="resume" title="Resume markup (keep adding points from its end)" onClick={() => {
+                      const rm = one!;
+                      const resumeTool: MeasureTool = rm.type === 'line' ? 'polylineMarkup' : 'polyline';
+                      resumePrevChestRef.current = activeChestItemId;
+                      resumePrevToolRef.current = activeToolRef.current === resumeTool && !activeChestItemId ? null : activeToolRef.current;
+                      selectTool(resumeTool);
+                      resumeTargetRef.current = rm.id;
+                      const av = activeVertexRef.current;
+                      const fromStart = !!av && av.measurementId === rm.id && av.index === 0;
+                      resumeReversedRef.current = fromStart;
+                      const pts = rm.points.map((q) => ({ ...q }));
+                      setActivePoints(fromStart ? pts.reverse() : pts);
+                      addToast({ type: 'info', title: 'Resume markup', message: `Keep clicking to add points from the ${fromStart ? 'start' : 'end'}. Double-click, right-click or Enter to finish; Esc cancels.` });
+                    }}><Spline size={14} /></B>
+                  )}
+                  {canAddPts && (
+                    <B id="add-points" title={addPointsFor === one!.id ? 'Stop adding points' : 'Add points'} on={addPointsFor === one!.id} onClick={() => {
+                      if (addPointsFor === one!.id) { setAddPointsFor(null); return; }
+                      if (activeToolRef.current !== 'select') selectTool('select');
+                      setSelectedMeasurementId(one!.id);
+                      setAddPointsFor(one!.id);
+                    }}><Plus size={14} /></B>
+                  )}
+                  <B id="rotate-cw" title="Rotate 90° CW" onClick={T('rot90cw')}><RotateCw size={14} /></B>
+                  <B id="rotate-ccw" title="Rotate 90° CCW" onClick={T('rot90ccw')}><RotateCcw size={14} /></B>
+                  <B id="flip-h" title="Flip Horizontal" onClick={T('flipH')}><FlipHorizontal2 size={14} /></B>
+                  <B id="flip-v" title="Flip Vertical" onClick={T('flipV')}><FlipVertical2 size={14} /></B>
+                  {multi && (
+                    <>
+                      {sep}
+                      <B id="align-left" title="Align Left" onClick={T('align-left')}><AlignStartVertical size={14} /></B>
+                      <B id="align-center-h" title="Align Center" onClick={T('align-center-h')}><AlignCenterVertical size={14} /></B>
+                      <B id="align-right" title="Align Right" onClick={T('align-right')}><AlignEndVertical size={14} /></B>
+                      <B id="align-top" title="Align Top" onClick={T('align-top')}><AlignStartHorizontal size={14} /></B>
+                      <B id="align-center-v" title="Align Middle" onClick={T('align-center-v')}><AlignCenterHorizontal size={14} /></B>
+                      <B id="align-bottom" title="Align Bottom" onClick={T('align-bottom')}><AlignEndHorizontal size={14} /></B>
+                      <B id="group" title="Group" onClick={() => groupSelection(anchor)}><Group size={14} /></B>
+                    </>
+                  )}
+                  {grouped && <B id="ungroup" title="Ungroup" onClick={() => ungroupSelection(anchor)}><Ungroup size={14} /></B>}
+                  {sep}
+                  <B id="lock" title={anyLocked ? 'Unlock' : 'Lock'} on={anyLocked} onClick={() => handleLedgerFlagsChange(anchor, { locked: !anyLocked })}>{anyLocked ? <LockIcon size={14} /> : <UnlockIcon size={14} />}</B>
+                  <B id="hide" title="Hide (the orange badge on the drawing shows them again)" onClick={() => {
+                    setHiddenMeasurements((prev) => new Set([...prev, ...ids]));
+                    setSelectedLedgerIds(new Set());
+                    setSelectedMeasurementId(null);
+                  }}><EyeOff size={14} /></B>
+                  <B id="properties" title="Properties" onClick={() => {
+                    setRightPanelWidth((w) => (w !== 0 ? w : lastOpenRightWidthRef.current > 0 ? lastOpenRightWidthRef.current : RIGHT_PANEL_DEFAULT));
+                    setShowSidebar(true);
+                    setSidebarTab('properties');
+                  }}><Settings2 size={14} /></B>
+                  <B id="delete" title="Delete (Del)" danger onClick={() => {
+                    if (selectedLedgerIds.size > 1 && selectedLedgerIds.has(anchor)) bulkDeleteSelected();
+                    else deleteMeasurement(anchor);
+                  }}><Trash2 size={14} /></B>
+                </div>
+              );
+            })()}
             {/* Area options, docked at the top like FSFTM (update 8). */}
 {showAreaPopup && (
               <div
@@ -28527,6 +28617,11 @@ export default function TakeoffViewerModule({
                 </>
               );
             })()}
+            <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors" role="menuitem" data-testid="context-select-sub" onClick={() => setContextSub((v) => (v === 'select' ? null : 'select'))}>
+              <Copy size={13} className="opacity-0" /><span className="flex-1">Select same</span><span className="text-content-tertiary">{contextSub === 'select' ? '▾' : '▸'}</span>
+            </button>
+            {contextSub === 'select' && (
+            <div className="ml-7 border-l border-border pl-1">
             <button
               type="button"
               onClick={() => { selectSameProfile(contextMenu.measurementId, false); setContextMenu(null); }}
@@ -28548,6 +28643,8 @@ export default function TakeoffViewerModule({
               <Copy size={13} className="opacity-0" />
               <span className="flex-1">Select same profile, all sheets</span>
             </button>
+            </div>
+            )}
             {(() => {
               const rm = measurements.find((x) => x.id === contextMenu.measurementId);
               if (!rm || rm.locked || (rm.type !== 'distance' && rm.type !== 'polyline' && rm.type !== 'line') || rm.points.length < 2) return null;
@@ -28945,6 +29042,11 @@ export default function TakeoffViewerModule({
               )}
             </div>
             <div className="my-1 border-t border-border" />
+            <button type="button" className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors" role="menuitem" data-testid="context-arrange" onClick={() => setContextSub((v) => (v === 'arrange' ? null : 'arrange'))}>
+              <RotateCw size={13} /><span className="flex-1">Rotate / Flip / Align</span><span className="text-content-tertiary">{contextSub === 'arrange' ? '▾' : '▸'}</span>
+            </button>
+            {contextSub === 'arrange' && (
+            <div className="ml-7 border-l border-border pl-1" data-testid="context-arrange-list">
             <button
               type="button"
               onClick={() => { transformSelection(contextMenu.measurementId, 'rot90cw'); setContextMenu(null); }}
@@ -29050,6 +29152,12 @@ export default function TakeoffViewerModule({
                   <AlignEndHorizontal size={13} />
                   <span className="flex-1">{t('takeoff_viewer.align_bottom', { defaultValue: 'Align Bottom' })}</span>
                 </button>
+              </>
+            )}
+            </div>
+            )}
+            {selectionTargets(contextMenu.measurementId).length >= 2 && (
+              <>
                 <button
                   type="button"
                   onClick={() => { groupSelection(contextMenu.measurementId); setContextMenu(null); }}
