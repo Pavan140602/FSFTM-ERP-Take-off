@@ -156,7 +156,7 @@ const OPACITIES = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 72];
 
 const sel = 'h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none disabled:opacity-40';
-const lab = 'select-none text-[10px] font-medium text-content-tertiary';
+const lab = 'select-none text-[11px] font-semibold text-content-secondary';
 
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
@@ -581,19 +581,19 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
       {totals && !hl && (
         <>
           <Sep />
-          <span className="shrink-0 whitespace-nowrap text-[11px] font-semibold tabular-nums text-content-primary" data-testid="props-totals">
-            <span className={lab}>Totals </span>
+          <span className="shrink-0 select-none whitespace-nowrap text-[12px] font-bold tabular-nums text-content-primary" data-testid="props-totals">
+            {type !== 'count' && <span className={lab}>Totals </span>}
             {totals}
           </span>
         </>
       )}
       {onCutout && mode === 'selection' && (type === 'area' || type === 'volume') && (
         <span className="flex shrink-0 items-center gap-1" data-testid="props-cutout">
-          <span className="text-[10px] text-content-tertiary">Cut out:</span>
+          <span className={lab}>Cut out:</span>
           <button
             type="button"
             onClick={() => onCutout('polygon')}
-            className="flex h-6 items-center gap-1 rounded border border-border px-2 text-[10px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
+            className="flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
             title="Cut a hole out of this area (stairs, shafts ...): click its corners inside the area, double-click to finish"
             data-testid="props-cutout-polygon"
           >
@@ -602,7 +602,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           <button
             type="button"
             onClick={() => onCutout('ellipse')}
-            className="flex h-6 items-center gap-1 rounded border border-border px-2 text-[10px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
+            className="flex h-6 items-center gap-1 rounded border border-border px-2 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
             title="Cut a round hole out of this area: click its centre, then its edge"
             data-testid="props-cutout-ellipse"
           >
@@ -630,7 +630,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         <button
           type="button"
           onClick={onLayoutFraming}
-          className="flex h-6 shrink-0 items-center gap-1 rounded border border-oe-blue/50 bg-oe-blue/5 px-2 text-[10px] font-semibold text-oe-blue hover:bg-oe-blue/10"
+          className="flex h-6 shrink-0 items-center gap-1 rounded border border-oe-blue/50 bg-oe-blue/5 px-2 text-[11px] font-semibold text-oe-blue hover:bg-oe-blue/10"
           title="Place trusses / joists / hat channels across this outline at a spacing"
           data-testid="props-layout-framing"
         >
@@ -649,7 +649,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
             Set as Default
           </button>
           {popover.onResetDefault && (
-            <button type="button" onClick={popover.onResetDefault} className="h-6 rounded px-1.5 text-[11px] text-content-tertiary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="props-reset-default">
+            <button type="button" onClick={popover.onResetDefault} className="h-6 rounded px-1.5 text-[11px] font-medium text-content-secondary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="props-reset-default">
               Reset
             </button>
           )}
@@ -659,14 +659,14 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         <button
           type="button"
           onClick={onAddToChest}
-          className="ml-auto flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-surface-primary px-2 text-[10px] font-semibold text-content-secondary hover:border-oe-blue hover:text-oe-blue"
+          className="ml-auto flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-surface-primary px-2 text-[11px] font-semibold text-content-secondary hover:border-oe-blue hover:text-oe-blue"
           title="Add the selected markups to the Tool Chest"
           data-testid="props-add-to-chest"
         >
           <Briefcase size={11} /> Add to Tool Chest
         </button>
       )}
-      {off && <span className="ml-1 shrink-0 text-[11px] text-content-tertiary">Select a markup or pick a tool to change its properties</span>}
+      {off && <span className="ml-1 shrink-0 text-[11px] text-content-secondary">Select a markup or pick a tool to change its properties</span>}
     </div>
   );
 }

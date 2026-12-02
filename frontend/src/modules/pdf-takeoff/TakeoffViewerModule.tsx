@@ -21090,6 +21090,8 @@ export default function TakeoffViewerModule({
       if (tot.area) parts.push(formatInUnits(tot.area, 'm²', sc, measurementSystem, first.dispUnit, first.dispAreaUnit));
       if (tot.volume) parts.push(formatInUnits(tot.volume, 'm³', sc, measurementSystem, first.dispUnit));
       if (tot.count) parts.push(`${tot.count} ea`);
+      // Counts only: just "Count = N".
+      const onlyCounts = propsSelected.every((x) => x.type === 'count');
       return {
         mode: 'selection' as const,
         type: first.type as string,
@@ -21098,7 +21100,7 @@ export default function TakeoffViewerModule({
         // FSFTM: Subject = category (Markups list Label column), Label = sheet text.
         subject: first.customFields?.Subject ?? '',
         label: first.auto ? (first.annotation?.trim() || first.auto.des) : (first.annotation ?? ''),
-        totals: parts.join(' · '),
+        totals: onlyCounts ? `Count = ${tot.count ?? 0}` : parts.join(' · '),
         defaults,
       };
     }
@@ -21111,7 +21113,7 @@ export default function TakeoffViewerModule({
         subject: undefined,
         label: undefined,
         // Counting: the running total sits up here, not on the sheet.
-        totals: activeTool === 'count' ? `${activeCountM ? `${activeCountM.annotation} · ` : ''}${activeCountM?.points.length ?? 0} ea` : undefined,
+        totals: activeTool === 'count' ? `Count = ${activeCountM?.points.length ?? 0}` : undefined,
         defaults,
       };
     }
