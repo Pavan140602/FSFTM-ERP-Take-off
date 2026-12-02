@@ -464,15 +464,16 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       for (const q of pts) {
         const rect = [q.x - cr - 1, q.y - cr - 1, q.x + cr + 1, q.y + cr + 1];
         // The count's own shape, as on screen (PDF y runs up: flip the offsets).
-        const ops = parts.length === 0
-          ? `${C.map(n2).join(' ')} rg ${ellipseOps(q.x, q.y, cr, cr)} f`
-          : parts
-              .map((p) => {
-                const path = pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * cr, y: q.y - dy * cr })), p.closed);
-                return isLineShape(shape) ? `${C.map(n2).join(' ')} RG ${n2(Math.max(0.6, cr * 0.2))} w ${path} S` : `${C.map(n2).join(' ')} rg ${path} f`;
-              })
-              .join('\n');
-        put({ ...common, Subtype: parts.length === 0 ? 'Circle' : 'Square', Rect: rect, IC: C, AP: { N: apRef(doc, rect, ops, { CA }) } }, groupHead !== null);
+        // Outline in the line colour; filled only when a Fill is set.
+        const cfa = Math.max(0, Math.min(1, Number(m.fillAlpha ?? 0)));
+        const FC = m.fillColor ? rgb(m.fillColor) : C;
+        const lw = n2(Math.max(0.5, cr * (isLineShape(shape) ? 0.22 : 0.1)));
+        const paths = parts.length === 0
+          ? [ellipseOps(q.x, q.y, cr, cr)]
+          : parts.map((p) => pathOps(p.pts.map(([dx, dy]) => ({ x: q.x + dx * cr, y: q.y - dy * cr })), p.closed));
+        const fill = cfa > 0 && !isLineShape(shape) ? paths.map((p) => `q /GSF gs ${FC.map(n2).join(' ')} rg ${p} f Q`).join('\n') + '\n' : '';
+        const ops = fill + paths.map((p) => `${C.map(n2).join(' ')} RG ${lw} w ${p} S`).join('\n');
+        put({ ...common, Subtype: parts.length === 0 ? 'Circle' : 'Square', Rect: rect, ...(cfa > 0 ? { IC: FC } : {}), AP: { N: apRef(doc, rect, ops, { CA, fillCA: cfa }) } }, groupHead !== null);
       }
     } else if (CLOSED.has(m.type) && pts.length >= 3) {
       const rect = bbox(pts, pad + (m.type === 'cloud' ? 10 : 0));

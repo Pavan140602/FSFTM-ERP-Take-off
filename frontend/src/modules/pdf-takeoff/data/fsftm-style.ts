@@ -148,11 +148,11 @@ export function patchToolStyle(styles: ToolStyles, tool: string, patch: Partial<
 }
 
 /** Every tool starts plain: a black line and no fill / background, so the
- *  user styles it as needed. Highlight keeps its marker yellow and Count its
- *  filled dots (they would not show otherwise). */
+ *  user styles it as needed (a count's markers are plain outlines until a
+ *  Fill is picked). Highlight keeps its marker yellow. */
 export function plainStyleFor(tool: string): ToolStyle {
   if (tool === 'highlight') return {};
-  if (tool === 'count') return { color: '#000000' };
+  if (tool === 'count') return { color: '#000000', fillAlpha: 0 };
   return { color: '#000000', fillAlpha: 0 };
 }
 

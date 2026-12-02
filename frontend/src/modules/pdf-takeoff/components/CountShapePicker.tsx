@@ -8,7 +8,7 @@ export function CountShapeIcon({ shape, color = 'currentColor', size = 16 }: { s
   const line = isLineShape(shape);
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" aria-hidden="true">
-      <path d={countShapeSvgPath(shape)} fill={line ? 'none' : color} fillOpacity={0.45} stroke={color} strokeWidth={line ? 2.5 : 1.8} strokeLinejoin="round" strokeLinecap="round" />
+      <path d={countShapeSvgPath(shape)} fill="none" stroke={color} strokeWidth={line ? 2.5 : 1.8} strokeLinejoin="round" strokeLinecap="round" />
     </svg>
   );
 }

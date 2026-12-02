@@ -9371,8 +9371,12 @@ export default function TakeoffViewerModule({
         for (const p of m.points) {
           ctx.beginPath();
           traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, cr);
-          if (!isLineShape(shape)) {
-            ctx.globalAlpha = m.fillAlpha ?? 0.3;
+          // Outline only, unless the user picked a Fill.
+          const cfa = m.fillAlpha ?? 0;
+          if (!isLineShape(shape) && cfa > 0) {
+            const lineCol = ctx.strokeStyle;
+            ctx.fillStyle = m.fillColor ?? lineCol;
+            ctx.globalAlpha = cfa;
             ctx.fill();
           }
           ctx.globalAlpha = m.strokeAlpha ?? 1;

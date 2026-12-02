@@ -541,8 +541,10 @@ export function renderMeasurementsOnCanvas(
       for (const p of m.points) {
         ctx.beginPath();
         traceCountShape(ctx, shape, p.x * dpr * zoom, p.y * dpr * zoom, cr);
-        if (!isLineShape(shape)) {
-          ctx.globalAlpha = m.fillAlpha ?? 0.3;
+        const cfa = m.fillAlpha ?? 0;
+        if (!isLineShape(shape) && cfa > 0) {
+          ctx.fillStyle = m.fillColor ?? ctx.strokeStyle;
+          ctx.globalAlpha = cfa;
           ctx.fill();
         }
         ctx.globalAlpha = 1;

@@ -390,6 +390,36 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           />
         </Field>
       )}
+      {type === 'count' && (
+        <Field label="Fill">
+          {/* No fill by default: plain outlines. Picking a colour fills the
+              markers (solid unless Fill Opacity is lowered); None clears it. */}
+          <ColorPicklist
+            value={(value.fillAlpha ?? 0) > 0 ? (value.fillColor ?? value.color ?? defaults.color) : null}
+            allowNone
+            onChange={(c) => onPatch(c ? { fillColor: c, ...((value.fillAlpha ?? 0) > 0 ? {} : { fillAlpha: 1 }) } : { fillAlpha: 0 })}
+            title="Fill"
+            testId="props-count-fill"
+            size={22}
+          />
+        </Field>
+      )}
+      {type === 'count' && (value.fillAlpha ?? 0) > 0 && (
+        <Field label="Fill Opacity">
+          <NumberCombo
+            value={Math.round((value.fillAlpha ?? 0) * 100)}
+            onChange={(pct) => onPatch({ fillAlpha: Math.max(0, Math.min(100, pct)) / 100 })}
+            presets={OPACITIES}
+            unit="%"
+            min={0}
+            max={100}
+            step={5}
+            disabled={off}
+            title="Fill opacity of the count markers"
+            testId="props-count-fill-opacity"
+          />
+        </Field>
+      )}
       {stroke && (<>
       <Field label="Line">
         <select disabled={off} value={value.lineStyle ?? 'solid'} onChange={(e) => onPatch({ lineStyle: e.target.value as PropsBarValue['lineStyle'] })} className={sel} data-testid="props-linestyle">
