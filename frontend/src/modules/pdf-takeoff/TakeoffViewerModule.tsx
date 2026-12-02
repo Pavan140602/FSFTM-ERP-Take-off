@@ -319,6 +319,9 @@ import {
   TEXT_PAD_Y,
   TEXT_BOX_DEFAULT_W,
   TEXT_BOX_MIN_W,
+  TEXT_HANDLE_CURSORS,
+  textBoxHandles,
+  textBoxHandleAt,
   type HitResult,
 } from './data/hit-test';
 import {
@@ -5359,9 +5362,18 @@ export default function TakeoffViewerModule({
     origW: number;
     /** Box height at drag start (PDF units). */
     origH?: number;
+    /** Which handle (0-7, see textBoxHandles); 2 = bottom-right. */
+    handle?: number;
+    /** Box top-left at drag start. */
+    origX?: number;
+    origY?: number;
     /** True once the pointer actually moved. */
     moved: boolean;
   } | null>(null);
+  /** Resize arrow while the pointer is over a text box handle. */
+  const [textHandleCursor, setTextHandleCursor] = useState<string | null>(null);
+  /** The open text editor started from a box the user dragged out. */
+  const textDrawnRef = useRef(false);
   const [dragPreview, setDragPreview] = useState<
     {
       measurementId: string;
@@ -9367,8 +9379,24 @@ export default function TakeoffViewerModule({
           const p = m.points[0]!;
           const tx = p.x * dpr * zoom;
           const ty = p.y * dpr * zoom;
-          const textContent = m.text || m.annotation;
+          // A text box shows only what was typed (an empty box stays empty).
+          const textContent = m.textStyle ? (m.text ?? '') : (m.text || m.annotation);
           const boxW = m.width && m.width > 0 ? m.width : 0;
+          const paintHandles = (bx: number, by: number, bw0: number, bh0: number) => {
+            const hs = 8 * dpr;
+            ctx.save();
+            ctx.setLineDash([]);
+            for (const q of textBoxHandles(bx, by, bw0, bh0)) {
+              const qx = q.x * dpr * zoom;
+              const qy = q.y * dpr * zoom;
+              ctx.fillStyle = '#ffffff';
+              ctx.fillRect(qx - hs / 2, qy - hs / 2, hs, hs);
+              ctx.strokeStyle = '#2563eb';
+              ctx.lineWidth = 1.5 * dpr;
+              ctx.strokeRect(qx - hs / 2, qy - hs / 2, hs, hs);
+            }
+            ctx.restore();
+          };
           if (boxW > 0 && m.textStyle) {
             // FSFTM Text Box (OE-DELIVERY 2026-11-07-text-box): fill, border,
             // font and alignment of its own.
@@ -9376,6 +9404,16 @@ export default function TakeoffViewerModule({
             const lay = layoutTextBox(textContent, boxW, st);
             const bh = Math.max(m.height && m.height > 0 ? m.height : 0, lay.contentHeight);
             drawTextBox(ctx, p.x, p.y, boxW, bh, lay.lines, st, dpr * zoom, annoColor);
+            // An empty box with no border and no fill would be invisible:
+            // a faint dashed frame on screen keeps it findable.
+            if (!textContent.trim() && !st.fill && (st.border === null || st.borderWidth <= 0)) {
+              ctx.save();
+              ctx.strokeStyle = 'rgba(100,116,139,0.8)';
+              ctx.lineWidth = 1 * dpr;
+              ctx.setLineDash([4 * dpr, 3 * dpr]);
+              ctx.strokeRect(tx, ty, boxW * dpr * zoom, bh * dpr * zoom);
+              ctx.restore();
+            }
             if (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)) {
               const bw = boxW * dpr * zoom;
               const bhs = bh * dpr * zoom;
@@ -9385,15 +9423,8 @@ export default function TakeoffViewerModule({
               ctx.setLineDash([4 * dpr, 3 * dpr]);
               ctx.strokeRect(tx - 2 * dpr, ty - 2 * dpr, bw + 4 * dpr, bhs + 4 * dpr);
               ctx.setLineDash([]);
-              if (m.id === selectedMeasurementId) {
-                const hs = 8 * dpr;
-                ctx.fillStyle = '#2563eb';
-                ctx.fillRect(tx + bw - hs / 2, ty + bhs - hs / 2, hs, hs);
-                ctx.strokeStyle = '#ffffff';
-                ctx.lineWidth = 1 * dpr;
-                ctx.strokeRect(tx + bw - hs / 2, ty + bhs - hs / 2, hs, hs);
-              }
               ctx.restore();
+              if (m.id === selectedMeasurementId && !m.locked) paintHandles(p.x, p.y, boxW, bh);
             }
           } else {
           ctx.font = `bold ${TEXT_FONT_PX * dpr * zoom}px sans-serif`;
@@ -9419,12 +9450,7 @@ export default function TakeoffViewerModule({
             ctx.strokeStyle = '#2563eb';
             ctx.lineWidth = 1.5 * dpr;
             ctx.strokeRect(tx, ty, bw, bh);
-            const hs = 8 * dpr;
-            ctx.fillStyle = '#2563eb';
-            ctx.fillRect(tx + bw - hs / 2, ty + bh - hs / 2, hs, hs);
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 1 * dpr;
-            ctx.strokeRect(tx + bw - hs / 2, ty + bh - hs / 2, hs, hs);
+            if (!m.locked) paintHandles(p.x, p.y, boxW, bh / (dpr * zoom));
             ctx.lineWidth = 2 * dpr;
           }
           }
@@ -10970,6 +10996,7 @@ export default function TakeoffViewerModule({
    *  canvas handlers can call it without a dependency entry. */
   const openTextEditor = (target: Measurement | undefined, point: Point) => {
     if (target) {
+      textDrawnRef.current = false;
       setSelectedMeasurementId(target.id);
       setEditingTextId(target.id);
       setTextInputPos(target.points[0]!);
@@ -10986,6 +11013,7 @@ export default function TakeoffViewerModule({
       // (FSFTM); a plain click opens a box of the default width.
       const drawn = pendingTextBoxRef.current;
       pendingTextBoxRef.current = null;
+      textDrawnRef.current = !!drawn;
       setEditingTextId(null);
       setTextInputPos(drawn ? { x: drawn.x, y: drawn.y } : point);
       setTextInputValue('');
@@ -12902,17 +12930,32 @@ export default function TakeoffViewerModule({
       if (!rs) return;
       const cur = pointerToPdf(e);
       if (!cur) return;
-      const nw = Math.max(TEXT_BOX_MIN_W, rs.origW + (cur.x - rs.startPt.x));
+      const h = rs.handle ?? 2;
+      const dx = cur.x - rs.startPt.x;
+      const dy = cur.y - rs.startPt.y;
+      const left = h === 0 || h === 3 || h === 7;
+      const right = h === 1 || h === 2 || h === 5;
+      const top = h === 0 || h === 1 || h === 4;
+      const bottom = h === 2 || h === 3 || h === 6;
+      const nw = Math.max(TEXT_BOX_MIN_W, right ? rs.origW + dx : left ? rs.origW - dx : rs.origW);
       rs.moved = true;
       setMeasurements((prev) =>
         prev.map((m) => {
           if (m.id !== rs.measurementId) return m;
-          if (!m.textStyle) return { ...m, width: nw, height: textBoxHeight(m.text || '', nw) };
-          // FSFTM text box: the corner sets width and height; the height never
-          // goes below what the text needs at that width.
+          const x0 = rs.origX ?? m.points[0]!.x;
+          const y0 = rs.origY ?? m.points[0]!.y;
+          const nx = left ? x0 + (rs.origW - nw) : x0;
+          if (!m.textStyle) {
+            const lh = textBoxHeight(m.text || '', nw);
+            return { ...m, points: [{ ...m.points[0]!, x: nx }, ...m.points.slice(1)], width: nw, height: lh };
+          }
+          // Any side or corner sets the size; the height never goes below
+          // what the text needs at that width.
           const need = layoutTextBox(m.text || '', nw, resolveTextStyle(m.textStyle)).contentHeight;
-          const nh = Math.max(need, (rs.origH ?? need) + (cur.y - rs.startPt.y));
-          return { ...m, width: nw, height: nh };
+          const h0 = rs.origH ?? need;
+          const nh = Math.max(need, bottom ? h0 + dy : top ? h0 - dy : h0);
+          const ny = top ? y0 + (h0 - nh) : y0;
+          return { ...m, points: [{ ...m.points[0]!, x: nx, y: ny }, ...m.points.slice(1)], width: nw, height: nh };
         }),
       );
     },
@@ -12925,6 +12968,7 @@ export default function TakeoffViewerModule({
       const rs = textResizeRef.current;
       textResizeRef.current = null;
       if (!rs) return;
+      if (rs.moved) textSaveAtRef.current = Date.now();
       if (commit && rs.moved) {
         const live = measurementsRef.current.find((m) => m.id === rs.measurementId);
         if (live) {
@@ -13082,6 +13126,26 @@ export default function TakeoffViewerModule({
       // still opens a default-width box (OE-DELIVERY 2026-11-07-text-box).
       if (activeTool === 'text' && e.button === 0 && !showTextInputRef.current) {
         const tp = pointerToPdf(e);
+        // A handle of the selected text box: resize it instead of drawing a new one.
+        const selTx = selectedMeasurementIdRef.current
+          ? measurementsRef.current.find((x) => x.id === selectedMeasurementIdRef.current && x.type === 'text' && x.page === currentPageRef.current && !x.locked && !x.flattened)
+          : undefined;
+        const hIdx = selTx && tp ? textBoxHandleAt(selTx, tp, zoomRef.current || 1) : null;
+        if (selTx && tp && hIdx !== null) {
+          textResizeRef.current = {
+            measurementId: selTx.id,
+            original: { ...selTx, points: [...selTx.points] },
+            startPt: tp,
+            origW: selTx.width && selTx.width > 0 ? selTx.width : TEXT_BOX_DEFAULT_W,
+            origH: selTx.height && selTx.height > 0 ? selTx.height : undefined,
+            handle: hIdx,
+            origX: selTx.points[0]!.x,
+            origY: selTx.points[0]!.y,
+            moved: false,
+          };
+          e.preventDefault();
+          return;
+        }
         if (tp) textDragRef.current = { start: tp, moved: false };
         return;
       }
@@ -13295,6 +13359,9 @@ export default function TakeoffViewerModule({
             startPt: pt,
             origW: m.width && m.width > 0 ? m.width : TEXT_BOX_DEFAULT_W,
             origH: m.height && m.height > 0 ? m.height : undefined,
+            handle: hit.index,
+            origX: m.points[0]!.x,
+            origY: m.points[0]!.y,
             moved: false,
           };
           e.preventDefault();
@@ -13559,6 +13626,16 @@ export default function TakeoffViewerModule({
         return;
       }
       const pt = pointerToPdf(e);
+      {
+        // Resize arrows over the selected text box's handles.
+        const tid = selectedMeasurementIdRef.current;
+        const tm = pt && tid && (activeToolRef.current === 'select' || activeToolRef.current === 'text')
+          ? measurementsRef.current.find((x) => x.id === tid && x.type === 'text' && x.page === currentPageRef.current && !x.locked)
+          : undefined;
+        const hi = tm && pt ? textBoxHandleAt(tm, pt, zoomRef.current || 1) : null;
+        const c = hi !== null ? TEXT_HANDLE_CURSORS[hi]! : null;
+        setTextHandleCursor((prev) => (prev === c ? prev : c));
+      }
 
       // Legend corner/edge hover: show the resize arrow cursor when near a
       // corner or edge of a legend box (no square handles — cursor is the
@@ -13956,6 +14033,7 @@ export default function TakeoffViewerModule({
       }
       if (dragRef.current) handleEditDragMove(e);
       if (legendResizeRef.current) handleLegendResizeMove(e);
+      if (textResizeRef.current) handleTextResizeMove(e);
     };
     const onUp = (e: MouseEvent) => {
       // Catches a primary release outside the canvas, where no React mouseup or
@@ -14002,8 +14080,11 @@ export default function TakeoffViewerModule({
   /* ── Confirm text annotation ──────────────────────────────────────── */
 
   const handleTextConfirm = useCallback(() => {
-    const trimmed = textInputValue.trim();
-    if (!trimmed) {
+    // Keep the user's line breaks and spaces inside; drop only blank edges.
+    const trimmed = textInputValue.replace(/^\s*\n/, '').replace(/\s+$/, '');
+    // Nothing typed in a NEW box: a box the user dragged out stays on the
+    // sheet (empty, to fill in later); a plain click leaves nothing behind.
+    if (!trimmed.trim() && !editingTextId && !textDrawnRef.current) {
       setShowTextInput(false);
       return;
     }
@@ -14011,14 +14092,17 @@ export default function TakeoffViewerModule({
     const tst = resolveTextStyle(textInputStyle);
     const fitH = Math.max(layoutTextBox(trimmed, textInputWidth, tst).contentHeight, textInputMinH);
     if (editingTextId) {
-      // Edit mode: update the existing text annotation in place.
-      setMeasurements((prev) =>
-        prev.map((m) =>
-          m.id === editingTextId
-            ? { ...m, text: trimmed, width: textInputWidth, height: textInputStyle ? fitH : textBoxHeight(trimmed, textInputWidth), textStyle: textInputStyle }
-            : m,
-        ),
-      );
+      // Edit mode: update the existing text annotation in place (an emptied
+      // box stays as an empty box), as one undo step.
+      const before = measurementsRef.current.find((m) => m.id === editingTextId);
+      if (before) {
+        const next = { ...before, text: trimmed, width: textInputWidth, height: textInputStyle ? fitH : textBoxHeight(trimmed, textInputWidth), textStyle: textInputStyle };
+        if (before.text !== next.text || before.width !== next.width || before.height !== next.height || before.textStyle !== next.textStyle) {
+          pushUndo({ kind: 'edit_geometry', measurementId: before.id, previousMeasurement: { ...before, points: [...before.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+        }
+        setMeasurements((prev) => prev.map((m) => (m.id === editingTextId ? next : m)));
+        setSelectedMeasurementId(before.id);
+      }
       setShowTextInput(false);
       setTextInputValue('');
       setEditingTextId(null);
@@ -14043,6 +14127,9 @@ export default function TakeoffViewerModule({
     };
     pushUndo({ kind: 'complete_measurement', measurement: newMeasurement, previousActivePoints: [] });
     setMeasurements((prev) => [...prev, newMeasurement]);
+    // Selected right away, so its handles are there to adjust the box.
+    setSelectedMeasurementId(newMeasurement.id);
+    textDrawnRef.current = false;
     setShowTextInput(false);
     setTextInputValue('');
   }, [textInputValue, textInputPos, currentPage, activeGroup, annotationColor, pushUndo, nextAnnotation, editingTextId, textInputWidth, textInputStyle, textInputMinH, toolTextStyle]);
@@ -24523,6 +24610,8 @@ export default function TakeoffViewerModule({
                       ? 'grabbing'
                       : spaceHeld || panLock
                         ? 'grab'
+                        : textHandleCursor && !showTextInput
+                          ? textHandleCursor
                         : activeTool === 'select'
                           ? (labelRotLive ? 'grabbing' : labelDragId ? 'grabbing' : dragPreview ? 'grabbing' : selectHoverCursor === 'rotate' ? ROTATE_CURSOR : selectHoverCursor ?? legendCursor ?? 'default')
                           : labelDragId || labelRotLive
@@ -25129,6 +25218,13 @@ export default function TakeoffViewerModule({
                         if (e.key === 'Escape') {
                           e.preventDefault();
                           handleTextConfirm();
+                          return;
+                        }
+                        // Enter in a box with nothing typed yet finishes it (the drawn
+                        // box stays); once there is text, Enter is a new line.
+                        if (e.key === 'Enter' && !e.shiftKey && !textInputValue.trim()) {
+                          e.preventDefault();
+                          handleTextConfirm();
                         }
                       }}
                       onBlur={(e) => {
@@ -25145,7 +25241,7 @@ export default function TakeoffViewerModule({
                       autoFocus
                       rows={1}
                       placeholder="Type text… (Enter: new line · Ctrl+Enter, Esc or click outside: done)"
-                      className="outline-none shadow-xl resize-none overflow-hidden ring-2 ring-blue-500/60"
+                      className="block outline-none shadow-xl resize-none overflow-hidden ring-2 ring-blue-500/60"
                       data-testid="text-box-editor"
                       style={{
                         // Exactly the box as it will land on the sheet.
@@ -25163,6 +25259,46 @@ export default function TakeoffViewerModule({
                         boxSizing: 'border-box',
                       }}
                     />
+                    {/* Grab the right side, bottom or corner to size the box
+                        while typing (focus stays in the text). */}
+                    {([
+                      ['r', 'ew-resize', { right: -5, top: '50%', marginTop: -5 }],
+                      ['b', 'ns-resize', { bottom: -5, left: '50%', marginLeft: -5 }],
+                      ['rb', 'nwse-resize', { right: -5, bottom: -5 }],
+                    ] as const).map(([mode, cursor, pos]) => (
+                      <span
+                        key={mode}
+                        className="absolute h-2.5 w-2.5 rounded-sm border border-blue-600 bg-white shadow"
+                        style={{ ...pos, cursor }}
+                        title="Drag to size the box"
+                        data-testid={`text-editor-size-${mode}`}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onPointerDown={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          const ta = (e.currentTarget.parentElement?.querySelector('textarea') ?? null) as HTMLTextAreaElement | null;
+                          const sx = e.clientX;
+                          const sy = e.clientY;
+                          const w0 = textInputWidth;
+                          const h0 = ta ? ta.offsetHeight / zoom : textInputMinH;
+                          const el = e.currentTarget;
+                          el.setPointerCapture(e.pointerId);
+                          const move = (ev: PointerEvent) => {
+                            if (mode !== 'b') setTextInputWidth(Math.max(TEXT_BOX_MIN_W, w0 + (ev.clientX - sx) / zoom));
+                            if (mode !== 'r') setTextInputMinH(Math.max(12, h0 + (ev.clientY - sy) / zoom));
+                          };
+                          const up = () => {
+                            el.removeEventListener('pointermove', move);
+                            el.removeEventListener('pointerup', up);
+                            el.removeEventListener('pointercancel', up);
+                            ta?.focus();
+                          };
+                          el.addEventListener('pointermove', move);
+                          el.addEventListener('pointerup', up);
+                          el.addEventListener('pointercancel', up);
+                        }}
+                      />
+                    ))}
                   </div>
                   );
                 })()}

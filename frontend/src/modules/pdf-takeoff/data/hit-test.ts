@@ -210,6 +210,34 @@ export function minVertices(type: EditableMeasurementType): number {
 
 export type HitKind = 'vertex' | 'edge' | 'body' | 'legend-resize' | 'text-resize';
 
+/** Text box grab handles: 0 top-left, 1 top-right, 2 bottom-right,
+ *  3 bottom-left, 4 top, 5 right, 6 bottom, 7 left. */
+export const TEXT_HANDLE_CURSORS = ['nwse-resize', 'nesw-resize', 'nwse-resize', 'nesw-resize', 'ns-resize', 'ew-resize', 'ns-resize', 'ew-resize'] as const;
+
+/** Where the 8 handles of a text box sit (PDF units). */
+export function textBoxHandles(x: number, y: number, w: number, h: number): { x: number; y: number }[] {
+  return [
+    { x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h },
+    { x: x + w / 2, y }, { x: x + w, y: y + h / 2 }, { x: x + w / 2, y: y + h }, { x, y: y + h / 2 },
+  ];
+}
+
+/** The text box handle under the pointer, or null (z = zoom). */
+export function textBoxHandleAt(m: { points: { x: number; y: number }[]; width?: number; height?: number }, pt: { x: number; y: number }, z: number): number | null {
+  const w = m.width && m.width > 0 ? m.width : 0;
+  const a = m.points[0];
+  if (w <= 0 || !a) return null;
+  const h = m.height && m.height > 0 ? m.height : TEXT_LINE_HEIGHT_PX + TEXT_PAD_Y * 2;
+  const tol = VERTEX_GRAB_PX / z;
+  const hs = textBoxHandles(a.x, a.y, w, h);
+  // Corners first: they win where they overlap an edge handle of a small box.
+  for (const i of [2, 0, 1, 3, 4, 5, 6, 7]) {
+    const q = hs[i]!;
+    if (Math.abs(pt.x - q.x) <= tol && Math.abs(pt.y - q.y) <= tol) return i;
+  }
+  return null;
+}
+
 export interface HitResult {
   kind: HitKind;
   /** For `vertex`: the vertex index. For `edge`: the index of the edge's
@@ -249,6 +277,13 @@ export function hitTest(
   const vertexTol = VERTEX_GRAB_PX / z;
   const edgeTol = GRAB_PX / z;
 
+  // A selected text box: its 8 size handles come first (the top-left one sits
+  // on the anchor point, which would otherwise read as a vertex and move it).
+  if (selected && m.type === 'text' && m.width && m.width > 0) {
+    const hi = textBoxHandleAt(m, pt, z);
+    if (hi !== null) return { kind: 'text-resize', index: hi };
+  }
+
   // 1) Vertex - nearest within the vertex grab radius.
   let bestVertex = -1;
   let bestVertexDist = Infinity;
@@ -274,10 +309,8 @@ export function hitTest(
     const anchor = pts[0]!;
     const h = m.height && m.height > 0 ? m.height : TEXT_LINE_HEIGHT_PX + TEXT_PAD_Y * 2;
     if (selected) {
-      const tol = VERTEX_GRAB_PX / z;
-      if (Math.abs(pt.x - (anchor.x + w)) <= tol && Math.abs(pt.y - (anchor.y + h)) <= tol) {
-        return { kind: 'text-resize', index: 2 };
-      }
+      const hi = textBoxHandleAt(m, pt, z);
+      if (hi !== null) return { kind: 'text-resize', index: hi };
     }
     if (pt.x >= anchor.x && pt.x <= anchor.x + w && pt.y >= anchor.y && pt.y <= anchor.y + h) {
       return { kind: 'body', index: 0 };

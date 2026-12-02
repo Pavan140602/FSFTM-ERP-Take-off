@@ -654,7 +654,7 @@ export function renderMeasurementsOnCanvas(
 
     if (m.type === 'text' && m.points.length >= 1) {
       const p = m.points[0]!;
-      const textContent = m.text || m.annotation;
+      const textContent = m.textStyle ? (m.text ?? '') : (m.text || m.annotation);
       // Text boxes export exactly as drawn on screen: wrapped, with their
       // font, fill and border (OE-DELIVERY 2026-11-07-text-box).
       if (m.width && m.width > 0) {
