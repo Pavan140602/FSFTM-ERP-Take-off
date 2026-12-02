@@ -552,7 +552,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           Lay out framing
         </button>
       )}
-      {popover && !off && mode !== 'none' && (
+      {popover && !off && (
         <span className="flex shrink-0 items-center gap-0.5">
           <button
             type="button"

@@ -125,14 +125,14 @@ describe('pdf-pages', () => {
     const d = await PDFDocument.load(r.bytes);
     const annots = d.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
     const dicts = annots.asArray().map((ref) => d.context.lookup(ref) as unknown as { get: (k: PDFName) => unknown; lookup: (k: PDFName) => unknown });
-    const head = dicts[0];
+    const head = dicts[0]!;
     expect((head.lookup(PDFName.of('Subj')) as PDFHexString).decodeText()).toBe('Polylength Measurement');
     expect(String(head.lookup(PDFName.of('CreationDate')))).toBe('(D:20261130102030Z)');
     expect(String(head.lookup(PDFName.of('C')))).toBe('[ 1 0 0 ]');
     // The value text is grouped under the markup.
     expect(dicts.length).toBe(2);
-    expect(String(dicts[1].get(PDFName.of('RT')))).toBe('/Group');
-    expect(String(dicts[1].get(PDFName.of('IRT')))).toBe(String(annots.get(0)));
+    expect(String(dicts[1]!.get(PDFName.of('RT')))).toBe('/Group');
+    expect(String(dicts[1]!.get(PDFName.of('IRT')))).toBe(String(annots.get(0)));
   });
   it('puts a styled text box on the sheet as its on-screen picture, with its text kept', async () => {
     const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));

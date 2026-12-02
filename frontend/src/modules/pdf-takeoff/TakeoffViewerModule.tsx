@@ -21224,7 +21224,7 @@ export default function TakeoffViewerModule({
           delete nextStyles[tool];
           setToolStyles(nextStyles);
           saveProjectToolDefaults(toolProjectKey, nextStyles);
-          if (isAnnotationTool(tool)) setAnnotationColor(DEFAULT_ANNOTATION_COLORS[tool]);
+          if (isAnnotationTool(activeTool)) setAnnotationColor(DEFAULT_ANNOTATION_COLORS[activeTool]);
           addToast({ type: 'info', title: 'Default reset', message: `${TYPE_LABELS[tool] ?? tool}: starts plain again (black line, no fill).` });
         },
         chestSets: sets,

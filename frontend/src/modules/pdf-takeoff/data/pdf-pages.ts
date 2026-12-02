@@ -451,7 +451,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
         Rect: rect,
         CA: 1,
         ...(isText ? { DA: PDFString.of('/Helv 10 Tf 0 g'), BS: { W: 0 } } : {}),
-        Contents: PDFHexString.fromText(isText ? String(m.text ?? '') : String(m.legendSetup?.title || 'Legend')),
+        Contents: PDFHexString.fromText(isText ? String(m.text ?? '') : String((m as { legendSetup?: { title?: string } }).legendSetup?.title || 'Legend')),
         AP: { N: apRef(doc, rect, `q ${cm} cm /Im1 Do Q`, { CA: 1, images: { Im1: imgRef } }) },
       });
       continue;
