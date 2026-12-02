@@ -4778,6 +4778,9 @@ export default function TakeoffViewerModule({
   /** One click: show / hide every placed legend on the sheet. A hidden legend
    *  is also left out of Download PDF / Export PDF (same as Show/Hide Types). */
   const sheetLegendsHidden = hiddenTypes.has('legend');
+  /** Legends placed anywhere in this drawing (every sheet): the status-bar
+   *  LEGEND button only shows when there is at least one. */
+  const placedLegendCount = useMemo(() => measurements.reduce((n, m) => n + (m.type === 'legend' ? 1 : 0), 0), [measurements]);
   const toggleSheetLegends = () =>
     setHiddenTypes((prev) => {
       const next = new Set(prev);
@@ -25561,6 +25564,24 @@ export default function TakeoffViewerModule({
                 >
                   TRACK
                 </button>
+                {placedLegendCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={toggleSheetLegends}
+                    aria-pressed={!sheetLegendsHidden}
+                    title={sheetLegendsHidden
+                      ? `${placedLegendCount} legend${placedLegendCount === 1 ? ' is' : 's are'} hidden (on the sheets and in downloads). Click to show.`
+                      : `Click to hide the ${placedLegendCount} legend${placedLegendCount === 1 ? '' : 's'} in this drawing (on the sheets and in downloads).`}
+                    className={clsx(
+                      'inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold tracking-wide border',
+                      sheetLegendsHidden ? 'border-border text-content-tertiary' : 'border-oe-blue bg-oe-blue/10 text-oe-blue',
+                    )}
+                    data-testid="fsftm-status-legend"
+                  >
+                    {sheetLegendsHidden ? <EyeOff size={11} aria-hidden="true" /> : <Eye size={11} aria-hidden="true" />}
+                    LEGEND{placedLegendCount > 1 ? ` (${placedLegendCount})` : ''}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setReuseTools((x) => { const next = !x; try { localStorage.setItem('oe-reuse-tools', next ? '1' : '0'); } catch { /* ignore */ } return next; })}
