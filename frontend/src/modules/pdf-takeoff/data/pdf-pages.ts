@@ -218,9 +218,13 @@ const n2 = (v: number) => (Math.round(v * 100) / 100).toString();
 /** A drawn appearance (/AP /N) in page coordinates: BBox = Rect, so the
  *  stream draws exactly where the annotation sits. Every viewer (Chrome,
  *  Edge, Acrobat, FSFTM, FSFTM, pdf.js) then shows it the same. */
-function apRef(doc: PDFDocument, rect: number[], ops: string, opts: { CA?: number; ca?: number; fonts?: Fonts; images?: Record<string, PDFRef> }): PDFRef {
+function apRef(doc: PDFDocument, rect: number[], ops: string, opts: { CA?: number; ca?: number; fillCA?: number; fonts?: Fonts; images?: Record<string, PDFRef> }): PDFRef {
   const resources: Record<string, unknown> = {
-    ExtGState: { GS1: { Type: 'ExtGState', CA: opts.CA ?? 1, ca: opts.ca ?? opts.CA ?? 1 } },
+    ExtGState: {
+      GS1: { Type: 'ExtGState', CA: opts.CA ?? 1, ca: opts.ca ?? opts.CA ?? 1 },
+      // Fill-only strength (line opacity stays its own).
+      GSF: { Type: 'ExtGState', CA: opts.CA ?? 1, ca: opts.fillCA ?? 1 },
+    },
   };
   if (opts.images) resources.XObject = opts.images;
   if (opts.fonts) {
@@ -426,9 +430,10 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     const above = (p: Pt, d: number): Pt => ({ x: p.x + upv.x * d, y: p.y + upv.y * d });
     const pad = w + 2;
     const imgRef = images.get(it);
-    if (m.type === 'legend') {
-      // The legend as the ERP draws it: its picture, stretched over the box
-      // (mapped corner by corner, so it reads upright on rotated sheets too).
+    if (m.type === 'legend' || (m.type === 'text' && it.image && imgRef)) {
+      // The legend / text box as the ERP draws it: its picture, stretched over
+      // the box (mapped corner by corner, so it reads upright on rotated
+      // sheets too) - fonts, colours, fill and border exactly as on screen.
       const im = it.image;
       if (!im || !imgRef) continue;
       const bl = toPdf({ x: im.x, y: im.y + im.h });
@@ -439,12 +444,14 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       const d = sub(tl, bl);
       const rect = rectOf([bl, br, tl, tr], 0);
       const cm = [a.x, a.y, d.x, d.y, bl.x, bl.y].map((v) => (Math.round(v * 1000) / 1000).toString()).join(' ');
+      const isText = m.type === 'text';
       put({
         ...common,
-        Subtype: 'Stamp',
+        Subtype: isText ? 'FreeText' : 'Stamp',
         Rect: rect,
         CA: 1,
-        Contents: PDFHexString.fromText(String(m.legendSetup?.title || 'Legend')),
+        ...(isText ? { DA: PDFString.of('/Helv 10 Tf 0 g'), BS: { W: 0 } } : {}),
+        Contents: PDFHexString.fromText(isText ? String(m.text ?? '') : String(m.legendSetup?.title || 'Legend')),
         AP: { N: apRef(doc, rect, `q ${cm} cm /Im1 Do Q`, { CA: 1, images: { Im1: imgRef } }) },
       });
       continue;
@@ -457,12 +464,15 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       if (dim && pts[0]) label(dim, { x: pts[0].x + ux.x * 14 + upv.x * 10, y: pts[0].y + ux.y * 14 + upv.y * 10 }, 8);
     } else if (CLOSED.has(m.type) && pts.length >= 3) {
       const rect = bbox(pts, pad + (m.type === 'cloud' ? 10 : 0));
-      const filled = m.type === 'area' || m.type === 'volume' || m.type === 'dynamicFill';
-      const fa = Math.max(0.1, Math.min(1, Number(m.fillAlpha ?? 0.3)));
+      const filled = m.type === 'area' || m.type === 'volume' || m.type === 'dynamicFill' || m.type === 'polygon';
+      // Fill strength as the screen paints it (area 15 %, markup polygon 8 %).
+      const fa = Math.max(0, Math.min(1, Number(m.fillAlpha ?? (m.type === 'polygon' ? 0.08 : m.isDeduction ? 0.18 : 0.15))));
+      // The fill colour of its own when set (Properties: Fill).
+      const F = m.isDeduction ? [0.94, 0.27, 0.27] : m.type === 'polygon' ? C : m.fillColor ? rgb(m.fillColor) : C;
       const ops = m.type === 'cloud'
         ? `${strokeHead}${cloudOps(pts, 7)}\nS`
         : filled
-          ? `q /GS1 gs ${C.map(n2).join(' ')} rg ${pathOps(pts, true)} f Q\n${strokeHead}${pathOps(pts, true)}\nS`
+          ? `q /GSF gs ${F.map(n2).join(' ')} rg ${pathOps(pts, true)} f Q\n${strokeHead}${pathOps(pts, true)}\nS`
           : `${strokeHead}${pathOps(pts, true)}\nS`;
       put({
         ...common,
@@ -470,8 +480,8 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
         Rect: rect,
         Vertices: pts.flatMap((q) => [q.x, q.y]),
         ...(m.type === 'cloud' ? { BE: { S: 'C', I: 1 } } : {}),
-        ...(filled ? { IC: C } : {}),
-        AP: { N: apRef(doc, rect, ops, { CA, ca: filled ? fa : CA }) },
+        ...(filled ? { IC: F } : {}),
+        AP: { N: apRef(doc, rect, ops, { CA, fillCA: fa }) },
       });
       if (dim) {
         const cx = pts.reduce((a, q) => a + q.x, 0) / pts.length;
@@ -522,7 +532,10 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       const rect = bbox([pts[0]!, pts[pts.length - 1]!], 0);
       const cx = (rect[0]! + rect[2]!) / 2;
       const cy = (rect[1]! + rect[3]!) / 2;
-      put({ ...common, Subtype: 'Circle', Rect: rect, AP: { N: apRef(doc, rect, `${strokeHead}${ellipseOps(cx, cy, (rect[2]! - rect[0]!) / 2 - w / 2, (rect[3]! - rect[1]!) / 2 - w / 2)} S`, { CA }) } });
+      // Light fill in the line colour, as the screen paints it (6 %).
+      const efa = Math.max(0, Math.min(1, Number(m.fillAlpha ?? 0.06)));
+      const eo = ellipseOps(cx, cy, (rect[2]! - rect[0]!) / 2 - w / 2, (rect[3]! - rect[1]!) / 2 - w / 2);
+      put({ ...common, Subtype: 'Circle', Rect: rect, IC: C, AP: { N: apRef(doc, rect, `q /GSF gs ${C.map(n2).join(' ')} rg ${eo} f Q\n${strokeHead}${eo} S`, { CA, fillCA: efa }) } });
     } else if (m.type === 'pen' && pts.length >= 2) {
       const rect = bbox(pts, pad);
       put({ ...common, Subtype: 'Ink', Rect: rect, InkList: [pts.flatMap((q) => [q.x, q.y])], AP: { N: apRef(doc, rect, `${strokeHead}${pathOps(pts, false)}\nS`, { CA }) } });

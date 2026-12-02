@@ -11928,6 +11928,13 @@ export default function TakeoffViewerModule({
       }
 
       if (activeTool === 'text') {
+        // The editor is still open (focus went to the top bar): this click
+        // finishes that box instead of opening another one over it.
+        if (showTextInputRef.current) {
+          handleTextConfirmRef.current?.();
+          textSaveAtRef.current = 0;
+          return;
+        }
         // The click that blurred the editor open above already saved and
         // closed it — do not reopen a new box at that same click.
         if (Date.now() - textSaveAtRef.current < 600) {
@@ -15738,6 +15745,29 @@ export default function TakeoffViewerModule({
     const p = m.points[0]!;
     return { png: new Uint8Array(await blob.arrayBuffer()), x: p.x - pad / px, y: p.y - pad / px, w: c.width / px, h: c.height / px };
   };
+  /** A text box as the screen draws it (font, colours, fill, border,
+   *  alignment), for the downloaded PDF. */
+  const textBoxPng = async (m: Measurement): Promise<{ png: Uint8Array; x: number; y: number; w: number; h: number } | null> => {
+    const w = m.width ?? 0;
+    const a = m.points[0];
+    if (!a || w <= 0 || !m.textStyle) return null;
+    const st = resolveTextStyle(m.textStyle);
+    const lay = layoutTextBox(m.text ?? '', w, st);
+    const h = Math.max(m.height && m.height > 0 ? m.height : 0, lay.contentHeight);
+    // Nothing to show (empty box, no border, no fill): nothing printed.
+    if (!(m.text ?? '').trim() && !st.fill && (st.border === null || st.borderWidth <= 0)) return null;
+    const px = Math.max(1, Math.min(4, 6000 / Math.max(1, w, h)));
+    const pad = 2;
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(w * px) + pad * 2;
+    c.height = Math.ceil(h * px) + pad * 2;
+    const cx = c.getContext('2d');
+    if (!cx) return null;
+    drawTextBox(cx, pad / px, pad / px, w, h, lay.lines, st, px, resolveMeasurementColor(m, groupColorMap));
+    const blob = await new Promise<Blob | null>((res) => c.toBlob(res, 'image/png'));
+    if (!blob) return null;
+    return { png: new Uint8Array(await blob.arrayBuffer()), x: a.x - pad / px, y: a.y - pad / px, w: c.width / px, h: c.height / px };
+  };
   const legendVisibleColumnsRef = useRef(legendVisibleColumns);
   legendVisibleColumnsRef.current = legendVisibleColumns;
 
@@ -17014,6 +17044,12 @@ export default function TakeoffViewerModule({
       // Placed legends go on the sheet as the picture the screen draws.
       const legendImages = new Map<string, pdfPages.AnnotInput['image']>();
       for (const m of visible) {
+        // Text boxes too, so the printed box looks exactly as on screen.
+        if (m.type === 'text' && m.textStyle && (m.width ?? 0) > 0) {
+          const img = await textBoxPng(m);
+          if (img) legendImages.set(m.id, img);
+          continue;
+        }
         if (!legendShown(m)) continue;
         const img = await legendPng(m);
         if (img) legendImages.set(m.id, img);
@@ -20748,6 +20784,59 @@ export default function TakeoffViewerModule({
     () => measurements.filter((m) => propsSelectedIds.has(m.id)),
     [measurements, propsSelectedIds],
   );
+  /** Text boxes: their bar sits at the top (not on the sheet, where it moved
+   *  with the page) and replaces the other top rows while in use. */
+  const selTextBoxes = measurements.filter(
+    (m) => m.type === 'text' && m.page === currentPage && (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)) && (m.width ?? 0) > 0,
+  );
+  const textBarActive = showTextInput || selTextBoxes.length > 0 || activeTool === 'text';
+  const renderTextTopBar = (): React.ReactNode => {
+    if (showTextInput) {
+      return (
+        <TextFormatBar
+          style={textInputStyle ? resolveTextStyle(textInputStyle) : LEGACY_TEXT_STYLE}
+          markupColour={annotationColor}
+          caption={editingTextId ? 'Text box:' : 'New text box:'}
+          onChange={(patch) => setTextInputStyle((s0) => ({ ...(s0 ?? LEGACY_TEXT_STYLE), ...patch }))}
+        />
+      );
+    }
+    if (selTextBoxes.length > 0) {
+      const first = selTextBoxes[0]!;
+      return (
+        <TextFormatBar
+          style={first.textStyle ? resolveTextStyle(first.textStyle) : LEGACY_TEXT_STYLE}
+          markupColour={first.color || annotationColor}
+          caption={selTextBoxes.length > 1 ? `${selTextBoxes.length} text boxes:` : 'Text box:'}
+          onChange={(patch) => {
+            const ids = new Set(selTextBoxes.map((x) => x.id));
+            setMeasurements((prev) =>
+              prev.map((m) => {
+                if (!ids.has(m.id) || m.locked || m.flattened) return m;
+                const own = { ...(m.textStyle ?? LEGACY_TEXT_STYLE), ...patch };
+                const need = layoutTextBox(m.text || '', m.width || TEXT_BOX_DEFAULT_W, resolveTextStyle(own)).contentHeight;
+                const next = { ...m, textStyle: own, height: Math.max(m.height ?? 0, need) };
+                pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+                return next;
+              }),
+            );
+          }}
+        />
+      );
+    }
+    if (activeTool === 'text') {
+      return (
+        <TextFormatBar
+          style={resolveTextStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle })}
+          markupColour={annotationColor}
+          caption="New text boxes:"
+          onChange={(patch) => setToolTextStyle((s0) => ({ ...s0, ...patch }))}
+        />
+      );
+    }
+    return null;
+  };
+
   const propsBar = useMemo(() => {
     const first = propsSelected[0];
     const defaults = {
@@ -23999,7 +24088,9 @@ export default function TakeoffViewerModule({
             <div className="relative z-30 h-0" data-testid="props-overlay-host">
             {/* Below the tab names (h-7): the file tabs always stay visible. */}
             <div className="absolute inset-x-0 top-7 drop-shadow-md">
-            {selectedMeasurement?.type === 'legend' ? (
+            {textBarActive ? (
+            <div className="mb-1.5" data-testid="text-top-bar-host">{renderTextTopBar()}</div>
+            ) : selectedMeasurement?.type === 'legend' ? (
             <div className="mb-1.5" data-testid="legend-props-bar-host">
               <LegendPropertiesPanel
                 layout="bar"
@@ -24046,7 +24137,7 @@ export default function TakeoffViewerModule({
             )}
             {/* Everyday markup actions at the top while markups are selected,
                 so the user need not right-click for them. */}
-            {propsSelected.length > 0 && activePoints.length === 0 && (() => {
+            {!textBarActive && propsSelected.length > 0 && activePoints.length === 0 && (() => {
               const sel = propsSelected;
               const anchor = (sel.find((x) => selectedLedgerIds.has(x.id)) ?? sel[0]!).id;
               const one = sel.length === 1 ? sel[0]! : null;
@@ -25106,52 +25197,6 @@ export default function TakeoffViewerModule({
                     data-testid="text-drag-rect"
                   />
                 )}
-                {/* Selected text box(es), or the Text Box tool's default: the properties bar (OE-DELIVERY 2026-11-07-text-box). */}
-                {!showTextInput && (() => {
-                  const selText = measurements.filter(
-                    (m) => m.type === 'text' && m.page === currentPage && (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)) && (m.width ?? 0) > 0,
-                  );
-                  if (selText.length === 0) {
-                    if (activeTool !== 'text') return null;
-                    return (
-                      <div className="absolute left-2 z-20" style={{ top: `${overlayTop + 8}px` }}>
-                        <TextFormatBar
-                          style={resolveTextStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle })}
-                          markupColour={annotationColor}
-                          caption="New text boxes:"
-                          onChange={(patch) => setToolTextStyle((s) => ({ ...s, ...patch }))}
-                        />
-                      </div>
-                    );
-                  }
-                  const first = selText[0]!;
-                  const anchor = first.points[0]!;
-                  return (
-                    <div
-                      className="absolute z-20"
-                      style={{ left: `${anchor.x * zoom}px`, top: `${anchor.y * zoom + overlayTop - 6}px`, transform: 'translateY(-100%)' }}
-                    >
-                      <TextFormatBar
-                        style={first.textStyle ? resolveTextStyle(first.textStyle) : LEGACY_TEXT_STYLE}
-                        markupColour={first.color || annotationColor}
-                        caption={selText.length > 1 ? `${selText.length} text boxes:` : undefined}
-                        onChange={(patch) => {
-                          const ids = new Set(selText.map((x) => x.id));
-                          setMeasurements((prev) =>
-                            prev.map((m) => {
-                              if (!ids.has(m.id)) return m;
-                              const own = { ...(m.textStyle ?? LEGACY_TEXT_STYLE), ...patch };
-                              const need = layoutTextBox(m.text || '', m.width || TEXT_BOX_DEFAULT_W, resolveTextStyle(own)).contentHeight;
-                              const next = { ...m, textStyle: own, height: need };
-                              pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
-                              return next;
-                            }),
-                          );
-                        }}
-                      />
-                    </div>
-                  );
-                })()}
                 {/* Text Select: the drag box and the selected lines (update 21). */}
                 {textSelBox && (
                   <div
@@ -25232,15 +25277,6 @@ export default function TakeoffViewerModule({
                       top: `${textInputPos.y * zoom + overlayTop}px`,
                     }}
                   >
-                    <div className="absolute bottom-full left-0 mb-1.5 w-max max-w-[640px]">
-                      <TextFormatBar
-                        style={est}
-                        markupColour={annotationColor}
-                        onChange={(patch) => {
-                          setTextInputStyle((s0) => ({ ...(s0 ?? LEGACY_TEXT_STYLE), ...patch }));
-                        }}
-                      />
-                    </div>
                     <textarea
                       value={textInputValue}
                       onChange={(e) => setTextInputValue(e.target.value)}

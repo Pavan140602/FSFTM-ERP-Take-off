@@ -152,13 +152,9 @@ export default function TextFormatBar({ style, markupColour, onChange, caption }
         </>
       )}
       {sep}
-      <span className="text-content-tertiary">Line Space</span>
-      <NumberCombo value={style.lineHeight} onChange={(v) => onChange({ lineHeight: v })} presets={[1, 1.15, 1.25, 1.5, 2, 2.5, 3]} unit="×" min={0.8} max={3} step={0.05} title="Line spacing" testId="text-line-space" inputClass="w-9" />
       <span className="text-content-tertiary">Margin</span>
       <NumberCombo value={style.padding} onChange={(v) => onChange({ padding: v })} presets={[0, 2, 4, 6, 8, 10, 12, 16, 20]} unit="pt" min={0} max={100} step={1} sliderMax={40} title="Margin inside the box" testId="text-margin" inputClass="w-9" />
-      {sep}
-      <span className="text-content-tertiary">Opacity</span>
-      <NumberCombo value={Math.round(style.opacity * 100)} onChange={(v) => onChange({ opacity: v / 100 })} presets={PCTS.filter((p) => p >= 10)} unit="%" min={10} max={100} step={5} title="Opacity" testId="text-opacity" inputClass="w-9" />
+
     </div>
   );
 }

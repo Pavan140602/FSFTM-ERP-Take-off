@@ -134,6 +134,17 @@ describe('pdf-pages', () => {
     expect(String(dicts[1].get(PDFName.of('RT')))).toBe('/Group');
     expect(String(dicts[1].get(PDFName.of('IRT')))).toBe(String(annots.get(0)));
   });
+  it('puts a styled text box on the sheet as its on-screen picture, with its text kept', async () => {
+    const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));
+    const tb = { id: 'T1', type: 'text', page: 1, points: [{ x: 20, y: 30 }], width: 120, height: 40, text: 'Hello', textStyle: { font: 'Calibri' }, value: 0, unit: '', label: '', annotation: 'Text 1', group: 'General' } as unknown as Measurement;
+    const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
+    const r = await saveVectorPdf(await threePages(), new Map([[1, [{ m: tb, color: '#000000', toPdf, text: '', image: { png, x: 20, y: 30, w: 120, h: 40 } }]]]), makeSnapshot([tb], { 1: 1 }, { 1: { w: 600, h: 400 } }));
+    expect(r.annots).toBe(1);
+    const d = await PDFDocument.load(r.bytes);
+    const a = d.context.lookup(d.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).get(0)) as unknown as { get: (k: PDFName) => unknown; lookup: (k: PDFName) => unknown };
+    expect(String(a.get(PDFName.of('Subtype')))).toBe('/FreeText');
+    expect((a.lookup(PDFName.of('Contents')) as PDFHexString).decodeText()).toBe('Hello');
+  });
   it('skips a legend that has no picture', async () => {
     const lg = { id: 'L2', type: 'legend', page: 1, points: [{ x: 50, y: 60 }], value: 0, unit: '', label: '', annotation: 'Legend', group: 'General' } as unknown as Measurement;
     const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
