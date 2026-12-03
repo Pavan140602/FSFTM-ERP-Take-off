@@ -704,7 +704,9 @@ multiSelect && rows.length > 0 && rows.every((r) => selectedIds?.has(r.measureme
   // Sorted by a text column with no grouping chosen: the list is cut into
   // runs of the same value, each closed by a heavy line and its totals.
   const DIVIDE_BY = ['type', 'subject', 'label', 'material', 'group', 'page', 'author', 'date', 'comments', 'unit'];
-  const effGroupBy = groupBy !== 'none' ? groupBy : (DIVIDE_BY.includes(String(sortCol)) || String(sortCol).startsWith('custom:') ? String(sortCol) : 'none');
+  const sortDivides = DIVIDE_BY.includes(String(sortCol)) || String(sortCol).startsWith('custom:');
+  // A column picked under "Group by" wins; the default (Group / none) gives way to the sorted column.
+  const effGroupBy = (groupBy === 'none' || groupBy === 'group') && sortDivides ? String(sortCol) : groupBy;
   // Build a grouped structure so we can slot subtotal rows between groups.
   const groupKeyOf = (m: Measurement): string => {
     if (effGroupBy === 'none') return '';
@@ -1123,7 +1125,7 @@ if (sortCol === col) {
           <div className="mb-2 mt-1 space-y-0.5 text-[11px] text-content-primary" role="radiogroup" aria-label="Rows to export">
             <label className="flex cursor-pointer items-center gap-2">
               <input type="radio" name="ledger-csv-rows" checked={csvAllRows} onChange={() => setCsvAllRows(true)} className="accent-oe-blue" data-testid="ledger-csv-rows-all" />
-              {csvScope === 'all' ? 'All sheets' : csvScope === 'page' ? 'This sheet' : 'Chosen sheets'} ({exportAllMeasurements.length} markups in the drawing)
+              Whole drawing ({exportAllMeasurements.length} markups), by sheet:
             </label>
             {csvAllRows && (
               <div className="ml-6 space-y-0.5 pb-0.5">
