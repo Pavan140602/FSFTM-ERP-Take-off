@@ -7915,9 +7915,15 @@ export default function TakeoffViewerModule({
     if (calibrationWarnShownRef.current) return;
     if (isCalibrated) return;
     if (measurements.length === 0) return;
-    // Only count "real" measurements, not annotations.
+    // Only count "real" measurements, not annotations - and only ones drawn
+    // just now. Markups loaded when the drawing opens (a refresh) arrive before
+    // the page's saved scale is applied; they must not raise this warning.
+    const freshlyDrawn = (m: Measurement): boolean => {
+      const ts = Date.parse(m.createdAt ?? '') || Number(/^m_(\d{10,})/.exec(m.id)?.[1] ?? 0);
+      return ts > 0 && Date.now() - ts < 20000;
+    };
     const hasRealMeasurement = measurements.some(
-      (m) => !ANNOTATION_TOOLS.includes(m.type as AnnotationToolType),
+      (m) => !ANNOTATION_TOOLS.includes(m.type as AnnotationToolType) && !m.serverId && freshlyDrawn(m),
     );
     if (!hasRealMeasurement) return;
     calibrationWarnShownRef.current = true;
