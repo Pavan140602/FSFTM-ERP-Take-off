@@ -10859,6 +10859,9 @@ export default function TakeoffViewerModule({
           if (m.page !== currentPage) continue;
           if (!selectedLedgerIds.has(m.id) || m.id === selectedMeasurementId) continue;
           if (m.points.length === 0) continue;
+          // No dashed ghost frame round a callout / cloud picked up with its group
+          // (it only spanned the points, not the box, so it never matched).
+          if (m.type === 'callout' || m.type === 'cloud') continue;
           let bx0 = Infinity, by0 = Infinity, bx1 = -Infinity, by1 = -Infinity;
           for (const p of m.points) {
             if (p.x < bx0) bx0 = p.x;
