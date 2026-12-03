@@ -584,7 +584,6 @@ import {
   readViewPref,
   readWorkspace,
   registerFullscreenViewer,
-  takeEscNotice,
   toggleFullscreen,
   type ViewPref,
 } from './data/fullscreen';
@@ -3725,17 +3724,8 @@ export default function TakeoffViewerModule({
    * column is flex-sized, so it claims the extra space automatically. */
   const toggleTakeoffFullscreen = useCallback(() => toggleFullscreen(), []);
   useEffect(() => registerFullscreenViewer(), []);
-  // On a plain http:// server address the browser does not allow the Esc
-  // lock, so Esc leaves full screen there: say so once, and how to fix it.
-  useEffect(() => {
-    if (!isTakeoffFullscreen || !takeEscNotice()) return;
-    useToastStore.getState().addToast({
-      type: 'info',
-      title: 'Esc leaves full screen on this address',
-      message: 'The browser only lets the page keep Esc on an https:// address (or localhost). Click the drawing to go full screen again, or open the site over https.',
-    });
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isTakeoffFullscreen]);
+  // (On a plain http:// address the browser keeps Esc for itself, so Esc leaves
+  // full screen there; no notice is shown about it.)
   // Full screen is the chosen mode but not on yet (just signed in / page
   // reloaded): go full screen on the first click in the viewer.
   useEffect(() => {
