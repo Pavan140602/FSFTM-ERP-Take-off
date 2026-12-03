@@ -92,7 +92,7 @@ export function NativeSwatch({ value, title, onPick, testId, none }: { value: st
   );
 }
 
-export default function TextFormatBar({ style, markupColour, onChange, caption, arrow, onAddArrow, addingArrow }: TextFormatBarProps) {
+export default function TextFormatBar({ style, markupColour, onChange, caption, onSetDefault, onResetDefault, arrow, onAddArrow, addingArrow, noun = 'text boxes' }: TextFormatBarProps) {
   const textColour = style.color || markupColour;
   const border = style.border === undefined ? textColour : style.border;
   const sep = <span className="mx-0.5 h-5 w-px bg-border" />;
@@ -206,6 +206,17 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       >
         Auto size
       </button>
+      {(onSetDefault || onResetDefault) && sep}
+      {onSetDefault && (
+        <button type="button" onMouseDown={keep} onClick={onSetDefault} className="h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary" title={`New ${noun} in this project start with this look`} data-testid="text-set-default">
+          Set as Default
+        </button>
+      )}
+      {onResetDefault && (
+        <button type="button" onMouseDown={keep} onClick={onResetDefault} className="h-6 rounded px-1.5 text-content-tertiary hover:bg-surface-secondary hover:text-content-primary" title={`New ${noun} start plain again (black text, thin border, no fill)`} data-testid="text-reset-default">
+          Reset
+        </button>
+      )}
     </div>
   );
 }

@@ -331,16 +331,36 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         {popOpen && popover && !off && (
           <div className="absolute left-0 top-full z-50 mt-1 w-[330px] rounded-md border border-border bg-surface-elevated p-2.5 shadow-xl" data-testid="props-tool-popover">
             <div className="grid grid-cols-[52px_1fr] items-center gap-x-2 gap-y-1.5 text-[11px]">
-              <span className="text-right text-content-secondary">Subject:</span>
-              <TextField value={popover.subject} onCommit={popover.onSubject} placeholder="e.g. Polylength Measurement" width="w-full" testId="pop-subject" />
-              <span className="text-right text-content-secondary">Label:</span>
-              <TextField value={popover.label} onCommit={popover.onLabel} placeholder="e.g. W12x26" width="w-full" testId="pop-label" />
+              {/* Only what this tool has: a highlighter has no name or label; a text box or arrow has no measured label. */}
+              {!hl && (
+                <>
+                  <span className="text-right text-content-secondary">Subject:</span>
+                  <TextField value={popover.subject} onCommit={popover.onSubject} placeholder={`e.g. ${title} Measurement`} width="w-full" testId="pop-subject" />
+                </>
+              )}
+              {!hl && label !== undefined && (
+                <>
+                  <span className="text-right text-content-secondary">Label:</span>
+                  <TextField value={popover.label} onCommit={popover.onLabel} placeholder="e.g. W12x26" width="w-full" testId="pop-label" />
+                </>
+              )}
+              {measure && (
+                <>
+                  <span className="text-right text-content-secondary">Measures:</span>
+                  <span className="text-content-primary" data-testid="pop-measures">
+                    {type === 'count' ? 'Count (each)' : type === 'volume' ? 'Volume' : areal ? 'Area and perimeter' : type === 'angle' ? 'Angle' : 'Length'}
+                  </span>
+                </>
+              )}
               <span className="text-right text-content-secondary">Layer:</span>
               <select value={popover.layer} onChange={(e) => popover.onLayer(e.target.value)} className={clsx(sel, 'w-full')} data-testid="pop-layer">
                 {Array.from(new Set([popover.layer, ...popover.layers])).filter(Boolean).map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </div>
-            <div className="mt-2.5 grid grid-cols-1 gap-2">
+            <div className="mt-2.5 grid grid-cols-2 gap-2">
+              <button type="button" onClick={() => { popover.onSetDefault(); setPopOpen(false); }} className="h-7 rounded border border-border bg-surface-primary text-[11px] hover:bg-surface-secondary" data-testid="pop-set-default">
+                Set as Default
+              </button>
               <div className="relative">
                 <button type="button" onClick={() => setChestOpen((v) => !v)} className="flex h-7 w-full items-center justify-center gap-1 rounded border border-border bg-surface-primary text-[11px] hover:bg-surface-secondary" data-testid="pop-add-chest">
                   Add to Tool Chest <ChevronDown size={11} />
@@ -669,6 +689,24 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         >
           Lay out framing
         </button>
+      )}
+      {popover && !off && (
+        <span className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={popover.onSetDefault}
+            className="h-6 rounded border border-border bg-surface-primary px-2 text-[11px] hover:bg-surface-secondary"
+            title={mode === 'selection' ? 'New markups of this kind start with this look (this project)' : 'This tool starts with this look every time (this project)'}
+            data-testid="props-set-default"
+          >
+            Set as Default
+          </button>
+          {popover.onResetDefault && (
+            <button type="button" onClick={popover.onResetDefault} className="h-6 rounded px-1.5 text-[11px] font-medium text-content-secondary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="props-reset-default">
+              Reset
+            </button>
+          )}
+        </span>
       )}
       {onMirror && mode === 'selection' && (
         <Group title="Mirror">

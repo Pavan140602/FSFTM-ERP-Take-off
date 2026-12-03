@@ -16238,7 +16238,7 @@ export default function TakeoffViewerModule({
           for (const col of legendColumnDefs) {
             switch (col.key) {
               case 'count':
-                cells[col.key] = `×${ms.length}`;
+                cells[col.key] = String(ms.length);
                 break;
               case 'subject':
                 cells[col.key] = uniqJoin(ms.map((m) => (m.customFields?.Subject || (legendStyle === 'fsftm' ? legendTypeLabel(m.type) : '') || '') as string));
@@ -16278,7 +16278,7 @@ export default function TakeoffViewerModule({
                 break;
               }
               case 'qty':
-                cells[col.key] = `×${ms.reduce((s, m) => s + (m.multiplier ?? 1), 0)}`;
+                cells[col.key] = String(ms.reduce((s, m) => s + (m.multiplier ?? 1), 0));
                 break;
               case 'author':
                 cells[col.key] = uniqJoin(ms.map((m) => m.author || ''));
@@ -16361,7 +16361,7 @@ export default function TakeoffViewerModule({
             for (const col of legendColumnDefs) {
               switch (col.key) {
                 case 'count':
-                  cells[col.key] = `×${ms.length}`;
+                  cells[col.key] = String(ms.length);
                   break;
                 case 'subject':
                   cells[col.key] = uniqJoin(ms.map((m) => (m.customFields?.Subject || (legendStyle === 'fsftm' ? legendTypeLabel(m.type) : '') || '') as string));
@@ -16401,7 +16401,7 @@ export default function TakeoffViewerModule({
                   break;
                 }
                 case 'qty':
-                  cells[col.key] = `×${ms.reduce((s, m) => s + (m.multiplier ?? 1), 0)}`;
+                  cells[col.key] = String(ms.reduce((s, m) => s + (m.multiplier ?? 1), 0));
                   break;
                 case 'author':
                   cells[col.key] = uniqJoin(ms.map((m) => m.author || ''));
