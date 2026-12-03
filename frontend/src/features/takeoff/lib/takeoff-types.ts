@@ -133,6 +133,8 @@ export interface Measurement {
   countShape?: import('../../../modules/pdf-takeoff/data/count-shapes').CountShape;
   /** Count marker size (radius, PDF units). */
   countSize?: number;
+  /** Markups that move / select as one (Cloud+ cloud and its comment ...). */
+  markupGroupId?: string;
   /** Callout: the box's turn (radians) and the knee lengths dragged, per box side. */
   calloutRot?: number;
   calloutKnees?: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>;

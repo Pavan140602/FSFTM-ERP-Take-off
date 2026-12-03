@@ -114,6 +114,8 @@ interface Measurement {
   countShape?: import('./data/count-shapes').CountShape;
   /** Count marker size (radius, PDF units). */
   countSize?: number;
+  /** Markups that move / select as one (Cloud+ cloud and its comment, highlight lines). */
+  markupGroupId?: string;
   /** Callout: the box's turn (radians) and the knee lengths dragged, per box side. */
   calloutRot?: number;
   calloutKnees?: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>;
@@ -500,6 +502,7 @@ function toApiFormat(
       stroke_alpha: m.strokeAlpha,
       count_shape: m.countShape,
       count_size: m.countSize,
+      markup_group_id: m.markupGroupId,
       callout_rot: m.calloutRot,
       callout_knees: m.calloutKnees,
       // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties).
@@ -595,6 +598,7 @@ function syncSignature(m: Measurement): string {
     sa: m.strokeAlpha ?? null,
     csh: m.countShape ?? null,
     csz: m.countSize ?? null,
+    mgi: m.markupGroupId ?? null,
     crot: m.calloutRot ?? null,
     ckn: m.calloutKnees ?? null,
     ls: m.lineStyle ?? null,
@@ -707,6 +711,7 @@ function toApiUpdate(
     stroke_alpha: m.strokeAlpha,
     count_shape: m.countShape ?? null,
     count_size: m.countSize ?? null,
+    markup_group_id: m.markupGroupId ?? null,
     callout_rot: m.calloutRot ?? null,
     callout_knees: m.calloutKnees ?? null,
     // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties); NULL clears.
@@ -851,6 +856,7 @@ function fromApiFormat(r: MeasurementResponse): Measurement {
     strokeAlpha: (meta.stroke_alpha as number) ?? undefined,
     countShape: isCountShape(meta.count_shape) ? meta.count_shape : undefined,
     countSize: typeof meta.count_size === 'number' && meta.count_size > 0 ? (meta.count_size as number) : undefined,
+    markupGroupId: typeof meta.markup_group_id === 'string' && meta.markup_group_id ? (meta.markup_group_id as string) : undefined,
     calloutRot: typeof meta.callout_rot === 'number' && Number.isFinite(meta.callout_rot) && meta.callout_rot !== 0 ? (meta.callout_rot as number) : undefined,
     calloutKnees: cleanKnees(meta.callout_knees),
     lineStyle: isLineStyle(meta.line_style) ? meta.line_style : undefined,

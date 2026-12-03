@@ -68,6 +68,7 @@ import { wordsFromItems, wordsInRect, wordsBetween, markerBand, wordChunks, grou
 import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDialog, type ExtractOptions } from './components/PageToolsDialogs';
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import { polylineMiddle } from './data/label-anchor';
+import BulkPropertiesPanel, { type BulkItem } from './components/BulkPropertiesPanel';
 import { mirrorPatch, mirrorBounds, NOT_MIRRORABLE, type MirrorAxis } from './data/mirror';
 import ThumbMarkups, { type ThumbItem } from './components/ThumbMarkups';
 import * as pdfPages from './data/pdf-pages';
@@ -140,6 +141,7 @@ import {
   Group,
   Ungroup,
   Settings2,
+  SlidersHorizontal,
   Info,
   HelpCircle,
   Undo2,
@@ -1753,6 +1755,30 @@ function signedArea(points: Point[]): number {
 }
 
 /** Multiply ghost data for the track preview. */
+/** The markups a Multiply works on (the dialog's ids, still on the sheet). */
+function multiplySourcesOf(dlg: { measurementId: string; ids: string[] }, all: readonly Measurement[]): Measurement[] {
+  const out: Measurement[] = [];
+  for (const id of dlg.ids.length ? dlg.ids : [dlg.measurementId]) {
+    const m = all.find((x) => x.id === id);
+    if (m) out.push(m);
+  }
+  return out;
+}
+/** Every copy of every source, copy by copy (``dir`` x ``dist`` x copy number). */
+function multiplyGhostArr(srcs: Measurement[], dir: Point, dist: number, copies: number): Point[][] {
+  const arr: Point[][] = [];
+  for (let i = 1; i <= copies; i++) for (const s of srcs) arr.push(s.points.map((p) => ({ x: p.x + dir.x * dist * i, y: p.y + dir.y * dist * i })));
+  return arr;
+}
+/** The middle of all the sources' points. */
+function multiplyCentre(srcs: Measurement[]): Point {
+  let sx = 0;
+  let sy = 0;
+  let n = 0;
+  for (const s of srcs) for (const p of s.points) { sx += p.x; sy += p.y; n++; }
+  return n ? { x: sx / n, y: sy / n } : { x: 0, y: 0 };
+}
+
 interface MultiplyGhostData {
   points: Point[][];
   srcCenter: Point;
@@ -1821,7 +1847,9 @@ function drawMultiplyGhost(
     ctx.globalAlpha = 1;
     ctx.setLineDash([]);
     ctx.font = `700 ${13 * dpr}px sans-serif`;
-    const num = `${idx + 1}`;
+    // Several sources: the copies of one step share its number.
+    const perCopy = Math.max(1, Math.round(ghostPts.length / Math.max(1, ghost.copies)));
+    const num = `${Math.floor(idx / perCopy) + 1}`;
     const tw = ctx.measureText(num).width;
     const pad = 5 * dpr;
     ctx.fillStyle = '#2563EB';
@@ -5038,7 +5066,8 @@ export default function TakeoffViewerModule({
   /** Multiply dialog: linear FSFTM-style copy. Null when closed; carries
    *  the source measurement id. Direction/Distance/Copies/Preview mirror
    *  FSFTM's Multiply dialog. */
-  const [multiplyDialog, setMultiplyDialog] = useState<{ measurementId: string } | null>(null);
+  /** ``ids``: every markup being multiplied (the whole selection when it is all one kind). */
+  const [multiplyDialog, setMultiplyDialog] = useState<{ measurementId: string; ids: string[] } | null>(null);
   const multiplyDialogRef = useRef(multiplyDialog);
   multiplyDialogRef.current = multiplyDialog;
   /** Where the user dragged the Multiply dialog (top-left, viewport px);
@@ -5265,6 +5294,9 @@ export default function TakeoffViewerModule({
   const [hiddenMeasurements, setHiddenMeasurements] = useState<Set<string>>(new Set());
   /** The pointer is on the "N Markups Hidden" badge: show them faintly where they are. */
   const [hiddenPeek, setHiddenPeek] = useState(false);
+  /** Top-toolbar Mirror menu: open, and whether it makes a copy (default) or flips in place. */
+  const [mirrorMenu, setMirrorMenu] = useState(false);
+  const [mirrorCopyTool, setMirrorCopyTool] = useState(true);
   /** Markups hidden one by one (right-click > Hide) or by type. */
   const hiddenMarkupCount = useMemo(
     () => measurements.reduce((n, m) => n + (hiddenMeasurements.has(m.id) || hiddenTypes.has(m.type) ? 1 : 0), 0),
@@ -5822,10 +5854,10 @@ export default function TakeoffViewerModule({
   }, [measurements, ledgerDocKey]);
 
   /* ── FSFTM left panel, sheet index, overlay, sync, units, text (OE-DELIVERY 2026-11-02-fsftm-left-panel) ── */
-  const [leftTab, setLeftTab] = useSharedState<'thumbs' | 'index' | 'layers' | 'side' | 'measure' | 'scale' | 'team' | 'studio'>('ui.leftTab', () => {
+  const [leftTab, setLeftTab] = useSharedState<'thumbs' | 'index' | 'layers' | 'side' | 'measure' | 'scale' | 'team' | 'studio' | 'bulk'>('ui.leftTab', () => {
     try {
       const v = localStorage.getItem('takeoff.leftTab');
-      return v === 'index' || v === 'layers' || v === 'side' || v === 'measure' || v === 'scale' || v === 'team' || v === 'studio' ? v : 'thumbs';
+      return v === 'index' || v === 'layers' || v === 'side' || v === 'measure' || v === 'scale' || v === 'team' || v === 'studio' || v === 'bulk' ? v : 'thumbs';
     } catch {
       return 'thumbs';
     }
@@ -5868,8 +5900,8 @@ export default function TakeoffViewerModule({
   const sideLeftOpen = panelSide === 'left' && showThumbnails && leftTab === 'side' && showSidebar;
   const sideVisible = panelSide === 'left' ? sideLeftOpen : showSidebar;
   const openFSFTMPanel = useCallback(
-    (key: 'thumbs' | 'index' | 'layers' | 'measure' | 'scale' | 'team' | 'studio' | 'properties' | 'tools' | 'colours' | 'ai' | 'auto') => {
-      const isSide = key !== 'thumbs' && key !== 'index' && key !== 'layers' && key !== 'measure' && key !== 'scale' && key !== 'team' && key !== 'studio';
+    (key: 'thumbs' | 'index' | 'layers' | 'measure' | 'scale' | 'team' | 'studio' | 'bulk' | 'properties' | 'tools' | 'colours' | 'ai' | 'auto') => {
+      const isSide = key !== 'thumbs' && key !== 'index' && key !== 'layers' && key !== 'measure' && key !== 'scale' && key !== 'team' && key !== 'studio' && key !== 'bulk';
       const isActive = isSide
         ? (panelSide === 'left' ? leftTab === 'side' && showThumbnails && showSidebar : showSidebar) && sidebarTab === key
         : leftTab === key && showThumbnails;
@@ -18693,7 +18725,8 @@ export default function TakeoffViewerModule({
    *  preview recompute stays silent). */
   const resolveMultiply = useCallback((noisy: boolean) => {
     if (!multiplyDialog) return null;
-    const src = measurements.find((m) => m.id === multiplyDialog.measurementId);
+    const srcs = multiplySourcesOf(multiplyDialog, measurements);
+    const src = srcs[0];
     if (!src) return null;
     const copies = Math.max(1, Math.min(99, Math.floor(multiplyCopies) || 0));
     if (copies < 1) {
@@ -18732,7 +18765,7 @@ export default function TakeoffViewerModule({
     }
     const distPdf = meters * pgScale.pixelsPerUnit;
     const dir = multiplyDirVec(multiplyDirection);
-    return { src, copies, distPdf, dir };
+    return { src, srcs, copies, distPdf, dir };
   }, [multiplyDialog, measurements, multiplyCopies, multiplyDistance, multiplyDirection, multiplyUnit, pageScales, measurementSystem, multiplyDirVec, addToast, t]);
 
   /** Synchronous ghost draw: computes and paints the multiply preview
@@ -18742,7 +18775,8 @@ export default function TakeoffViewerModule({
   const drawGhostNow = useCallback(() => {
     const dlg = multiplyDialogRef.current;
     if (!dlg) return;
-    const src = measurementsRef.current.find((m) => m.id === dlg.measurementId);
+    const srcs = multiplySourcesOf(dlg, measurementsRef.current);
+    const src = srcs[0];
     if (!src || src.points.length < 2) return;
     const copies = Math.max(1, Math.min(99, Math.floor(multiplyCopiesRef.current) || 0));
     if (copies < 1) return;
@@ -18752,15 +18786,9 @@ export default function TakeoffViewerModule({
     if (meters == null) return;
     const distPdf = meters * pgScale.pixelsPerUnit;
     const dir = multiplyDirVec(multiplyDirectionRef.current);
-    const arr: Point[][] = [];
-    for (let i = 1; i <= copies; i++) {
-      const dx = dir.x * distPdf * i;
-      const dy = dir.y * distPdf * i;
-      arr.push(src.points.map((p) => ({ x: p.x + dx, y: p.y + dy })));
-    }
-    const cx = src.points.reduce((s, p) => s + p.x, 0) / src.points.length;
-    const cy = src.points.reduce((s, p) => s + p.y, 0) / src.points.length;
-    const ghost: MultiplyGhostData = { points: arr, srcCenter: { x: cx, y: cy }, dir, distPdf, copies };
+    const arr = multiplyGhostArr(srcs, dir, distPdf, copies);
+    const ctr = multiplyCentre(srcs);
+    const ghost: MultiplyGhostData = { points: arr, srcCenter: ctr, dir, distPdf, copies };
     // Update state too so the React paint path stays in sync.
     setMultiplyGhosts(ghost);
     // Paint NOW on the live canvas.
@@ -18797,15 +18825,15 @@ export default function TakeoffViewerModule({
   trackMultiplyRef.current = (pt: Point) => {
     const dlg = multiplyDialogRef.current;
     if (!dlg) return;
-    const src = measurementsRef.current.find((m) => m.id === dlg.measurementId);
+    const srcs = multiplySourcesOf(dlg, measurementsRef.current);
+    const src = srcs[0];
     if (!src || src.points.length === 0) return;
     const pgScale = scaleForPage(pageScalesRef.current, src.page);
     if (!pgScale || !(pgScale.pixelsPerUnit > 0)) return;
     const meters = parseDistanceToMeters(multiplyDistanceRef.current, multiplyUnitRef.current);
     if (meters == null || !(meters > 0)) return;
     const distPdf = meters * pgScale.pixelsPerUnit;
-    const cx = src.points.reduce((sum, q) => sum + q.x, 0) / src.points.length;
-    const cy = src.points.reduce((sum, q) => sum + q.y, 0) / src.points.length;
+    const { x: cx, y: cy } = multiplyCentre(srcs);
     const vx = pt.x - cx;
     const vy = pt.y - cy;
     const len = Math.hypot(vx, vy);
@@ -18835,8 +18863,7 @@ export default function TakeoffViewerModule({
       setMultiplyCopies(copies);
     }
     setMultiplyTrackAngle(((Math.round((-ang * 180) / Math.PI) % 360) + 360) % 360);
-    const arr: Point[][] = [];
-    for (let i = 1; i <= copies; i++) arr.push(src.points.map((q) => ({ x: q.x + dir.x * distPdf * i, y: q.y + dir.y * distPdf * i })));
+    const arr = multiplyGhostArr(srcs, dir, distPdf, copies);
     multiplyPreviewRef.current = arr;
     setMultiplyGhosts({ points: arr, srcCenter: { x: cx, y: cy }, dir, distPdf, copies });
   };
@@ -18861,17 +18888,10 @@ export default function TakeoffViewerModule({
       // preview on every keystroke.
       return;
     }
-    const { src, copies, distPdf, dir } = resolved;
-    const arr: Point[][] = [];
-    for (let i = 1; i <= copies; i++) {
-      const dx = dir.x * distPdf * i;
-      const dy = dir.y * distPdf * i;
-      arr.push(src.points.map((p) => ({ x: p.x + dx, y: p.y + dy })));
-    }
+    const { srcs, copies, distPdf, dir } = resolved;
+    const arr = multiplyGhostArr(srcs, dir, distPdf, copies);
     // Source center for the track line.
-    const cx = src.points.reduce((s, p) => s + p.x, 0) / src.points.length;
-    const cy = src.points.reduce((s, p) => s + p.y, 0) / src.points.length;
-    const ghost: MultiplyGhostData = { points: arr, srcCenter: { x: cx, y: cy }, dir, distPdf, copies };
+    const ghost: MultiplyGhostData = { points: arr, srcCenter: multiplyCentre(srcs), dir, distPdf, copies };
     setMultiplyGhosts(ghost);
     multiplyPreviewRef.current = arr;
     // Synchronous direct draw: paint the ghost immediately on this frame,
@@ -18897,7 +18917,7 @@ export default function TakeoffViewerModule({
   const handleMultiplyConfirm = useCallback(() => {
     const resolved = resolveMultiply(true);
     if (!resolved) return;
-    const { src, distPdf } = resolved;
+    const { srcs, distPdf } = resolved;
     let { copies, dir } = resolved;
     if (multiplyTrack) {
       const plan = trackPlanRef.current;
@@ -18914,17 +18934,21 @@ export default function TakeoffViewerModule({
     for (let i = 1; i <= copies; i++) {
       const dx = dir.x * distPdf * i;
       const dy = dir.y * distPdf * i;
-      clones.push({
-        ...src,
-        id: `m_${baseTs}_${i}_${Math.random().toString(36).slice(2, 6)}`,
-        points: src.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
-        serverId: undefined,
-        suggested: undefined,
-        linkedPositionId: undefined,
-        linkedPositionOrdinal: undefined,
-        linkedBoqId: undefined,
-        linkedPositionLabel: undefined,
-      });
+      for (const [si, src] of srcs.entries()) {
+        clones.push({
+          ...src,
+          id: `m_${baseTs}_${i}_${si}_${Math.random().toString(36).slice(2, 6)}`,
+          points: src.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+          serverId: undefined,
+          suggested: undefined,
+          linkedPositionId: undefined,
+          linkedPositionOrdinal: undefined,
+          linkedBoqId: undefined,
+          linkedPositionLabel: undefined,
+          // A grouped source (Cloud+ ...) gives each copy its own group, not the original's.
+          markupGroupId: src.markupGroupId ? `${src.markupGroupId}_x${baseTs}_${i}` : undefined,
+        });
+      }
     }
     pushUndo({ kind: 'bulk_add', measurements: clones });
     setMeasurements((prev) => [...prev, ...clones]);
@@ -18944,6 +18968,44 @@ export default function TakeoffViewerModule({
     });
   }, [resolveMultiply, pushUndo, addToast, t, multiplyTrack]);
   multiplyConfirmRef.current = handleMultiplyConfirm;
+  /** Esc leaves Multiply: the dialog closes and the ghost copies go. */
+  useEffect(() => {
+    if (!multiplyDialog) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      multiplyPreviewRef.current = null;
+      setMultiplyGhosts(null);
+      setMultiplyDialog(null);
+    };
+    window.addEventListener('keydown', esc, true);
+    return () => window.removeEventListener('keydown', esc, true);
+  }, [multiplyDialog]);
+  /** Open Multiply for the selection: every selected markup - when they are all
+   *  the same kind (all Polylength, all Cloud ...); a mix is refused. */
+  const openMultiply = useCallback((selId: string | null): boolean => {
+    const ledger = selectedLedgerIdsRef.current;
+    const ids = ledger.size > 1 && (!selId || ledger.has(selId)) ? [...ledger] : selId ? [selId] : [...ledger];
+    const ms = ids.map((id) => measurementsRef.current.find((m) => m.id === id)).filter((m): m is Measurement => !!m);
+    if (ms.length === 0) {
+      addToast({
+        type: 'info',
+        title: t('takeoff_viewer.multiply_noselect_title', { defaultValue: 'Select a measurement first' }),
+        message: t('takeoff_viewer.multiply_noselect_msg', { defaultValue: 'Click a measurement, then use Multiply to make copies.' }),
+      });
+      return false;
+    }
+    const kinds = [...new Set(ms.map((m) => m.type))];
+    if (kinds.length > 1) {
+      addToast({
+        type: 'error',
+        title: 'Multiply needs one kind of markup',
+        message: `You selected ${kinds.map((k) => TYPE_LABELS[k] ?? k).join(', ')}. Select markups made with the same tool (all ${TYPE_LABELS[kinds[0]!] ?? kinds[0]}, say) and try again.`,
+      });
+      return false;
+    }
+    setMultiplyDialog({ measurementId: ms[0]!.id, ids: ms.map((m) => m.id) });
+    return true;
+  }, [addToast, t]);
 
   /** Compute ghost offset point arrays for a source measurement. Returns null
    *  if the distance is invalid or scale is missing. */
@@ -22004,6 +22066,34 @@ export default function TakeoffViewerModule({
     },
     [propsSelectedIds, propsSelected, setAutoProfile],
   );
+  /** A custom column / Material value written to every selected markup. */
+  const setPropsCustom = useCallback(
+    (name: string, v: string) => {
+      const text = v.trim();
+      setMeasurements((prev) =>
+        prev.map((m) =>
+          propsSelectedIds.has(m.id) && !m.locked && !m.flattened ? { ...m, customFields: { ...(m.customFields ?? {}), [name]: text } } : m,
+        ),
+      );
+    },
+    [propsSelectedIds],
+  );
+  /** The selection as the Properties panel (left rail) shows it. */
+  const bulkItems = useMemo<BulkItem[]>(
+    () =>
+      propsSelected.map((m) => ({
+        id: m.id,
+        kind: TYPE_LABELS[m.type] ?? m.type,
+        subject: m.customFields?.Subject?.trim() ?? '',
+        label: m.auto ? (m.annotation?.trim() || m.auto.des || '') : (m.annotation ?? ''),
+        material: m.customFields?.Material?.trim() ?? '',
+        layer: m.group ?? '',
+        colour: resolveMeasurementColor(m, groupColorMap),
+        custom: m.customFields ?? {},
+        locked: !!(m.locked || m.flattened),
+      })),
+    [propsSelected, groupColorMap],
+  );
   const setPropsWallHeight = useCallback(
     (h: number | undefined) => {
       setMeasurements((prev) =>
@@ -23759,12 +23849,13 @@ export default function TakeoffViewerModule({
               ['auto', 'Auto Takeoff', WandSparkles],
               ['team', 'Team: who is working where, and comments with @mentions', TeamIcon],
               ['studio', 'Studio: sessions - work on the same PDFs with other people live', StudioIcon],
+              ['bulk', 'Properties: edit the selected markups together (same material, same subject ...)', SlidersHorizontal],
               ['sep2', '', null],
               ['search', 'Search (Ctrl+F)', RvSearchIcon],
             ] as const).map(([key, label, Icon]) => {
               if (key === 'sep' || key === 'sep2' || !Icon) return <span key={key} className="my-0.5 h-px w-5 bg-border" aria-hidden="true" />;
               // Caption under each icon so every tab reads at a glance.
-              const caption = ({ thumbs: 'Thumbs', index: 'Index', measure: 'Measure', tools: 'Tools', scale: 'Scale', ai: 'AI', auto: 'Auto', team: 'Team', studio: 'Studio', search: 'Search' } as Record<string, string>)[key] ?? '';
+              const caption = ({ thumbs: 'Thumbs', index: 'Index', measure: 'Measure', tools: 'Tools', scale: 'Scale', ai: 'AI', auto: 'Auto', team: 'Team', studio: 'Studio', bulk: 'Props', search: 'Search' } as Record<string, string>)[key] ?? '';
               if (key === 'search') {
                 const on = searchOpen;
                 return (
@@ -23786,7 +23877,7 @@ export default function TakeoffViewerModule({
                   </button>
                 );
               }
-              const isSide = key !== 'thumbs' && key !== 'index' && key !== 'measure' && key !== 'scale' && key !== 'team' && key !== 'studio';
+              const isSide = key !== 'thumbs' && key !== 'index' && key !== 'measure' && key !== 'scale' && key !== 'team' && key !== 'studio' && key !== 'bulk';
               const active = isSide
                 ? sideVisible && sidebarTab === key
                 : showThumbnails && leftTab === key;
@@ -24384,6 +24475,23 @@ export default function TakeoffViewerModule({
 
                 </div>
               )}
+              {leftTab === 'bulk' && (
+                <BulkPropertiesPanel
+                  items={bulkItems}
+                  customColumns={customColumns}
+                  layers={availableGroups}
+                  onSubject={setPropsSubject}
+                  onLabel={setPropsLabel}
+                  onMaterial={(v) => setPropsCustom('Material', v)}
+                  onCustom={setPropsCustom}
+                  onLayer={(g) => setMeasurements((prev) => prev.map((m) => (propsSelectedIds.has(m.id) && !m.locked && !m.flattened ? { ...m, group: g } : m)))}
+                  onColour={(c) => applyPropsPatch({ color: c })}
+                  onSelectIds={(ids) => {
+                    setSelectedLedgerIds(new Set(ids));
+                    setSelectedMeasurementId(ids.length === 1 ? ids[0]! : null);
+                  }}
+                />
+              )}
               {leftTab === 'studio' && (
                 <StudioPanel
                   currentDocument={documentId && !documentId.startsWith('temp-') ? { id: documentId, name: fileName || 'Drawing' } : null}
@@ -24951,16 +25059,7 @@ export default function TakeoffViewerModule({
                 </button>
                 <button
                   onClick={() => {
-                    const selId = selectedMeasurementIdRef.current;
-                    if (selId) {
-                      setMultiplyDialog({ measurementId: selId });
-                    } else {
-                      addToast({
-                        type: 'info',
-                        title: t('takeoff_viewer.multiply_noselect_title', { defaultValue: 'Select a measurement first' }),
-                        message: t('takeoff_viewer.multiply_noselect_msg', { defaultValue: 'Click a measurement, then use Multiply to make copies.' }),
-                      });
-                    }
+                    openMultiply(selectedMeasurementIdRef.current);
                   }}
                   className={tbBtn(!!multiplyDialog, 'blue')}
                   title={t('takeoff_viewer.multiply_hint', { defaultValue: 'Multiply: make copies of the selected measurement' })}
@@ -24970,6 +25069,54 @@ export default function TakeoffViewerModule({
                   <Grid2x2 size={16} />
                   <span className="text-[11px]">Multiply</span>
                 </button>
+                {/* Mirror: flip the selected markups left-right / top-bottom, as a copy or in place. */}
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!mirrorMenu && !selectedMeasurementIdRef.current && selectedLedgerIdsRef.current.size === 0) {
+                        addToast({ type: 'info', title: 'Select markups first', message: 'Click a markup (or select several), then use Mirror.' });
+                        return;
+                      }
+                      setMirrorMenu((v) => !v);
+                    }}
+                    className={tbBtn(mirrorMenu, 'blue')}
+                    title="Mirror the selected markups left-right or top-bottom"
+                    aria-label="Mirror"
+                    aria-expanded={mirrorMenu}
+                    data-testid="mirror-tool-toggle"
+                  >
+                    <FlipHorizontal2 size={16} />
+                    <span className="text-[11px]">Mirror</span>
+                  </button>
+                  {mirrorMenu && (
+                    <>
+                      <div className="fixed inset-0 z-40" onClick={() => setMirrorMenu(false)} />
+                      <div className="absolute left-0 top-full z-50 mt-1 w-56 rounded-md border border-border bg-surface-elevated p-2 shadow-xl" data-testid="mirror-menu">
+                        <button
+                          type="button"
+                          onClick={() => { mirrorSelection('h', mirrorCopyTool); setMirrorMenu(false); }}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary"
+                          data-testid="mirror-menu-h"
+                        >
+                          <FlipHorizontal2 size={14} /><span className="flex-1">Mirror Left-Right</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { mirrorSelection('v', mirrorCopyTool); setMirrorMenu(false); }}
+                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary"
+                          data-testid="mirror-menu-v"
+                        >
+                          <FlipVertical2 size={14} /><span className="flex-1">Mirror Top-Bottom</span>
+                        </button>
+                        <label className="mt-1 flex cursor-pointer items-center gap-2 border-t border-border px-2 pt-2 text-[11px] text-content-secondary" title="On: the mirror image is a new copy beside the original. Off: the selection itself is flipped.">
+                          <input type="checkbox" checked={mirrorCopyTool} onChange={(e) => setMirrorCopyTool(e.target.checked)} className="h-3 w-3" data-testid="mirror-menu-copy" />
+                          <span>Make a mirrored copy (keep the original)</span>
+                        </label>
+                      </div>
+                    </>
+                  )}
+                </div>
               </div>
 
               {/* Right cluster - view toggles, history and document actions,
@@ -30363,7 +30510,7 @@ export default function TakeoffViewerModule({
                 setMultiplyUnit('ft-in');
                 multiplyPreviewRef.current = null;
                 setMultiplyGhosts(null);
-                setMultiplyDialog({ measurementId: contextMenu.measurementId });
+                openMultiply(contextMenu.measurementId);
                 setContextMenu(null);
               }}
               className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors"
@@ -30850,6 +30997,7 @@ export default function TakeoffViewerModule({
               </div>
               {multiplyDialog && (() => {
                 const srcM = measurements.find((m) => m.id === multiplyDialog.measurementId);
+                const many = multiplyDialog.ids.length;
                 const pgS = srcM ? scaleForPage(pageScales, srcM.page) : null;
                 if (!pgS || !(pgS.pixelsPerUnit > 0)) {
                   return (
@@ -30858,7 +31006,11 @@ export default function TakeoffViewerModule({
                     </p>
                   );
                 }
-                return null;
+                return many > 1 ? (
+                  <p className="text-[11px] font-semibold text-oe-blue" data-testid="multiply-many">
+                    {many} {TYPE_LABELS[srcM?.type ?? ''] ?? 'markups'} selected - all of them are copied together.
+                  </p>
+                ) : null;
               })()}
             </div>
             <div className="mt-4 flex justify-end gap-2">
