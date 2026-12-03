@@ -38,8 +38,7 @@ function Shape({ m, color, w }: { m: Measurement; color: string; w: number }) {
       if (!b) return null;
       return <rect x={Math.min(a.x, b.x)} y={Math.min(a.y, b.y)} width={Math.abs(b.x - a.x)} height={Math.abs(b.y - a.y)} fill="#facc15" fillOpacity={0.5} />;
     }
-    case 'rectangle':
-    case 'rectarea': {
+    case 'rectangle': {
       if (pts.length === 2) {
         const a = pts[0]!;
         const b = pts[1]!;

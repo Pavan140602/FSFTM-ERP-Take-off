@@ -287,7 +287,7 @@ function extraValue(m: Measurement, key: string, ordinal?: number): string {
     case 'status': return flags.status ?? '';
     case 'color': return m.color ?? '';
     case 'height': return m.wallHeight ? `${m.wallHeight.toFixed(2)} m` : '';
-    case 'width': return (m.type === 'rectangle' || m.type === 'rectarea') && m.width ? m.width.toFixed(2) : '';
+    case 'width': return m.type === 'rectangle' && m.width ? m.width.toFixed(2) : '';
     default: {
       const field = EXTRA_FIELD[key];
       return field ? (m.customFields?.[field] ?? '') : '';
@@ -1265,7 +1265,6 @@ if (sortCol === col) {
                 onAddToBoq={onAddToBoq}
                 onCreateRfi={onCreateRfi}
                 measurementSystem={measurementSystem}
-                customColumns={customColumns}
                 onCustomFieldChange={onCustomFieldChange}
                 onFieldChange={onFieldChange}
                 orderedKeys={orderedKeys}
@@ -1346,7 +1345,6 @@ function GroupRows({
   onAddToBoq,
   onCreateRfi,
   measurementSystem,
-  customColumns,
   onCustomFieldChange,
   onFieldChange,
   orderedKeys,
@@ -1375,7 +1373,6 @@ function GroupRows({
   onAddToBoq?: (m: Measurement) => void;
   onCreateRfi?: (m: Measurement) => void;
   measurementSystem: import('@/stores/usePreferencesStore').MeasurementSystem;
-  customColumns: string[];
   onCustomFieldChange?: (id: string, column: string, value: string) => void;
   onFieldChange?: (id: string, field: 'annotation' | 'group' | 'qty' | 'label' | 'material' | 'subject', value: string) => void;
   orderedKeys: string[];

@@ -103,22 +103,16 @@ describe('MeasurementLedger', () => {
     expect(valueHeader.getAttribute('data-sort')).toBe('asc');
   });
 
-  it('filtering by group hides non-matching rows', () => {
+  it('the filter box hides non-matching rows (no Filters button any more)', () => {
     render(<MeasurementLedger measurements={FIXTURE} groupColorMap={COLORS} />);
+    expect(screen.queryByTestId('ledger-filter-toggle')).toBeNull();
 
-    // Open filters, then click the "Walls" chip.
-    fireEvent.click(screen.getByTestId('ledger-filter-toggle'));
-    const wallsChip = screen
-      .getAllByTestId('filter-group')
-      .find((el) => el.getAttribute('data-value') === 'Walls')!;
-    fireEvent.click(wallsChip);
-
-    // Only the three Walls rows remain.
+    // Type into the filter box: only rows that mention it remain.
+    fireEvent.change(screen.getByTestId('ledger-text-filter-input'), { target: { value: 'Floor' } });
     const rows = screen.getAllByTestId('ledger-row');
-    expect(rows).toHaveLength(3);
-    // Floors rows should not appear.
-    const floorsRow = rows.find((r) => r.textContent?.includes('Floor 1'));
-    expect(floorsRow).toBeUndefined();
+    expect(rows).toHaveLength(2);
+    // Walls rows should not appear.
+    expect(rows.find((r) => r.textContent?.includes('Wall'))).toBeUndefined();
   });
 
   it('click on a row calls onRowClick with the measurement', () => {

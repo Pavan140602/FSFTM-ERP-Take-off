@@ -10,7 +10,7 @@
  * page change: `pageMap` says where each original page went.
  */
 import { countShapeParts, isLineShape, countRadius } from './count-shapes';
-import { calloutGeom, rotatePoint } from './fsftm-markups';
+import { calloutGeom, rotatePoint as rotateAbout } from './fsftm-markups';
 import { resolveCalloutStyle, layoutTextBox } from './text-box';
 import {
   PDFArray,
@@ -564,7 +564,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       // A turned callout: the box and its arrows turn about the box centre.
       const crot = m.calloutRot ?? 0;
       const ccen = { x: av.x + wPt / 2, y: av.y + hPt / 2 };
-      const V = (dx: number, dy: number) => toPdf(rotatePoint({ x: av.x + dx, y: av.y + dy }, ccen, crot));
+      const V = (dx: number, dy: number) => toPdf(rotateAbout({ x: av.x + dx, y: av.y + dy }, ccen, crot));
       const cdir = sub(V(1, 0), V(0, 0));
       const cup = { x: -(V(0, 1).x - V(0, 0).x), y: -(V(0, 1).y - V(0, 0).y) };
       const box = [V(0, 0), V(wPt, 0), V(wPt, hPt), V(0, hPt)];

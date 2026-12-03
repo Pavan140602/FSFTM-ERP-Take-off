@@ -811,7 +811,6 @@ function drawHiddenGhost(ctx: CanvasRenderingContext2D, m: Measurement, k: numbe
         return;
       case 'rectangle':
       case 'highlight':
-      case 'rectarea':
         if (pts.length === 2) {
           const a = P(pts[0]!);
           const b = P(pts[1]!);
@@ -10699,7 +10698,7 @@ export default function TakeoffViewerModule({
           ctx.globalAlpha = 0.22;
           ctx.setLineDash([]);
           ctx.beginPath();
-          const isClosed = selected.type === 'area' || selected.type === 'volume' || selected.type === 'cloud';
+          const isClosed = selected.type === 'area' || selected.type === 'volume';
           const isRect = selected.type === 'rectangle' || selected.type === 'highlight';
           if (isRect && pts.length === 2) {
             const a = pts[0]!;
