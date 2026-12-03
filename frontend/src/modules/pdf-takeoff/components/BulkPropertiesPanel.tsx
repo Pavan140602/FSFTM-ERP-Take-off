@@ -67,7 +67,6 @@ interface Props {
   layers: string[];
   onSubject: (v: string) => void;
   onLabel: (v: string) => void;
-  onMaterial: (v: string) => void;
   onCustom: (name: string, v: string) => void;
   onLayer: (v: string) => void;
   /** Appearance changes (colour, fill, line, font ...) for every selected markup. */
@@ -163,8 +162,8 @@ function Cm({ value, onCommit, sig, testId, readOnly }: { value: number | null; 
   );
 }
 
-export default function BulkPropertiesPanel({ items, customColumns, layers, onSubject, onLabel, onMaterial, onCustom, onLayer, onPatch, onLock, onMoveTo, onAddToChest, onSelectIds }: Props) {
-  const [by, setBy] = useState<GroupBy>('material');
+export default function BulkPropertiesPanel({ items, customColumns, layers, onSubject, onLabel, onCustom, onLayer, onPatch, onLock, onMoveTo, onAddToChest, onSelectIds }: Props) {
+  const [by, setBy] = useState<GroupBy>('subject');
   const [open, setOpen] = useState<Record<string, boolean>>({ selection: true, general: true, appearance: true, layout: false, options: true });
   const flip = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
   const editable = useMemo(() => items.filter((i) => !i.locked), [items]);
@@ -249,7 +248,6 @@ export default function BulkPropertiesPanel({ items, customColumns, layers, onSu
         <Row label="Author"><Edit sig={sig} value={common(items, (i) => i.author)} onCommit={() => undefined} testId="bulk-author" disabled /></Row>
         <Row label="Subject"><Edit sig={sig} value={common(list, (i) => i.subject)} onCommit={onSubject} testId="bulk-subject" /></Row>
         <Row label="Label"><Edit sig={sig} value={common(list, (i) => i.label)} onCommit={onLabel} testId="bulk-label" /></Row>
-        <Row label="Material"><Edit sig={sig} value={common(list, (i) => i.material)} onCommit={onMaterial} testId="bulk-material" /></Row>
         <div className="max-h-16 overflow-y-auto rounded border border-border bg-surface-secondary/60 px-2 py-1 text-center text-[11px] leading-snug text-content-secondary" data-testid="bulk-preview">
           {items.length === 1 ? items[0]!.preview || ' ' : `${items.length} markups`}
         </div>

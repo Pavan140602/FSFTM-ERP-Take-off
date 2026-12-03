@@ -5223,12 +5223,6 @@ export default function TakeoffViewerModule({
     setSelectedMeasurementId(id);
   }, []);
 
-  /** Clear the canvas multi-select set. */
-  const clearMarqueeSelection = useCallback(() => {
-    setSelectedLedgerIds(new Set());
-    setSelectedMeasurementId(null);
-  }, []);
-
   const toggleLedgerSelect = useCallback((id: string) => {
     setSelectedLedgerIds((prev) => {
       const next = new Set(prev);
@@ -18473,18 +18467,6 @@ export default function TakeoffViewerModule({
     addToast({ type: 'info', title: `${ids.length} measurement${ids.length === 1 ? '' : 's'} deleted` });
   }, [selectedLedgerIds, pushUndo, registerDeletion, addToast, measurements]);
 
-  /** Move every multi-selected measurement into one group. */
-  const bulkSetGroup = useCallback(
-    (group: string) => {
-      if (selectedLedgerIds.size === 0) return;
-      setMeasurements((prev) =>
-        prev.map((m) => (selectedLedgerIds.has(m.id) ? { ...m, group } : m)),
-      );
-      addToast({ type: 'success', title: `${selectedLedgerIds.size} measurement${selectedLedgerIds.size === 1 ? '' : 's'} → ${group}` });
-    },
-    [selectedLedgerIds, addToast],
-  );
-
   /**
    * Duplicate a measurement (issue #302): clone it with a fresh id, a small
    * visible offset (so the copy is not exactly on top), and the same group /
@@ -24699,7 +24681,6 @@ export default function TakeoffViewerModule({
                   layers={availableGroups}
                   onSubject={setPropsSubject}
                   onLabel={setPropsLabel}
-                  onMaterial={(v) => setPropsCustom('Material', v)}
                   onCustom={setPropsCustom}
                   onLayer={(g) => setMeasurements((prev) => prev.map((m) => (propsSelectedIds.has(m.id) && !m.locked && !m.flattened ? { ...m, group: g } : m)))}
                   onPatch={applyPropsPatch}
@@ -25754,49 +25735,6 @@ export default function TakeoffViewerModule({
               ref={legendViewportRef}
               className="relative flex flex-1 min-w-0 min-h-[120px] flex-col"
             >
-            {/* Bulk-action bar for canvas multi-select (marquee / shift+click).
-                Pinned to the visible canvas like the other chrome (#354), so it
-                stays put while the sheet scrolls underneath. */}
-            {selectedLedgerIds.size > 0 && (
-              <div className={clsx("absolute left-1/2 -translate-x-1/2 z-30 flex items-center gap-2 rounded-full border border-oe-blue/40 bg-surface-primary/95 backdrop-blur px-3 py-1.5 shadow-lg", propsBar.mode !== 'none' ? (showAreaPopup ? 'top-[104px]' : 'top-[60px]') : 'top-2')}>
-                <span className="text-[11px] font-semibold text-oe-blue whitespace-nowrap">
-                  {selectedLedgerIds.size} selected
-                </span>
-                <select
-                  aria-label="Move selected to group"
-                  defaultValue=""
-                  onChange={(e) => {
-                    if (e.target.value) bulkSetGroup(e.target.value);
-                    e.target.value = '';
-                  }}
-                  className="text-[11px] rounded-full border border-border bg-surface-secondary px-2 py-0.5 max-w-[140px]"
-                >
-                  <option value="" disabled>
-                    Move to group…
-                  </option>
-                  {MEASUREMENT_GROUPS.map((g) => (
-                    <option key={g.name} value={g.name}>
-                      {g.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  onClick={bulkDeleteSelected}
-                  className="text-[11px] font-semibold text-red-600 hover:text-red-700 px-1"
-                >
-                  Delete
-                </button>
-                <button
-                  type="button"
-                  onClick={clearMarqueeSelection}
-                  className="text-[11px] text-content-tertiary hover:text-content-primary px-1"
-                  aria-label="Clear selection"
-                >
-                  ✕
-                </button>
-              </div>
-            )}
             {/* Canvas — the PDF render surface is a genuinely-needed internal
                 scroll region (drawings are far larger than any viewport).
                 `flex-1` makes it claim the height left over in the canvas
