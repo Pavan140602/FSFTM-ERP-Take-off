@@ -114,6 +114,9 @@ interface Measurement {
   countShape?: import('./data/count-shapes').CountShape;
   /** Count marker size (radius, PDF units). */
   countSize?: number;
+  /** Callout: the box's turn (radians) and the knee lengths dragged, per box side. */
+  calloutRot?: number;
+  calloutKnees?: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */
@@ -278,6 +281,17 @@ function saveToStorage(projectId: string, documentId: string, data: PersistedDoc
   } catch {
     // localStorage full — silently fail
   }
+}
+
+/** A callout's dragged knee lengths read back from storage (valid sides, positive numbers). */
+function cleanKnees(raw: unknown): Partial<Record<'left' | 'right' | 'top' | 'bottom', number>> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>> = {};
+  for (const k of ['left', 'right', 'top', 'bottom'] as const) {
+    const v = (raw as Record<string, unknown>)[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v > 0) out[k] = v;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 export function removeFromStorage(projectId: string, documentId: string): void {
@@ -486,6 +500,8 @@ function toApiFormat(
       stroke_alpha: m.strokeAlpha,
       count_shape: m.countShape,
       count_size: m.countSize,
+      callout_rot: m.calloutRot,
+      callout_knees: m.calloutKnees,
       // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties).
       line_style: m.lineStyle,
       line_start: m.lineStart,
@@ -579,6 +595,8 @@ function syncSignature(m: Measurement): string {
     sa: m.strokeAlpha ?? null,
     csh: m.countShape ?? null,
     csz: m.countSize ?? null,
+    crot: m.calloutRot ?? null,
+    ckn: m.calloutKnees ?? null,
     ls: m.lineStyle ?? null,
     lnS: m.lineStart ?? null,
     lo: m.labelOffset ? `${m.labelOffset.dx.toFixed(2)},${m.labelOffset.dy.toFixed(2)}` : null,
@@ -689,6 +707,8 @@ function toApiUpdate(
     stroke_alpha: m.strokeAlpha,
     count_shape: m.countShape ?? null,
     count_size: m.countSize ?? null,
+    callout_rot: m.calloutRot ?? null,
+    callout_knees: m.calloutKnees ?? null,
     // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties); NULL clears.
     line_style: m.lineStyle ?? null,
     line_start: m.lineStart ?? null,
@@ -831,6 +851,8 @@ function fromApiFormat(r: MeasurementResponse): Measurement {
     strokeAlpha: (meta.stroke_alpha as number) ?? undefined,
     countShape: isCountShape(meta.count_shape) ? meta.count_shape : undefined,
     countSize: typeof meta.count_size === 'number' && meta.count_size > 0 ? (meta.count_size as number) : undefined,
+    calloutRot: typeof meta.callout_rot === 'number' && Number.isFinite(meta.callout_rot) && meta.callout_rot !== 0 ? (meta.callout_rot as number) : undefined,
+    calloutKnees: cleanKnees(meta.callout_knees),
     lineStyle: isLineStyle(meta.line_style) ? meta.line_style : undefined,
     lineStart: isLineEnding(meta.line_start) ? meta.line_start : undefined,
     labelOffset: isLabelOffset(meta.label_offset) ? meta.label_offset : undefined,

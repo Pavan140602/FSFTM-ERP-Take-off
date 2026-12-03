@@ -10,7 +10,7 @@
  * page change: `pageMap` says where each original page went.
  */
 import { countShapeParts, isLineShape, countRadius } from './count-shapes';
-import { calloutGeom } from './fsftm-markups';
+import { calloutGeom, rotatePoint } from './fsftm-markups';
 import { resolveCalloutStyle, layoutTextBox } from './text-box';
 import {
   PDFArray,
@@ -561,7 +561,12 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       const av = m.points[1]!;
       const wPt = Math.max(20, Number(m.width ?? 80));
       const hPt = Math.max(10, Number(m.height ?? 22));
-      const V = (dx: number, dy: number) => toPdf({ x: av.x + dx, y: av.y + dy });
+      // A turned callout: the box and its arrows turn about the box centre.
+      const crot = m.calloutRot ?? 0;
+      const ccen = { x: av.x + wPt / 2, y: av.y + hPt / 2 };
+      const V = (dx: number, dy: number) => toPdf(rotatePoint({ x: av.x + dx, y: av.y + dy }, ccen, crot));
+      const cdir = sub(V(1, 0), V(0, 0));
+      const cup = { x: -(V(0, 1).x - V(0, 0).x), y: -(V(0, 1).y - V(0, 0).y) };
       const box = [V(0, 0), V(wPt, 0), V(wPt, hPt), V(0, hPt)];
       const corners = [...box];
       const TC = rgb(st.color || color);
@@ -569,15 +574,15 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       let ops = '';
       if (st.fill) ops += `q /GSF gs ${rgb(st.fill).map(n2).join(' ')} rg ${pathOps(box, true)} f Q\n`;
       if (BC && st.borderWidth > 0) ops += `${BC.map(n2).join(' ')} RG ${n2(st.borderWidth)} w ${pathOps(box, true)} S\n`;
-      const g = calloutGeom({ points: m.points, width: wPt, height: hPt, textStyle: m.textStyle });
+      const g = calloutGeom({ points: m.points, width: wPt, height: hPt, textStyle: m.textStyle, calloutRot: crot, calloutKnees: m.calloutKnees });
       let cl: number[] | null = null;
       for (const leg of g?.legs ?? []) {
-        const E = toPdf(leg.edge);
-        const K = toPdf(leg.knee);
+        const E = toPdf(g!.toWorld(leg.edge));
+        const K = toPdf(g!.toWorld(leg.knee));
         ops += `${strokeHead}${n2(E.x)} ${n2(E.y)} m ${n2(K.x)} ${n2(K.y)} l S\n`;
         const hl = Math.max(7, w * 4);
         for (const tv of leg.tips) {
-          const tip = toPdf(tv);
+          const tip = toPdf(g!.toWorld(tv));
           const ang = Math.atan2(tip.y - K.y, tip.x - K.x);
           const p1 = { x: tip.x - hl * Math.cos(ang - 0.45), y: tip.y - hl * Math.sin(ang - 0.45) };
           const p2 = { x: tip.x - hl * Math.cos(ang + 0.45), y: tip.y - hl * Math.sin(ang + 0.45) };
@@ -600,7 +605,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
         const tw = font.widthOfTextAtSize(t, st.size);
         const lx = st.align === 'center' ? left + (inner - tw) / 2 : st.align === 'right' ? left + inner - tw : left;
         const by = st.padding + st.borderWidth / 2 + li * lh + (lh - st.size) / 2 + st.size * 0.8;
-        ops += `${textRun(t, font, FONT_KEYS[fk], st.size, TC, V(lx, by), ux, upv)}\n`;
+        ops += `${textRun(t, font, FONT_KEYS[fk], st.size, TC, V(lx, by), cdir, cup)}\n`;
       });
       const rect = rectOf(corners, 10);
       put({

@@ -322,6 +322,7 @@ import {
   TEXT_HANDLE_CURSORS,
   textBoxHandles,
   textBoxHandleAt,
+  cloudKnobAt,
   type HitResult,
 } from './data/hit-test';
 import {
@@ -339,6 +340,21 @@ import {
   calloutBoxFor,
   calloutGeom,
   calloutTips,
+  calloutHandles,
+  calloutLegs,
+  calloutPlaceDir,
+  calloutAnchorFor,
+  calloutAttachOf,
+  calloutDirOf,
+  resizeCalloutBox,
+  rotateCalloutTo,
+  calloutKneeLenAt,
+  rotatePoint,
+  snapAngle,
+  CALLOUT_KNOB,
+  CALLOUT_KNEE0,
+  CALLOUT_SIDES,
+  type PlaceDir,
   drawFSFTMMarkup,
   drawFSFTMPreview,
   isFSFTMMarkupType,
@@ -794,6 +810,35 @@ function drawLeader(ctx: CanvasRenderingContext2D, from: Point, tip: Point, k: n
   ctx.restore();
 }
 
+/** Callout / Cloud+ while placing the box: the arrow with its level knee, and
+ *  (``ghost``) a faint box that extends away from the arrow. */
+function drawCalloutPlacePreview(ctx: CanvasRenderingContext2D, tip: Point, p: Point, k: number, dpr: number, color: string, ghost: boolean, dir?: PlaceDir): void {
+  const d = dir ?? calloutPlaceDir(tip, p);
+  const w = 90;
+  const h = 20;
+  const a = calloutAnchorFor(p, d, w, h);
+  const leg = calloutLegs([tip], { x: a.x, y: a.y, w, h }, 14)[0];
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6 * dpr;
+  if (leg) {
+    ctx.beginPath();
+    ctx.moveTo(leg.edge.x * k, leg.edge.y * k);
+    ctx.lineTo(leg.knee.x * k, leg.knee.y * k);
+    ctx.stroke();
+    drawLeader(ctx, leg.knee, tip, k, dpr, color);
+  } else {
+    drawLeader(ctx, p, tip, k, dpr, color);
+  }
+  if (ghost) {
+    ctx.setLineDash([4 * dpr, 3 * dpr]);
+    ctx.lineWidth = 1 * dpr;
+    ctx.strokeRect(a.x * k, a.y * k, w * k, h * k);
+  }
+  ctx.restore();
+}
+
 /** Tools whose result depends on the sheet scale (Count / Angle do not). */
 const SCALE_TOOLS = new Set<string>([
   'distance', 'polyline', 'area', 'rectarea', 'volume', 'perimeter', 'diameter', 'radiusCenter', 'radius3Point',
@@ -822,8 +867,14 @@ function refitCallout<M extends { points: { x: number; y: number }[]; width?: nu
   const h = sz.height;
   const box = x.points[1];
   if (!box) return { ...x, width: w, height: h };
-  const right = box.x + (x.width ?? 0) <= (x.points[0]?.x ?? 0) + 0.5;
-  const nb = { ...box, x: right ? box.x + (x.width ?? 0) - w : box.x, y: box.y + (x.height ?? 0) / 2 - h / 2 };
+  // The box keeps the side it is attached on (the one facing the arrow).
+  const ow = x.width ?? 0;
+  const oh = x.height ?? 0;
+  const dir = calloutDirOf(x.points[0]!, { x: box.x, y: box.y, w: ow, h: oh });
+  const nb = dir === 'left' ? { x: box.x + ow - w, y: box.y + oh / 2 - h / 2 }
+    : dir === 'right' ? { x: box.x, y: box.y + oh / 2 - h / 2 }
+    : dir === 'up' ? { x: box.x + ow / 2 - w / 2, y: box.y + oh - h }
+    : { x: box.x + ow / 2 - w / 2, y: box.y };
   return { ...x, points: [x.points[0]!, nb, ...x.points.slice(2)], width: w, height: h };
 }
 
@@ -1003,6 +1054,9 @@ interface Measurement {
   countShape?: import('./data/count-shapes').CountShape;
   /** Count marker size (radius, PDF units). */
   countSize?: number;
+  /** Callout: the box's turn (radians) and the knee lengths dragged, per box side. */
+  calloutRot?: number;
+  calloutKnees?: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */
@@ -5179,7 +5233,7 @@ export default function TakeoffViewerModule({
   const [stampPresetId, setStampPresetId] = useState<string>(STAMP_PRESETS[0]!.id);
   /** Text prompt for a Callout (tip + box anchor placed) or a custom Stamp. */
   const [markupTextPrompt, setMarkupTextPrompt] = useState<
-    { kind: 'callout' | 'stamp'; points: Point[]; value: string; groupWith?: string; editId?: string } | null
+    { kind: 'callout' | 'stamp'; points: Point[]; value: string; groupWith?: string; editId?: string; dir?: PlaceDir } | null
   >(null);
   /** Live Pen stroke while the primary button is held (PDF units). */
   const penStrokeRef = useRef<Point[] | null>(null);
@@ -5432,6 +5486,17 @@ export default function TakeoffViewerModule({
   } | null>(null);
   /** Last mousedown press on a text box (double-click detection). */
   const lastTextPressRef = useRef<{ id: string; at: number } | null>(null);
+  /** Active callout handle drag (box size, turn, knee) or cloud turn. */
+  const calloutDragRef = useRef<{
+    mode: 'box' | 'rotate' | 'knee' | 'cloud-rotate';
+    measurementId: string;
+    original: Measurement;
+    handle: number;
+    startPt: Point;
+    /** Cloud+: the comment's callout, whose tip follows a turned cloud. */
+    companions?: Measurement[];
+    moved: boolean;
+  } | null>(null);
   /** Active text-box width resize (bottom-right corner drag). */
   const textResizeRef = useRef<{
     measurementId: string;
@@ -9549,6 +9614,13 @@ export default function TakeoffViewerModule({
           if (!cst.fill && (cst.border === null || cst.borderWidth <= 0)) {
             const bx = m.points[1];
             ctx.save();
+            if (m.calloutRot) {
+              const ccx = (bx.x + (m.width ?? 0) / 2) * dpr * zoom;
+              const ccy = (bx.y + (m.height ?? 0) / 2) * dpr * zoom;
+              ctx.translate(ccx, ccy);
+              ctx.rotate(m.calloutRot);
+              ctx.translate(-ccx, -ccy);
+            }
             ctx.strokeStyle = 'rgba(100,116,139,0.8)';
             ctx.lineWidth = 1 * dpr;
             ctx.setLineDash([4 * dpr, 3 * dpr]);
@@ -9952,25 +10024,15 @@ export default function TakeoffViewerModule({
       const k = dpr * zoom;
       const col = annotationColor || '#EF4444';
       if (activeTool === 'callout' && activePoints.length === 1 && liveCursor && !panning && !markupTextPrompt) {
-        drawLeader(ctx, liveCursor, activePoints[0]!, k, dpr, col);
-        ctx.save();
-        ctx.setLineDash([4 * dpr, 3 * dpr]);
-        ctx.strokeStyle = col;
         // The box grows away from the arrow, as the placed one does.
-        ctx.strokeRect(liveCursor.x * k - (liveCursor.x < activePoints[0]!.x ? 90 * dpr : 0), liveCursor.y * k - 10 * dpr, 90 * dpr, 20 * dpr);
-        ctx.restore();
+        drawCalloutPlacePreview(ctx, activePoints[0]!, liveCursor, k, dpr, col, true);
       }
       if (cloudLeader && liveCursor && !panning) {
         const tip = nearestOnRing(cloudLeader.pts, liveCursor);
-        drawLeader(ctx, liveCursor, tip, k, dpr, col);
-        ctx.save();
-        ctx.setLineDash([4 * dpr, 3 * dpr]);
-        ctx.strokeStyle = col;
-        ctx.strokeRect(liveCursor.x * k - (liveCursor.x < tip.x ? 90 * dpr : 0), liveCursor.y * k - 10 * dpr, 90 * dpr, 20 * dpr);
-        ctx.restore();
+        drawCalloutPlacePreview(ctx, tip, liveCursor, k, dpr, col, true);
       }
       if (markupTextPrompt?.kind === 'callout' && markupTextPrompt.points.length >= 2) {
-        drawLeader(ctx, markupTextPrompt.points[1]!, markupTextPrompt.points[0]!, k, dpr, col);
+        drawCalloutPlacePreview(ctx, markupTextPrompt.points[0]!, markupTextPrompt.points[1]!, k, dpr, col, false, markupTextPrompt.dir);
       }
       if (addArrowFor && arrowCursor) {
         const am = measurements.find((x) => x.id === addArrowFor);
@@ -10343,11 +10405,10 @@ export default function TakeoffViewerModule({
           if (selected.type === 'callout') {
             // A callout: one dashed frame round its box and all its arrows
             // (its points are separate arrows, not one line).
-            const bw = selected.width ?? 0;
-            const bh = selected.height ?? 0;
-            const bxA = pts[1]!;
-            const xs = [bxA.x, bxA.x + bw, ...pts.filter((_, i) => i !== 1).map((q) => q.x)];
-            const ys = [bxA.y, bxA.y + bh, ...pts.filter((_, i) => i !== 1).map((q) => q.y)];
+            const hv = calloutHandles({ ...selected, points: pts }, zoom);
+            const cs = hv ? hv.box.slice(0, 4) : [pts[1]!];
+            const xs = [...cs.map((q) => q.x), ...pts.filter((_, i) => i !== 1).map((q) => q.x)];
+            const ys = [...cs.map((q) => q.y), ...pts.filter((_, i) => i !== 1).map((q) => q.y)];
             const pad = 6 / (zoom || 1);
             const x0 = Math.min(...xs) - pad;
             const y0 = Math.min(...ys) - pad;
@@ -10415,6 +10476,8 @@ export default function TakeoffViewerModule({
         // Vertex grips (the grabbable points): small squares, no big dot.
         const handleR = 3 * dpr;
         for (let i = 0; i < pts.length; i++) {
+          // A callout's point 1 is its box: the box handles below stand for it.
+          if (selected.type === 'callout' && i === 1) continue;
           const p = pts[i]!;
           const hx = p.x * dpr * zoom;
           const hy = p.y * dpr * zoom;
@@ -10425,6 +10488,64 @@ export default function TakeoffViewerModule({
           ctx.lineWidth = 1.25 * dpr;
           ctx.strokeStyle = accent;
           ctx.stroke();
+        }
+
+        // Callout: box handles (corners round, sides square), the knee and a
+        // rotate knob above; a selected cloud has a rotate knob too.
+        if (!selected.locked && (selected.type === 'callout' || selected.type === 'cloud')) {
+          const px = (q: Point) => ({ x: q.x * dpr * zoom, y: q.y * dpr * zoom });
+          const knobAt = (stem: Point, knob: Point) => {
+            const s0 = px(stem);
+            const kb = px(knob);
+            ctx.save();
+            ctx.strokeStyle = accent;
+            ctx.lineWidth = 1 * dpr;
+            ctx.setLineDash([2 * dpr, 2 * dpr]);
+            ctx.beginPath();
+            ctx.moveTo(s0.x, s0.y);
+            ctx.lineTo(kb.x, kb.y);
+            ctx.stroke();
+            ctx.setLineDash([]);
+            ctx.beginPath();
+            ctx.arc(kb.x, kb.y, 4.5 * dpr, 0, Math.PI * 2);
+            ctx.fillStyle = '#3b82f6';
+            ctx.fill();
+            ctx.strokeStyle = '#ffffff';
+            ctx.lineWidth = 1.25 * dpr;
+            ctx.stroke();
+            ctx.restore();
+          };
+          if (selected.type === 'callout') {
+            const hs = calloutHandles({ ...selected, points: pts }, zoom);
+            if (hs) {
+              knobAt(hs.stem, hs.knob);
+              const R = 4 * dpr;
+              hs.box.forEach((p, i) => {
+                const q = px(p);
+                ctx.beginPath();
+                if (i < 4) ctx.arc(q.x, q.y, R, 0, Math.PI * 2);
+                else ctx.rect(q.x - R * 0.85, q.y - R * 0.85, R * 1.7, R * 1.7);
+                ctx.fillStyle = '#ffffff';
+                ctx.fill();
+                ctx.lineWidth = 1.25 * dpr;
+                ctx.strokeStyle = accent;
+                ctx.stroke();
+              });
+              for (const kn of hs.knees) {
+                const q = px(kn.p);
+                ctx.beginPath();
+                ctx.arc(q.x, q.y, R, 0, Math.PI * 2);
+                ctx.fillStyle = '#f59e0b';
+                ctx.fill();
+                ctx.lineWidth = 1.25 * dpr;
+                ctx.strokeStyle = '#ffffff';
+                ctx.stroke();
+              }
+            }
+          } else {
+            const kb = cloudKnobAt(pts, zoom);
+            if (kb) knobAt(kb.stem, kb.knob);
+          }
         }
 
         // Cut-out holes: dashed outline and their own grabbable points.
@@ -11039,7 +11160,7 @@ export default function TakeoffViewerModule({
       : { ...PLAIN_NEW_TEXT_STYLE, ...toolCalloutStyle, autoSize: autoBox };
     const box = calloutBoxFor(text, resolveCalloutStyle(cst), autoBox);
     // Grow the box away from the tip so the leader never runs under it.
-    const boxAnchor: Point = { x: anchor.x < tip.x ? anchor.x - box.width : anchor.x, y: anchor.y - box.height / 2 };
+    const boxAnchor: Point = calloutAnchorFor(anchor, prompt.dir ?? calloutPlaceDir(tip, anchor), box.width, box.height);
     const newMeasurement: Measurement = {
       id: `m_${Date.now()}`,
       type: 'callout',
@@ -11629,7 +11750,7 @@ export default function TakeoffViewerModule({
         boxDragRef.current = null;
         setBoxDragRect(null);
         const tip = nearestOnRing(cl.pts, point);
-        setMarkupTextPrompt({ kind: 'callout', points: [tip, point], value: '', groupWith: cl.cloudId });
+        setMarkupTextPrompt({ kind: 'callout', points: [tip, point], value: '', groupWith: cl.cloudId, dir: calloutPlaceDir(tip, point) });
         return;
       }
 
@@ -12084,7 +12205,7 @@ export default function TakeoffViewerModule({
         }
         setActivePoints([]);
         if (activeTool === 'callout') {
-          setMarkupTextPrompt({ kind: 'callout', points: newPoints, value: '' });
+          setMarkupTextPrompt({ kind: 'callout', points: newPoints, value: '', dir: calloutPlaceDir(newPoints[0]!, newPoints[1]!) });
           return;
         }
         const isArc = activeTool === 'arc';
@@ -13263,6 +13384,90 @@ export default function TakeoffViewerModule({
     [pushUndo],
   );
 
+  /** Drive a callout handle drag: size the box (the opposite side stays put),
+   *  turn it, or move a knee. A turned cloud takes its comment's tip along. */
+  const handleCalloutDragMove = useCallback(
+    (e: { clientX: number; clientY: number }) => {
+      const rs = calloutDragRef.current;
+      if (!rs) return;
+      const cur = pointerToPdf(e);
+      if (!cur) return;
+      rs.moved = true;
+      const o = rs.original;
+      if (rs.mode === 'cloud-rotate') {
+        const kb = cloudKnobAt(o.points, 1);
+        if (!kb) return;
+        const c = kb.centre;
+        const delta = snapAngle(Math.atan2(cur.y - c.y, cur.x - c.x) - Math.atan2(rs.startPt.y - c.y, rs.startPt.x - c.x));
+        setMeasurements((prev) =>
+          prev.map((m) => {
+            if (m.id === rs.measurementId) return { ...m, points: o.points.map((p) => rotatePoint(p, c, delta)) };
+            const comp = rs.companions?.find((x) => x.id === m.id);
+            return comp ? { ...m, points: [rotatePoint(comp.points[0]!, c, delta), ...comp.points.slice(1)] } : m;
+          }),
+        );
+        return;
+      }
+      const g = calloutGeom(o);
+      if (!g) return;
+      const st = resolveCalloutStyle(o.textStyle);
+      let patch: Partial<Measurement> | null = null;
+      if (rs.mode === 'box') {
+        let nb = resizeCalloutBox(g.box, g.rot, rs.handle, cur, 20, 12);
+        // The height never goes below what the text needs at this width.
+        const need = layoutTextBox(o.text ?? '', nb.w, st).contentHeight;
+        if (nb.h < need) nb = resizeCalloutBox(g.box, g.rot, rs.handle, cur, 20, need);
+        patch = {
+          points: [o.points[0]!, { x: nb.x, y: nb.y }, ...o.points.slice(2)],
+          width: nb.w,
+          height: nb.h,
+          // Sizing by hand turns Auto size off for this box.
+          textStyle: o.textStyle?.autoSize ? { ...o.textStyle, autoSize: false } : o.textStyle,
+        };
+      } else if (rs.mode === 'rotate') {
+        let a = Math.atan2(cur.y - g.center.y, cur.x - g.center.x) + Math.PI / 2;
+        a = snapAngle(Math.atan2(Math.sin(a), Math.cos(a)));
+        patch = { points: rotateCalloutTo(o.points, g.box, g.rot, a), calloutRot: Math.abs(a) < 1e-9 ? undefined : a };
+      } else {
+        const side = CALLOUT_SIDES[rs.handle - CALLOUT_KNEE0];
+        const len = side ? calloutKneeLenAt(o, side, cur) : null;
+        if (side && len !== null) patch = { calloutKnees: { ...(o.calloutKnees ?? {}), [side]: len } };
+      }
+      if (!patch) return;
+      const p = patch;
+      setMeasurements((prev) => prev.map((m) => (m.id === rs.measurementId ? { ...m, ...p } : m)));
+    },
+    [pointerToPdf],
+  );
+
+  /** End a callout handle drag: commit as undo steps, or restore. */
+  const finishCalloutDrag = useCallback(
+    (commit: boolean) => {
+      const rs = calloutDragRef.current;
+      calloutDragRef.current = null;
+      if (!rs) return;
+      if (rs.moved) textSaveAtRef.current = Date.now();
+      const ids = [rs.measurementId, ...(rs.companions ?? []).map((c) => c.id)];
+      if (commit && rs.moved) {
+        for (const id of ids) {
+          const live = measurementsRef.current.find((m) => m.id === id);
+          const before = id === rs.measurementId ? rs.original : rs.companions?.find((c) => c.id === id);
+          if (live && before) {
+            pushUndo({ kind: 'edit_geometry', measurementId: id, previousMeasurement: { ...before, points: [...before.points] }, nextMeasurement: { ...live, points: [...live.points] } });
+          }
+        }
+      } else if (!commit) {
+        setMeasurements((prev) =>
+          prev.map((m) => {
+            const before = m.id === rs.measurementId ? rs.original : rs.companions?.find((c) => c.id === m.id);
+            return before ? { ...before, points: [...before.points] } : m;
+          }),
+        );
+      }
+    },
+    [pushUndo],
+  );
+
   /** Mouse-down on the overlay in select mode: hit-test, select, and arm a
    *  drag. The vertex / edge-midpoint / body matrix follows the #194
    *  design. */
@@ -13574,8 +13779,9 @@ export default function TakeoffViewerModule({
             const b = m.points[1]!;
             const w = m.width ?? 80;
             const h = m.height ?? 22;
-            const left = b.x + w <= tip.x + 0.5;
-            setMarkupTextPrompt({ kind: 'callout', points: [tip, { x: left ? b.x + w : b.x, y: b.y + h / 2 }], value: m.text ?? '', editId: m.id });
+            const eb = { x: b.x, y: b.y, w, h };
+            const edir = calloutDirOf(tip, eb);
+            setMarkupTextPrompt({ kind: 'callout', points: [tip, calloutAttachOf(eb, edir)], value: m.text ?? '', editId: m.id, dir: edir });
             e.preventDefault();
             return;
           }
@@ -13639,6 +13845,23 @@ export default function TakeoffViewerModule({
             handle: hit.index,
             origX: m.points[0]!.x,
             origY: m.points[0]!.y,
+            moved: false,
+          };
+          e.preventDefault();
+          return;
+        }
+        if (hit.kind === 'callout-handle' || hit.kind === 'cloud-rotate') {
+          // Callout: size / turn / knee handle. Cloud: turn.
+          const grp = m.markupGroupId;
+          calloutDragRef.current = {
+            mode: hit.kind === 'cloud-rotate' ? 'cloud-rotate' : hit.index === CALLOUT_KNOB ? 'rotate' : hit.index >= CALLOUT_KNEE0 ? 'knee' : 'box',
+            measurementId: m.id,
+            original: { ...m, points: [...m.points] },
+            handle: hit.index,
+            startPt: pt,
+            companions: hit.kind === 'cloud-rotate' && grp
+              ? onPage.filter((x) => x.type === 'callout' && x.markupGroupId === grp && !x.locked && !x.flattened).map((x) => ({ ...x, points: [...x.points] }))
+              : undefined,
             moved: false,
           };
           e.preventDefault();
@@ -13901,6 +14124,10 @@ export default function TakeoffViewerModule({
       }
       if (textResizeRef.current) {
         handleTextResizeMove(e);
+        return;
+      }
+      if (calloutDragRef.current) {
+        handleCalloutDragMove(e);
         return;
       }
       const pt = pointerToPdf(e);
@@ -14224,7 +14451,7 @@ export default function TakeoffViewerModule({
         setHoverInfo(null);
       }
     },
-    [activeTool, rectStartPoint, pointerToPdf, handleEditDragMove, handleLegendResizeMove, handleTextResizeMove, activePoints, orthoLock, liveCursor, editableOnPage, hoverInfo, settingScale, scalePoints, toggleMarqueeSelection],
+    [activeTool, rectStartPoint, pointerToPdf, handleEditDragMove, handleLegendResizeMove, handleTextResizeMove, handleCalloutDragMove, activePoints, orthoLock, liveCursor, editableOnPage, hoverInfo, settingScale, scalePoints, toggleMarqueeSelection],
   );
 
   /** Clear the transient HUD / hover state when the pointer leaves the canvas. */
@@ -14297,7 +14524,8 @@ export default function TakeoffViewerModule({
     if (dragRef.current) finishDrag(true);
     if (legendResizeRef.current) finishLegendResize(true);
       if (textResizeRef.current) finishTextResize(true);
-  }, [finishDrag, finishMarquee, finishZoomArea, finishLegendResize, finishTextResize, toggleMarqueeSelection, pointerToPdf]);
+      if (calloutDragRef.current) finishCalloutDrag(true);
+  }, [finishDrag, finishMarquee, finishZoomArea, finishLegendResize, finishTextResize, finishCalloutDrag, toggleMarqueeSelection, pointerToPdf]);
 
   /* ── Window listeners so a drag that leaves the canvas still commits ──
    * Without these, releasing the mouse outside the overlay (common at the
@@ -14331,6 +14559,7 @@ export default function TakeoffViewerModule({
       if (dragRef.current) handleEditDragMove(e);
       if (legendResizeRef.current) handleLegendResizeMove(e);
       if (textResizeRef.current) handleTextResizeMove(e);
+      if (calloutDragRef.current) handleCalloutDragMove(e);
     };
     const onUp = (e: MouseEvent) => {
       // Catches a primary release outside the canvas, where no React mouseup or
@@ -14358,6 +14587,7 @@ export default function TakeoffViewerModule({
       if (dragRef.current) finishDrag(true);
       if (legendResizeRef.current) finishLegendResize(true);
       if (textResizeRef.current) finishTextResize(true);
+      if (calloutDragRef.current) finishCalloutDrag(true);
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
@@ -14365,7 +14595,7 @@ export default function TakeoffViewerModule({
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [handleEditDragMove, handleLegendResizeMove, handleTextResizeMove, finishDrag, finishLegendResize, finishTextResize, finishMarquee, finishZoomArea, pointerToPdf, toggleMarqueeSelection]);
+  }, [handleEditDragMove, handleLegendResizeMove, handleTextResizeMove, handleCalloutDragMove, finishDrag, finishLegendResize, finishTextResize, finishCalloutDrag, finishMarquee, finishZoomArea, pointerToPdf, toggleMarqueeSelection]);
 
   // Any path that closes the text input without confirming (Escape,
   // tool switch, another placement) also ends the edit session, so a
@@ -21118,6 +21348,12 @@ export default function TakeoffViewerModule({
     (m) => m.type === 'callout' && m.page === currentPage && (m.id === selectedMeasurementId || selectedLedgerIds.has(m.id)),
   );
   const calloutSelOnly = selCallouts.length > 0 && propsSelected.every((x) => x.type === 'callout');
+  /** A selected Cloud+ cloud: its comment box (edited in a second section). */
+  const cpComment = (() => {
+    const c = propsSelected.length === 1 ? propsSelected[0] : undefined;
+    if (!c || c.type !== 'cloud' || !c.markupGroupId) return undefined;
+    return measurements.find((x) => x.type === 'callout' && x.markupGroupId === c.markupGroupId && x.page === currentPage);
+  })();
   const textBarActive = showTextInput || selTextBoxes.length > 0 || activeTool === 'text' || calloutSelOnly || activeTool === 'callout';
   /** Keep a callout look (box + arrows) as this project's default for new callouts. */
   const setCalloutDefault = (st: Partial<TextStyle>, arrowLook?: { color?: string; strokeWidth?: number }) => {
@@ -21135,6 +21371,40 @@ export default function TakeoffViewerModule({
     setToolTextStyle(keep);
     saveProjectTextDefault(toolProjectKey, keep);
     addToast({ type: 'success', title: 'Set as default', message: 'New text boxes in this project start with this look.' });
+  };
+  /** The callout bar (box look + arrows) for ``list``, at the top. */
+  const renderCalloutBar = (list: Measurement[], caption: string): React.ReactNode => {
+      const ids = new Set(list.map((x) => x.id));
+      const first = list[0]!;
+      return (
+        <TextFormatBar
+          style={resolveCalloutStyle(first.textStyle)}
+          markupColour={first.color || annotationColor}
+          caption={caption}
+          noun="callouts"
+          arrow={{
+            colour: first.color || annotationColor,
+            width: first.strokeWidth ?? 2,
+            // Only these callouts (a Cloud+ cloud selected beside its comment is not touched).
+            onColour: (c) => setMeasurements((prev) => prev.map((m) => (ids.has(m.id) && !m.locked && !m.flattened ? { ...m, color: c } : m))),
+            onWidth: (w) => setMeasurements((prev) => prev.map((m) => (ids.has(m.id) && !m.locked && !m.flattened ? { ...m, strokeWidth: w } : m))),
+          }}
+          onAddArrow={list.length === 1 && !first.locked && !first.flattened ? () => (addArrowFor ? setAddArrowFor(null) : startAddArrow(first.id)) : undefined}
+          addingArrow={addArrowFor === first.id}
+          onSetDefault={() => setCalloutDefault(first.textStyle ?? {}, { color: first.color || annotationColor, strokeWidth: first.strokeWidth ?? 2 })}
+          onChange={(patch) => {
+            setMeasurements((prev) =>
+              prev.map((m) => {
+                if (!ids.has(m.id) || m.locked || m.flattened) return m;
+                const own = { ...(m.textStyle ?? {}), ...patch };
+                const next = refitCallout({ ...m, textStyle: own }, m.text ?? '', !!own.autoSize);
+                pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
+                return next;
+              }),
+            );
+          }}
+        />
+      );
   };
   const renderTextTopBar = (): React.ReactNode => {
     if (showTextInput) {
@@ -21176,38 +21446,7 @@ export default function TakeoffViewerModule({
         />
       );
     }
-    if (calloutSelOnly) {
-      const first = selCallouts[0]!;
-      const ids = new Set(selCallouts.map((x) => x.id));
-      return (
-        <TextFormatBar
-          style={resolveCalloutStyle(first.textStyle)}
-          markupColour={first.color || annotationColor}
-          caption={selCallouts.length > 1 ? `${selCallouts.length} callouts:` : 'Callout:'}
-          noun="callouts"
-          arrow={{
-            colour: first.color || annotationColor,
-            width: first.strokeWidth ?? 2,
-            onColour: (c) => applyPropsPatch({ color: c }),
-            onWidth: (w) => applyPropsPatch({ strokeWidth: w }),
-          }}
-          onAddArrow={selCallouts.length === 1 && !first.locked && !first.flattened ? () => (addArrowFor ? setAddArrowFor(null) : startAddArrow(first.id)) : undefined}
-          addingArrow={addArrowFor === first.id}
-          onSetDefault={() => setCalloutDefault(first.textStyle ?? {}, { color: first.color || annotationColor, strokeWidth: first.strokeWidth ?? 2 })}
-          onChange={(patch) => {
-            setMeasurements((prev) =>
-              prev.map((m) => {
-                if (!ids.has(m.id) || m.locked || m.flattened) return m;
-                const own = { ...(m.textStyle ?? {}), ...patch };
-                const next = refitCallout({ ...m, textStyle: own }, m.text ?? '', !!own.autoSize);
-                pushUndo({ kind: 'edit_geometry', measurementId: m.id, previousMeasurement: { ...m, points: [...m.points] }, nextMeasurement: { ...next, points: [...next.points] } });
-                return next;
-              }),
-            );
-          }}
-        />
-      );
-    }
+    if (calloutSelOnly) return renderCalloutBar(selCallouts, selCallouts[0]!.markupGroupId ? 'Comment:' : selCallouts.length > 1 ? `${selCallouts.length} callouts:` : 'Callout:');
     if (activeTool === 'callout') {
       const tcs = { ...PLAIN_NEW_TEXT_STYLE, autoSize: true, ...toolCalloutStyle };
       return (
@@ -24627,6 +24866,11 @@ export default function TakeoffViewerModule({
             </div>
             )}
 
+            {/* Cloud+: the cloud's bar above, the comment's below (its own section). */}
+            {!textBarActive && cpComment && (
+              <div className="mb-1.5" data-testid="cloudplus-comment-bar">{renderCalloutBar([cpComment], 'Comment:')}</div>
+            )}
+
             {/* Area options, docked at the top like FSFTM (update 8). */}
 {showAreaPopup && (
               <div
@@ -25630,7 +25874,7 @@ export default function TakeoffViewerModule({
                     Enter places it, Shift+Enter is a new line, Esc cancels. */}
                 {markupTextPrompt?.kind === 'callout' && markupTextPrompt.points.length >= 2 && (() => {
                   const [tip, anchor] = markupTextPrompt.points as [Point, Point];
-                  const left = anchor.x < tip.x;
+                  const pdir = markupTextPrompt.dir ?? calloutPlaceDir(tip, anchor);
                   const em = markupTextPrompt.editId ? measurements.find((x) => x.id === markupTextPrompt.editId) : undefined;
                   const est = resolveCalloutStyle(em ? em.textStyle : markupTextPrompt.groupWith ? {} : { ...PLAIN_NEW_TEXT_STYLE, autoSize: true, ...toolCalloutStyle });
                   // Auto size: the box grows with the text as it is typed.
@@ -25644,7 +25888,7 @@ export default function TakeoffViewerModule({
                       style={{
                         left: `${anchor.x * zoom}px`,
                         top: `${anchor.y * zoom + overlayTop}px`,
-                        transform: `translate(${left ? '-100%' : '0'}, -50%)`,
+                        transform: pdir === 'left' ? 'translate(-100%, -50%)' : pdir === 'right' ? 'translate(0, -50%)' : pdir === 'up' ? 'translate(-50%, -100%)' : 'translate(-50%, 0)',
                       }}
                       data-testid="callout-inline-editor"
                     >

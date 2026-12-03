@@ -253,9 +253,12 @@ export interface CalloutLeg {
   idx: number[];
 }
 
+export const CALLOUT_SIDES: CalloutSide[] = ['left', 'right', 'top', 'bottom'];
+const SIDE_NORMAL: Record<CalloutSide, Point> = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } };
+
 /** A callout's arrows grouped by the box side they leave from (tips inside
- *  the box have no arrow). */
-export function calloutLegs(pts: Point[], box: { x: number; y: number; w: number; h: number }, kneeLen: number): CalloutLeg[] {
+ *  the box have no arrow). ``knees`` holds knee lengths the user dragged. */
+export function calloutLegs(pts: Point[], box: { x: number; y: number; w: number; h: number }, kneeLen: number, knees?: Partial<Record<CalloutSide, number>>): CalloutLeg[] {
   const idx = pts.length < 2 ? [0] : [0, ...pts.map((_, i) => i).slice(2)];
   const by = new Map<CalloutSide, number[]>();
   for (const i of idx) {
@@ -270,10 +273,13 @@ export function calloutLegs(pts: Point[], box: { x: number; y: number; w: number
   for (const [side, ii] of by) {
     const tips = ii.map((i) => pts[i]!);
     const edge = side === 'left' ? { x: box.x, y: cy } : side === 'right' ? { x: box.x + box.w, y: cy } : side === 'top' ? { x: cx, y: box.y } : { x: cx, y: box.y + box.h };
-    const n = side === 'left' ? { x: -1, y: 0 } : side === 'right' ? { x: 1, y: 0 } : side === 'top' ? { x: 0, y: -1 } : { x: 0, y: 1 };
+    const n = SIDE_NORMAL[side];
     // Never past the nearest tip: half way to it at most.
     const gaps = tips.map((t) => (t.x - edge.x) * n.x + (t.y - edge.y) * n.y).filter((g) => g > 0);
-    const len = gaps.length ? Math.min(kneeLen, Math.min(...gaps) / 2) : kneeLen;
+    const gap = gaps.length ? Math.min(...gaps) : Infinity;
+    const auto = Math.min(kneeLen, gap / 2);
+    const own = knees?.[side];
+    const len = own !== undefined ? Math.max(4, Math.min(own, Number.isFinite(gap) ? Math.max(4, gap - 4) : own)) : (Number.isFinite(gap) ? auto : kneeLen);
     legs.push({ side, edge, knee: { x: edge.x + n.x * len, y: edge.y + n.y * len }, tips, idx: ii });
   }
   return legs;
@@ -286,16 +292,185 @@ export function calloutBoxFor(text: string, st: TextStyle, auto: boolean): { wid
   return auto ? { width: text.trim() ? fit.w : Math.max(fit.w, 60), height: fit.h } : { width: Math.max(fit.w, 80), height: Math.max(fit.h, 22) };
 }
 
-/** A callout's box and arrows (PDF units), for drawing and hit tests. */
-export function calloutGeom(m: { points: Point[]; width?: number; height?: number; textStyle?: Partial<TextStyle> }): {
+/** Rotate ``p`` about ``c`` by ``a`` radians (canvas direction: y down). */
+export function rotatePoint(p: Point, c: Point, a: number): Point {
+  if (!a) return p;
+  const cs = Math.cos(a);
+  const sn = Math.sin(a);
+  const dx = p.x - c.x;
+  const dy = p.y - c.y;
+  return { x: c.x + dx * cs - dy * sn, y: c.y + dx * sn + dy * cs };
+}
+
+type CalloutLike = {
+  points: Point[];
+  width?: number;
+  height?: number;
+  textStyle?: Partial<TextStyle>;
+  /** Rotation of the box (and its arrows) about the box centre, radians. */
+  calloutRot?: number;
+  /** Knee lengths the user dragged, per box side. */
+  calloutKnees?: Partial<Record<CalloutSide, number>>;
+};
+
+/** A callout's box and arrows. The box is unrotated at ``points[1]`` and turns
+ *  by ``rot`` about its centre; ``legs`` are in that unrotated (local) frame,
+ *  ``toWorld`` / ``toLocal`` convert. Tips (points 0, 2+) are stored in the
+ *  sheet frame. */
+export function calloutGeom(m: CalloutLike): {
   box: { x: number; y: number; w: number; h: number };
   legs: CalloutLeg[];
+  rot: number;
+  center: Point;
+  toWorld: (p: Point) => Point;
+  toLocal: (p: Point) => Point;
 } | null {
   const a = m.points[1];
   if (!m.points[0] || !a) return null;
   const st = resolveCalloutStyle(m.textStyle);
   const box = { x: a.x, y: a.y, w: m.width ?? 0, h: m.height ?? 0 };
-  return { box, legs: calloutLegs(m.points, box, calloutKneeLen(st.size)) };
+  const rot = m.calloutRot ?? 0;
+  const center = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const toWorld = (p: Point) => rotatePoint(p, center, rot);
+  const toLocal = (p: Point) => rotatePoint(p, center, -rot);
+  const local = rot ? m.points.map((p, i) => (i === 1 ? p : toLocal(p))) : m.points;
+  return { box, legs: calloutLegs(local, box, calloutKneeLen(st.size), m.calloutKnees), rot, center, toWorld, toLocal };
+}
+
+/* ── Placing the box: it extends away from the arrow ─────────────────── */
+
+export type PlaceDir = 'left' | 'right' | 'up' | 'down';
+
+/** Which way the box extends from where it is placed: along the stronger
+ *  of the two directions away from the tip. */
+export function calloutPlaceDir(tip: Point, p: Point): PlaceDir {
+  const dx = p.x - tip.x;
+  const dy = p.y - tip.y;
+  return Math.abs(dx) >= Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : dy < 0 ? 'up' : 'down';
+}
+
+/** Box top-left for a box ``w`` x ``h`` attached at ``p`` (the middle of the
+ *  box side that faces the tip), extending ``dir``. */
+export function calloutAnchorFor(p: Point, dir: PlaceDir, w: number, h: number): Point {
+  switch (dir) {
+    case 'left': return { x: p.x - w, y: p.y - h / 2 };
+    case 'right': return { x: p.x, y: p.y - h / 2 };
+    case 'up': return { x: p.x - w / 2, y: p.y - h };
+    default: return { x: p.x - w / 2, y: p.y };
+  }
+}
+
+/** Where an existing box attaches (the middle of its side facing the tip). */
+export function calloutAttachOf(box: { x: number; y: number; w: number; h: number }, dir: PlaceDir): Point {
+  const cx = box.x + box.w / 2;
+  const cy = box.y + box.h / 2;
+  switch (dir) {
+    case 'left': return { x: box.x + box.w, y: cy };
+    case 'right': return { x: box.x, y: cy };
+    case 'up': return { x: cx, y: box.y + box.h };
+    default: return { x: cx, y: box.y };
+  }
+}
+
+/** The direction an existing box extends from its tip (for editing it). */
+export function calloutDirOf(tip: Point, box: { x: number; y: number; w: number; h: number }): PlaceDir {
+  return calloutPlaceDir(tip, { x: box.x + box.w / 2, y: box.y + box.h / 2 });
+}
+
+/* ── Handles on a selected callout ───────────────────────────────────── */
+
+/** Handle indices: 0 TL, 1 TR, 2 BR, 3 BL, 4 top, 5 right, 6 bottom, 7 left,
+ *  8 rotate knob, 10 + side (left, right, top, bottom) = a knee. */
+export const CALLOUT_KNOB = 8;
+export const CALLOUT_KNEE0 = 10;
+export const CALLOUT_KNOB_PX = 26;
+
+export function boxHandlePoints(b: { x: number; y: number; w: number; h: number }): Point[] {
+  return [
+    { x: b.x, y: b.y }, { x: b.x + b.w, y: b.y }, { x: b.x + b.w, y: b.y + b.h }, { x: b.x, y: b.y + b.h },
+    { x: b.x + b.w / 2, y: b.y }, { x: b.x + b.w, y: b.y + b.h / 2 }, { x: b.x + b.w / 2, y: b.y + b.h }, { x: b.x, y: b.y + b.h / 2 },
+  ];
+}
+
+/** World positions of a callout's handles (``z`` = zoom, for the knob distance). */
+export function calloutHandles(m: CalloutLike, z: number): { box: Point[]; knob: Point; stem: Point; knees: { side: CalloutSide; p: Point; index: number }[] } | null {
+  const g = calloutGeom(m);
+  if (!g) return null;
+  const hp = boxHandlePoints(g.box).map(g.toWorld);
+  const stem = g.toWorld({ x: g.center.x, y: g.box.y });
+  const knob = g.toWorld({ x: g.center.x, y: g.box.y - CALLOUT_KNOB_PX / (z || 1) });
+  const knees = g.legs.map((l) => ({ side: l.side, p: g.toWorld(l.knee), index: CALLOUT_KNEE0 + CALLOUT_SIDES.indexOf(l.side) }));
+  return { box: hp, knob, stem, knees };
+}
+
+/** The handle under ``pt`` (PDF units), or null. Knob, then knees, then corners, then sides. */
+export function calloutHandleAt(m: CalloutLike, pt: Point, z: number, tolPx = 8): number | null {
+  const h = calloutHandles(m, z);
+  if (!h) return null;
+  const tol = tolPx / (z || 1);
+  const near = (p: Point) => Math.hypot(pt.x - p.x, pt.y - p.y) <= tol;
+  if (near(h.knob)) return CALLOUT_KNOB;
+  for (const k of h.knees) if (near(k.p)) return k.index;
+  for (const i of [0, 1, 2, 3, 4, 5, 6, 7]) if (near(h.box[i]!)) return i;
+  return null;
+}
+
+/** The box after dragging box handle ``handle`` (0-7) to ``cur`` (sheet frame).
+ *  The side or corner opposite stays where it is on the sheet, also when the
+ *  callout is turned. Returns the new unrotated top-left and size. */
+export function resizeCalloutBox(
+  box: { x: number; y: number; w: number; h: number },
+  rot: number,
+  handle: number,
+  cur: Point,
+  minW: number,
+  minH: number,
+): { x: number; y: number; w: number; h: number } {
+  const c0 = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const loc = rotatePoint(cur, c0, -rot);
+  const left = handle === 0 || handle === 3 || handle === 7;
+  const right = handle === 1 || handle === 2 || handle === 5;
+  const top = handle === 0 || handle === 1 || handle === 4;
+  const bottom = handle === 2 || handle === 3 || handle === 6;
+  let x0 = box.x;
+  let x1 = box.x + box.w;
+  let y0 = box.y;
+  let y1 = box.y + box.h;
+  if (left) x0 = Math.min(loc.x, x1 - minW);
+  if (right) x1 = Math.max(loc.x, x0 + minW);
+  if (top) y0 = Math.min(loc.y, y1 - minH);
+  if (bottom) y1 = Math.max(loc.y, y0 + minH);
+  const b1 = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+  // The fixed point (opposite side / corner) keeps its place on the sheet.
+  const f = { x: left ? box.x + box.w : right ? box.x : c0.x, y: top ? box.y + box.h : bottom ? box.y : c0.y };
+  const c1 = { x: b1.x + b1.w / 2, y: b1.y + b1.h / 2 };
+  const before = rotatePoint(f, c0, rot);
+  const after = rotatePoint(f, c1, rot);
+  return { x: b1.x + (before.x - after.x), y: b1.y + (before.y - after.y), w: b1.w, h: b1.h };
+}
+
+/** Turn a callout to ``newRot``: its tips (points 0, 2+) swing about the box centre. */
+export function rotateCalloutTo(points: Point[], box: { x: number; y: number; w: number; h: number }, oldRot: number, newRot: number): Point[] {
+  const c = { x: box.x + box.w / 2, y: box.y + box.h / 2 };
+  const d = newRot - oldRot;
+  return points.map((p, i) => (i === 1 ? p : rotatePoint(p, c, d)));
+}
+
+/** Knee length for a dragged knee: how far ``cur`` is from the box side along its outward direction. */
+export function calloutKneeLenAt(m: CalloutLike, side: CalloutSide, cur: Point): number | null {
+  const g = calloutGeom(m);
+  const leg = g?.legs.find((l) => l.side === side);
+  if (!g || !leg) return null;
+  const n = SIDE_NORMAL[side];
+  const loc = g.toLocal(cur);
+  return Math.max(4, (loc.x - leg.edge.x) * n.x + (loc.y - leg.edge.y) * n.y);
+}
+
+/** Snap an angle (radians) to the nearest 15 degrees when within 3 degrees of it. */
+export function snapAngle(a: number): number {
+  const step = Math.PI / 12;
+  const r = Math.round(a / step) * step;
+  return Math.abs(a - r) <= (3 * Math.PI) / 180 ? r : a;
 }
 
 /* ── Hit-testing ─────────────────────────────────────────────────────── */
@@ -314,7 +489,7 @@ function distToSegment(p: Point, a: Point, b: Point): number {
  *  Returns true on a hit, false on a miss, null when not handled here. */
 export function hitFSFTMBody(
   pt: Point,
-  m: { type: string; points: Point[]; width?: number; height?: number; textStyle?: Partial<TextStyle> },
+  m: { type: string; points: Point[]; width?: number; height?: number; textStyle?: Partial<TextStyle>; calloutRot?: number; calloutKnees?: Partial<Record<CalloutSide, number>> },
   tol: number,
 ): boolean | null {
   const pts = m.points;
@@ -336,16 +511,11 @@ export function hitFSFTMBody(
       return pt.x >= a.x - tol && pt.x <= a.x + w + tol && pt.y >= a.y - tol && pt.y <= a.y + h + tol;
     }
     case 'callout': {
-      const [tip, anchor] = pts;
-      if (!tip || !anchor) return false;
-      const w = m.width ?? 0;
-      const h = m.height ?? 0;
-      if (pt.x >= anchor.x - tol && pt.x <= anchor.x + w + tol && pt.y >= anchor.y - tol && pt.y <= anchor.y + h + tol) {
-        return true;
-      }
       const g = calloutGeom(m);
       if (!g) return false;
-      return g.legs.some((l) => distToSegment(pt, l.edge, l.knee) <= tol || l.tips.some((t) => distToSegment(pt, l.knee, t) <= tol));
+      const lp = g.toLocal(pt);
+      if (lp.x >= g.box.x - tol && lp.x <= g.box.x + g.box.w + tol && lp.y >= g.box.y - tol && lp.y <= g.box.y + g.box.h + tol) return true;
+      return g.legs.some((l) => distToSegment(lp, l.edge, l.knee) <= tol || l.tips.some((t) => distToSegment(lp, l.knee, t) <= tol));
     }
     case 'arc': {
       const s = arcSamplePoints(pts);
@@ -387,7 +557,7 @@ function drawOpenArrow(ctx: CanvasRenderingContext2D, from: Point, to: Point, si
 /** Paint a stored FSFTM markup. Returns false when the shape is incomplete. */
 export function drawFSFTMMarkup(
   ctx: CanvasRenderingContext2D,
-  m: { type: string; points: Point[]; text?: string; annotation?: string; width?: number; height?: number; textStyle?: Partial<TextStyle> },
+  m: { type: string; points: Point[]; text?: string; annotation?: string; width?: number; height?: number; textStyle?: Partial<TextStyle>; calloutRot?: number; calloutKnees?: Partial<Record<CalloutSide, number>> },
   o: DrawOpts,
 ): boolean {
   const k = o.k;
@@ -456,6 +626,12 @@ export function drawFSFTMMarkup(
       // tip (arrows on one side share its knee); the box is a text box with
       // its own look.
       const g = calloutGeom(m)!;
+      ctx.save();
+      if (g.rot) {
+        ctx.translate(g.center.x * k, g.center.y * k);
+        ctx.rotate(g.rot);
+        ctx.translate(-g.center.x * k, -g.center.y * k);
+      }
       ctx.setLineDash([]);
       const head = Math.max(9 * o.dpr, ctx.lineWidth * 4);
       for (const leg of g.legs) {
@@ -478,6 +654,7 @@ export function drawFSFTMMarkup(
       ctx.globalAlpha = 1;
       ctx.textAlign = 'left';
       drawTextBox(ctx, anchor.x, anchor.y, g.box.w, Math.max(g.box.h, lay.contentHeight), lay.lines, st, k, o.color);
+      ctx.restore();
       break;
     }
     case 'stamp': {

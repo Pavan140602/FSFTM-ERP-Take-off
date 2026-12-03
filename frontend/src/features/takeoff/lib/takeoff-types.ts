@@ -133,6 +133,9 @@ export interface Measurement {
   countShape?: import('../../../modules/pdf-takeoff/data/count-shapes').CountShape;
   /** Count marker size (radius, PDF units). */
   countSize?: number;
+  /** Callout: the box's turn (radians) and the knee lengths dragged, per box side. */
+  calloutRot?: number;
+  calloutKnees?: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>;
   /** FSFTM-style per-markup properties (OE-DELIVERY 2026-11-02-fsftm-properties):
    *  line pattern, a fill colour independent of the line colour, and which
    *  label parts show on the drawing. Undefined = previous behaviour. */

@@ -34,7 +34,7 @@ import {
   type ScaleConfig,
 } from './scale-helpers';
 // OE-DELIVERY: 2026-10-30-fsftm-markup-tools
-import { arcLengthPx, hitFSFTMBody } from './fsftm-markups';
+import { arcLengthPx, hitFSFTMBody, calloutHandleAt, type CalloutSide } from './fsftm-markups';
 
 export interface Point {
   x: number;
@@ -85,6 +85,23 @@ export interface EditableMeasurement {
   /** Cut-out holes of an area / volume (PDF units). The fill leaves them
    *  open and the value excludes them (OE-DELIVERY 2026-11-26-fsftm-pdf). */
   holes?: Point[][];
+  /** Callout: the box's turn (radians) and dragged knee lengths. */
+  calloutRot?: number;
+  calloutKnees?: Partial<Record<CalloutSide, number>>;
+  textStyle?: Partial<import('./text-box').TextStyle>;
+}
+
+/** Distance (screen px) of a selected cloud's rotate knob above its box. */
+export const CLOUD_KNOB_PX = 26;
+
+/** Where a selected cloud's rotate knob sits (PDF units). */
+export function cloudKnobAt(points: Point[], z: number): { knob: Point; centre: Point; stem: Point } | null {
+  if (points.length < 3) return null;
+  const xs = points.map((p) => p.x);
+  const ys = points.map((p) => p.y);
+  const cx = (Math.min(...xs) + Math.max(...xs)) / 2;
+  const top = Math.min(...ys);
+  return { knob: { x: cx, y: top - CLOUD_KNOB_PX / (z || 1) }, centre: { x: cx, y: (top + Math.max(...ys)) / 2 }, stem: { x: cx, y: top } };
 }
 
 /** Total pixel area of the valid holes (3+ points). */
@@ -209,7 +226,7 @@ export function minVertices(type: EditableMeasurementType): number {
 
 /* ── Hit-testing ─────────────────────────────────────────────────────── */
 
-export type HitKind = 'vertex' | 'edge' | 'body' | 'legend-resize' | 'text-resize';
+export type HitKind = 'vertex' | 'edge' | 'body' | 'legend-resize' | 'text-resize' | 'callout-handle' | 'cloud-rotate';
 
 /** Text box grab handles: 0 top-left, 1 top-right, 2 bottom-right,
  *  3 bottom-left, 4 top, 5 right, 6 bottom, 7 left. */
@@ -285,10 +302,23 @@ export function hitTest(
     if (hi !== null) return { kind: 'text-resize', index: hi };
   }
 
+  // A selected callout: its knob, knees and box handles come first.
+  if (selected && m.type === 'callout') {
+    const hi = calloutHandleAt(m as never, pt, z);
+    if (hi !== null) return { kind: 'callout-handle', index: hi };
+  }
+  // A selected cloud: its rotate knob.
+  if (selected && m.type === 'cloud') {
+    const kb = cloudKnobAt(pts, z);
+    if (kb && Math.hypot(pt.x - kb.knob.x, pt.y - kb.knob.y) <= vertexTol) return { kind: 'cloud-rotate', index: 0 };
+  }
+
   // 1) Vertex - nearest within the vertex grab radius.
   let bestVertex = -1;
   let bestVertexDist = Infinity;
   for (let i = 0; i < n; i++) {
+    // A callout's box is moved as a whole (its handles size it): point 1 is no grip.
+    if (m.type === 'callout' && i === 1) continue;
     const p = pts[i]!;
     const d = pixelDistance(pt.x, pt.y, p.x, p.y);
     if (d < vertexTol && d < bestVertexDist) {
