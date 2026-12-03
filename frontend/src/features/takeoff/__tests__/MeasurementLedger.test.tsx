@@ -103,16 +103,11 @@ describe('MeasurementLedger', () => {
     expect(valueHeader.getAttribute('data-sort')).toBe('asc');
   });
 
-  it('the filter box hides non-matching rows (no Filters button any more)', () => {
+  it('has no Filters button, no filter box and no Group by box', () => {
     render(<MeasurementLedger measurements={FIXTURE} groupColorMap={COLORS} />);
     expect(screen.queryByTestId('ledger-filter-toggle')).toBeNull();
-
-    // Type into the filter box: only rows that mention it remain.
-    fireEvent.change(screen.getByTestId('ledger-text-filter-input'), { target: { value: 'Floor' } });
-    const rows = screen.getAllByTestId('ledger-row');
-    expect(rows).toHaveLength(2);
-    // Walls rows should not appear.
-    expect(rows.find((r) => r.textContent?.includes('Wall'))).toBeUndefined();
+    expect(screen.queryByTestId('ledger-text-filter-input')).toBeNull();
+    expect(screen.queryByTestId('ledger-group-by')).toBeNull();
   });
 
   it('click on a row calls onRowClick with the measurement', () => {

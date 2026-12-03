@@ -9,7 +9,7 @@
  *   outline / none) · Line width (- / +) · Fill · Fill opacity.
  */
 import { useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronRight, Minus, Plus, X } from 'lucide-react';
+import { ChevronRight, GripVertical, Minus, Plus, X } from 'lucide-react';
 import ColorPicklist from './ColorPicklist';
 import NumberCombo from './NumberCombo';
 const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
@@ -106,12 +106,15 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
   const labelOf = (k: string) => columnDefs.find((c) => c.key === k)?.label ?? k;
   const open = (c: Child) => setChild((v) => (v === c ? null : c));
   const setCols = (next: string[]) => onChange({ columns: next });
-  const move = (k: string, d: -1 | 1) => {
-    const i = cols.indexOf(k);
-    const j = i + d;
-    if (i < 0 || j < 0 || j >= cols.length) return;
-    const next = [...cols];
-    [next[i], next[j]] = [next[j]!, next[i]!];
+  /** Drag a column onto another to put it there. */
+  const [dragCol, setDragCol] = useState<string | null>(null);
+  const dropOn = (target: string) => {
+    if (!dragCol || dragCol === target) return;
+    const next = cols.filter((x) => x !== dragCol);
+    const at = next.indexOf(target);
+    const from = cols.indexOf(dragCol);
+    const to = cols.indexOf(target);
+    next.splice(from < to ? at + 1 : at, 0, dragCol);
     setCols(next);
   };
 
@@ -180,10 +183,19 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
               <div className="w-[190px] border-r border-border p-2.5">
                 <div className="mb-1 font-semibold text-content-primary">In the legend</div>
                 {cols.map((k) => (
-                  <div key={k} className="flex items-center gap-1 rounded px-1 py-0.5 hover:bg-surface-secondary" data-testid={`legend-props-col-in-${k}`}>
+                  <div
+                    key={k}
+                    draggable
+                    onDragStart={(e) => { setDragCol(k); e.dataTransfer.effectAllowed = 'move'; }}
+                    onDragOver={(e) => { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }}
+                    onDrop={(e) => { e.preventDefault(); dropOn(k); setDragCol(null); }}
+                    onDragEnd={() => setDragCol(null)}
+                    className={`flex cursor-grab items-center gap-1 rounded px-1 py-0.5 hover:bg-surface-secondary ${dragCol === k ? 'opacity-40' : ''}`}
+                    title="Drag to move"
+                    data-testid={`legend-props-col-in-${k}`}
+                  >
+                    <GripVertical size={11} className="shrink-0 text-content-tertiary" aria-hidden="true" />
                     <span className="flex-1 truncate">{labelOf(k)}</span>
-                    <button type="button" onClick={() => move(k, -1)} className="rounded p-0.5 text-content-tertiary hover:bg-surface-tertiary" aria-label="Up"><ArrowUp size={10} /></button>
-                    <button type="button" onClick={() => move(k, 1)} className="rounded p-0.5 text-content-tertiary hover:bg-surface-tertiary" aria-label="Down"><ArrowDown size={10} /></button>
                     <button type="button" onClick={() => cols.length > 1 && setCols(cols.filter((x) => x !== k))} className="rounded p-0.5 text-content-tertiary hover:bg-surface-tertiary" aria-label="Remove"><X size={10} /></button>
                   </div>
                 ))}

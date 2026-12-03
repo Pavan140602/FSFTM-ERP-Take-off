@@ -16,7 +16,7 @@ export const EXTRA_COLUMNS: { key: string; fallback: string; align: 'left' | 'ri
   { key: 'doch', fallback: 'Document Height', align: 'right' },
   { key: 'wallarea', fallback: 'Wall Area', align: 'right' },
   { key: 'volume', fallback: 'Volume', align: 'right' },
-  { key: 'count', fallback: 'Count', align: 'right' },
+  { key: 'count', fallback: 'Quantity', align: 'right' },
   { key: 'measurement', fallback: 'Measurement', align: 'left' },
   { key: 'sequence', fallback: 'Sequence', align: 'right' },
   { key: 'capture', fallback: 'Capture', align: 'left' },

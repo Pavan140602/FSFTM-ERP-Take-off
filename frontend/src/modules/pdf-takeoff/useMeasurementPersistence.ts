@@ -116,6 +116,9 @@ interface Measurement {
   countSize?: number;
   /** Markups that move / select as one (Cloud+ cloud and its comment, highlight lines). */
   markupGroupId?: string;
+  /** Who drew it and when: read back after a reload for the Author / Date columns. */
+  author?: string;
+  createdAt?: string;
   /** Callout: the box's turn (radians) and the knee lengths dragged, per box side. */
   calloutRot?: number;
   calloutKnees?: Partial<Record<'left' | 'right' | 'top' | 'bottom', number>>;
@@ -503,6 +506,7 @@ function toApiFormat(
       count_shape: m.countShape,
       count_size: m.countSize,
       markup_group_id: m.markupGroupId,
+      author: m.author,
       callout_rot: m.calloutRot,
       callout_knees: m.calloutKnees,
       // FSFTM-style properties (OE-DELIVERY 2026-11-02-fsftm-properties).
@@ -856,6 +860,8 @@ function fromApiFormat(r: MeasurementResponse): Measurement {
     strokeAlpha: (meta.stroke_alpha as number) ?? undefined,
     countShape: isCountShape(meta.count_shape) ? meta.count_shape : undefined,
     countSize: typeof meta.count_size === 'number' && meta.count_size > 0 ? (meta.count_size as number) : undefined,
+    author: typeof meta.author === 'string' && meta.author ? (meta.author as string) : undefined,
+    createdAt: r.created_at || undefined,
     markupGroupId: typeof meta.markup_group_id === 'string' && meta.markup_group_id ? (meta.markup_group_id as string) : undefined,
     calloutRot: typeof meta.callout_rot === 'number' && Number.isFinite(meta.callout_rot) && meta.callout_rot !== 0 ? (meta.callout_rot as number) : undefined,
     calloutKnees: cleanKnees(meta.callout_knees),

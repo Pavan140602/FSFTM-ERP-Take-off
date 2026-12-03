@@ -21,7 +21,6 @@ import {
   HelpCircle,
   Link2,
   Plus,
-  Search,
   X,
 } from 'lucide-react';
 import type { Measurement } from '../lib/takeoff-types';
@@ -231,7 +230,14 @@ export const COLUMNS: {
   { key: 'comments', i18nKey: 'takeoff_viewer.col_comments', fallback: 'Comments', align: 'left' },
 ];
 
-const GROUP_BY_KEY = 'oe.ledger.groupBy';
+/** mm/dd/yy, the US way. */
+const usDate = (iso?: string): string => {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (n: number) => String(n).padStart(2, '0');
+  return `${p(d.getMonth() + 1)}/${p(d.getDate())}/${p(d.getFullYear() % 100)}`;
+};
 
 /** The columns a list shows when nothing was chosen (the classic list). */
 const LEGACY_ORDER = ['ordinal', 'type', 'subject', 'label', 'material', 'length', 'qty', 'area', 'slope', 'unit', 'page', 'author', 'date', 'group', 'comments'];
@@ -443,7 +449,50 @@ export function MeasurementLedger({
    *  click selects every row from the last one clicked to this one, as
    *  listed (OE-DELIVERY 2026-11-07-multi-select). A plain click opens the
    *  markup as before. */
+  /** Press on a row and drag over others: the rows from the first to the one
+   *  under the mouse are selected, like dragging over cells in a spreadsheet. */
+  const dragRef = useRef<{ anchor: string; moved: boolean } | null>(null);
+  const dragMovedRef = useRef(false);
+  const handleRowDragStart = (e: React.MouseEvent, m: Measurement): boolean => {
+    if (!onSetSelection || e.button !== 0 || e.shiftKey || e.ctrlKey || e.metaKey) return false;
+    const el = e.target as HTMLElement;
+    if (el.closest('select,a,[type="checkbox"]')) return false;
+    // Editable cells (buttons that turn into text boxes) keep their own press; dragging over other rows still selects them.
+    const typing = !!el.closest('input,textarea,button,[contenteditable="true"]');
+    dragRef.current = { anchor: m.id, moved: false };
+    // A press inside a text box keeps the mouse captured there, so the row under
+    // the pointer is looked up from where the pointer is, not from mouseenter.
+    const move = (ev: MouseEvent) => {
+      const id = (document.elementFromPoint(ev.clientX, ev.clientY) as HTMLElement | null)?.closest('tr[data-measurement-id]')?.getAttribute('data-measurement-id');
+      if (id) handleRowDragOver(id);
+    };
+    const up = () => {
+      dragMovedRef.current = !!dragRef.current?.moved;
+      dragRef.current = null;
+      window.removeEventListener('mouseup', up);
+      window.removeEventListener('mousemove', move);
+      window.setTimeout(() => { dragMovedRef.current = false; }, 0);
+    };
+    window.addEventListener('mouseup', up);
+    window.addEventListener('mousemove', move);
+    return !typing;
+  };
+  function handleRowDragOver(id: string) {
+    const d = dragRef.current;
+    if (!d || !onSetSelection) return;
+    if (id === d.anchor && !d.moved) return;
+    d.moved = true;
+    (document.activeElement as HTMLElement | null)?.blur?.();
+    window.getSelection?.()?.removeAllRanges();
+    const order = rowsByGroup.flatMap(([, gr]) => gr.map((r) => r.measurement.id));
+    const a = order.indexOf(d.anchor);
+    const b = order.indexOf(id);
+    if (a < 0 || b < 0) return;
+    onSetSelection(order.slice(Math.min(a, b), Math.max(a, b) + 1));
+    anchorRef.current = d.anchor;
+  }
   const handleRowClickEvent = (e: React.MouseEvent, m: Measurement) => {
+    if (dragMovedRef.current) { dragMovedRef.current = false; return; }
     // Excel-style (user request 2026-12-01): Shift+click selects exactly the
     // run from the last row clicked to this one (Ctrl+Shift adds the run to
     // the selection); a plain click selects just this row.
@@ -538,8 +587,8 @@ export function MeasurementLedger({
   /** New custom-column name draft (null = the add-column input is hidden). */
   const [newColumnDraft, setNewColumnDraft] = useState<string | null>(null);
   /** Text filter: rows whose chosen column (or any column) contains it. */
-  const [textFilter, setTextFilter] = useState('');
-  const [textFilterCol, setTextFilterCol] = useState<string>('all');
+  const textFilter = '' as string;
+  const textFilterCol = 'all' as string;
   /** CSV export: the column picker (null = closed) and its ticked columns. */
   const [csvCols, setCsvCols] = useState<Set<string> | null>(null);
   /** CSV export rows: every markup of the drawing, or just the rows listed. */
@@ -547,23 +596,8 @@ export function MeasurementLedger({
   /** Which sheets the CSV covers: all of them, the one open, or a typed list like 1,3-5. */
   const [csvScope, setCsvScope] = useState<'all' | 'page' | 'pages'>('all');
   const [csvPages, setCsvPages] = useState('');
-  /** Group the list by a column ('none' = one flat list). Remembered. */
-  const [groupBy, setGroupByState] = useState<string>(() => {
-    try {
-      return localStorage.getItem(GROUP_BY_KEY) || 'group';
-    } catch {
-      return 'group';
-    }
-  });
-  const setGroupBy = (v: string) => {
-    setGroupByState(v);
-    setCollapsedGroups(new Set());
-    try {
-      localStorage.setItem(GROUP_BY_KEY, v);
-    } catch {
-      /* private window */
-    }
-  };
+  /** The list is grouped by Group; sorting by another column divides it by that column instead. */
+  const groupBy = 'group' as string;
   /** Groups folded shut (by their name). */
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(new Set());
 
@@ -649,7 +683,7 @@ export function MeasurementLedger({
       case 'unit': return quantityCells(m).unit;
       case 'page': return shortPageLabel(pageLabels?.[m.page - 1], `p.${m.page}`);
       case 'author': return m.author ?? '';
-      case 'date': return m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '';
+      case 'date': return usDate(m.createdAt);
       case 'group': return displayGroupName(m.group || 'General');
       case 'comments': return commentText(m);
       case 'wallarea': return isWallMeasurement(m) ? quantityCells(m).area : '';
@@ -703,8 +737,7 @@ multiSelect && rows.length > 0 && rows.every((r) => selectedIds?.has(r.measureme
 
   // Sorted by a text column with no grouping chosen: the list is cut into
   // runs of the same value, each closed by a heavy line and its totals.
-  const DIVIDE_BY = ['type', 'subject', 'label', 'material', 'group', 'page', 'author', 'date', 'comments', 'unit'];
-  const sortDivides = DIVIDE_BY.includes(String(sortCol)) || String(sortCol).startsWith('custom:');
+  const sortDivides = String(sortCol) !== 'ordinal';
   // A column picked under "Group by" wins; the default (Group / none) gives way to the sorted column.
   const effGroupBy = (groupBy === 'none' || groupBy === 'group') && sortDivides ? String(sortCol) : groupBy;
   // Build a grouped structure so we can slot subtotal rows between groups.
@@ -921,52 +954,6 @@ if (sortCol === col) {
     </p>
     {headerExtra}
     <div className="ml-auto flex flex-wrap items-center gap-1">
-      {/* Filter by any column (Label, Subject, ...), user request 2026-12-01. */}
-      <div className="flex h-6 items-center rounded border border-border bg-surface-primary focus-within:border-oe-blue" data-testid="ledger-text-filter">
-        <Search size={11} className="ml-1.5 shrink-0 text-content-tertiary" aria-hidden="true" />
-        <input
-          value={textFilter}
-          onChange={(e) => setTextFilter(e.target.value)}
-          placeholder="Filter markups..."
-          className="w-28 bg-transparent px-1.5 text-[11px] text-content-primary placeholder:text-content-tertiary focus:outline-none"
-          data-testid="ledger-text-filter-input"
-        />
-        {textFilter && (
-          <button type="button" onClick={() => setTextFilter('')} className="px-1 text-content-tertiary hover:text-content-primary" aria-label="Clear the text filter">
-            <X size={10} />
-          </button>
-        )}
-        <select
-          value={textFilterCol}
-          onChange={(e) => setTextFilterCol(e.target.value)}
-          className="h-full max-w-[110px] border-l border-border bg-transparent px-1 text-[11px] text-content-secondary focus:outline-none"
-          title="Search in: all columns, or just one"
-          data-testid="ledger-text-filter-column"
-        >
-          <option value="all">Search all columns</option>
-          {listColumns.filter((c) => c.key !== 'ordinal').map((c) => (
-            <option key={c.key} value={c.key}>{c.label}</option>
-          ))}
-        </select>
-      </div>
-      <label className="flex h-6 items-center gap-1 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-secondary" title="Group the list by a column; click a group's heading to fold it">
-        Group by
-        <select
-          value={groupBy}
-          onChange={(e) => setGroupBy(e.target.value)}
-          className="h-full max-w-[110px] bg-transparent text-[11px] text-content-primary focus:outline-none"
-          data-testid="ledger-group-by"
-        >
-          <option value="none">None</option>
-          <option value="group">Group</option>
-          {COLUMNS.filter((c) => c.key !== 'ordinal' && c.key !== 'group').map((c) => (
-            <option key={c.key} value={c.key}>{t(c.i18nKey, { defaultValue: c.fallback })}</option>
-          ))}
-          {customColumns.map((name) => (
-            <option key={`custom:${name}`} value={`custom:${name}`}>{name}</option>
-          ))}
-        </select>
-      </label>
       {/* Columns: tick what the list shows (like the Markups list of a PDF editor). */}
       {onHiddenColumnsChange && (
         <div className="relative">
@@ -1309,6 +1296,7 @@ if (sortCol === col) {
                 onToggleSelect={checkboxes ? onToggleSelect : undefined}
                 onRowClick={onRowClick}
                 onRowClickEvent={handleRowClickEvent}
+                onRowDragStart={handleRowDragStart}
                 onRowContextMenu={onRowContextMenu}
                 onAddToBoq={onAddToBoq}
                 onCreateRfi={onCreateRfi}
@@ -1389,6 +1377,7 @@ function GroupRows({
   onToggleSelect,
   onRowClick,
   onRowClickEvent,
+  onRowDragStart,
   onRowContextMenu,
   onAddToBoq,
   onCreateRfi,
@@ -1417,6 +1406,7 @@ function GroupRows({
   /** Row click with its keys: Ctrl / Cmd toggles, Shift selects a run
    *  (OE-DELIVERY 2026-11-07-multi-select). */
   onRowClickEvent?: (e: React.MouseEvent, m: Measurement) => void;
+  onRowDragStart?: (e: React.MouseEvent, m: Measurement) => boolean;
   onRowContextMenu?: (e: React.MouseEvent, m: Measurement) => void;
   onAddToBoq?: (m: Measurement) => void;
   onCreateRfi?: (m: Measurement) => void;
@@ -1687,9 +1677,7 @@ function GroupRows({
     cells['date'] = (
       <Fragment key="date">
         <td className="px-1.5 py-1 text-content-tertiary whitespace-nowrap">
-          {measurement.createdAt
-            ? new Date(measurement.createdAt).toLocaleDateString()
-            : '—'}
+          {usDate(measurement.createdAt) || '—'}
         </td>
       </Fragment>
     );
@@ -1807,7 +1795,7 @@ function GroupRows({
     return (
       <tr
         key={measurement.id}
-        onMouseDown={(e) => { if (e.shiftKey) e.preventDefault(); }}
+        onMouseDown={(e) => { if (e.shiftKey || onRowDragStart?.(e, measurement)) e.preventDefault(); }}
         onClick={(e) => (onRowClickEvent ? onRowClickEvent(e, measurement) : onRowClick?.(measurement))}
         onContextMenu={onRowContextMenu ? (e) => { e.preventDefault(); onRowContextMenu(e, measurement); } : undefined}
         onKeyDown={(e) => {

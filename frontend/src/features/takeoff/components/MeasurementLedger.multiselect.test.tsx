@@ -117,12 +117,10 @@ describe('Markups list: Excel-style selection, filter and CSV columns', () => {
     expect(on).toBe(3);
   });
 
-  it('filters the list on a chosen column', () => {
+  it('has no filter box and no Group by box', () => {
     render(<ExcelHarness />);
-    fireEvent.change(screen.getByTestId('ledger-text-filter-column'), { target: { value: 'label' } });
-    fireEvent.change(screen.getByTestId('ledger-text-filter-input'), { target: { value: 'Column 1' } });
-    // Labels are "Column 01" .. "Column 12": only 10, 11 and 12 contain "Column 1".
-    expect(rowsOf().map((row) => row.getAttribute('data-measurement-id'))).toEqual(['m10', 'm11', 'm12']);
+    expect(screen.queryByTestId('ledger-text-filter-input')).toBeNull();
+    expect(screen.queryByTestId('ledger-group-by')).toBeNull();
   });
 
   it('CSV export first asks which columns, all ticked by default', () => {
