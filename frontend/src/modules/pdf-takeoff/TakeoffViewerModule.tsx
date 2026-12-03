@@ -354,6 +354,7 @@ import {
   rotatePoint,
   snapAngle,
   CALLOUT_KNOB,
+  CALLOUT_BOX_MOVE,
   CALLOUT_KNEE0,
   CALLOUT_SIDES,
   type PlaceDir,
@@ -5601,7 +5602,7 @@ export default function TakeoffViewerModule({
   const lastTextPressRef = useRef<{ id: string; at: number } | null>(null);
   /** Active callout handle drag (box size, turn, knee) or cloud turn. */
   const calloutDragRef = useRef<{
-    mode: 'box' | 'rotate' | 'knee' | 'cloud-rotate';
+    mode: 'box' | 'rotate' | 'knee' | 'cloud-rotate' | 'move-box';
     measurementId: string;
     original: Measurement;
     handle: number;
@@ -7087,6 +7088,8 @@ export default function TakeoffViewerModule({
   /** The caption under the mouse, for the right-click menu. */
   const labelHoverIdRef = useRef<string | null>(null);
   const [labelDragId, setLabelDragId] = useState<string | null>(null);
+  /** Dashed guide lines while a caption is dragged into line with others (PDF units). */
+  const [labelGuides, setLabelGuides] = useState<{ x1: number; y1: number; x2: number; y2: number }[] | null>(null);
   /** Label rotate knobs from the last paint (device px): knob + label centre. */
   const labelKnobRef = useRef<Map<string, { kx: number; ky: number; cx: number; cy: number }>>(new Map());
   /** A label being turned: live angle for the readout. */
@@ -7133,8 +7136,42 @@ export default function TakeoffViewerModule({
       const d = labelDragRef.current;
       if (!d) return;
       const z = zoomRef.current || 1;
-      const dx = d.dx0 + (ev.clientX - d.startX) / z;
-      const dy = d.dy0 + (ev.clientY - d.startY) / z;
+      let dx = d.dx0 + (ev.clientX - d.startX) / z;
+      let dy = d.dy0 + (ev.clientY - d.startY) / z;
+      // Line up with the other captions on the sheet: close to the same level
+      // (or the same column) it snaps there and a dashed guide shows the line.
+      const dz = (window.devicePixelRatio || 1) * z;
+      const mine = labelHitRef.current.get(d.id);
+      const cur = measurementsRef.current.find((x) => x.id === d.id);
+      const guides: { x1: number; y1: number; x2: number; y2: number }[] = [];
+      if (mine && cur) {
+        const prev = cur.labelOffset ?? { dx: 0, dy: 0 };
+        const mx = mine.x / dz + (dx - prev.dx);
+        const my = mine.y / dz + (dy - prev.dy);
+        const tol = 5 / z;
+        let bestX: { v: number; at: number } | null = null;
+        let bestY: { v: number; at: number } | null = null;
+        for (const [id, b] of labelHitRef.current) {
+          if (id === d.id) continue;
+          const om = measurementsRef.current.find((x) => x.id === id);
+          if (!om || om.page !== currentPageRef.current) continue;
+          const ox = b.x / dz;
+          const oy = b.y / dz;
+          if (Math.abs(oy - my) <= tol && (!bestY || Math.abs(oy - my) < Math.abs(bestY.v - my))) bestY = { v: oy, at: ox };
+          if (Math.abs(ox - mx) <= tol && (!bestX || Math.abs(ox - mx) < Math.abs(bestX.v - mx))) bestX = { v: ox, at: oy };
+        }
+        const bY = bestY as { v: number; at: number } | null;
+        const bX = bestX as { v: number; at: number } | null;
+        if (bY) {
+          dy += bY.v - my;
+          guides.push({ x1: Math.min(mx, bY.at), y1: bY.v, x2: Math.max(mx, bY.at), y2: bY.v });
+        }
+        if (bX) {
+          dx += bX.v - mx;
+          guides.push({ x1: bX.v, y1: Math.min(my, bX.at), x2: bX.v, y2: Math.max(my, bX.at) });
+        }
+      }
+      setLabelGuides(guides.length ? guides : null);
       setMeasurements((prev) => prev.map((x) => (x.id === d.id ? { ...x, labelOffset: { dx, dy } } : x)));
     };
     const up = () => {
@@ -7142,6 +7179,7 @@ export default function TakeoffViewerModule({
       if (!d) return;
       labelDragRef.current = null;
       setLabelDragId(null);
+      setLabelGuides(null);
       const after = measurementsRef.current.find((x) => x.id === d.id);
       if (after && (after.labelOffset?.dx !== d.dx0 || after.labelOffset?.dy !== d.dy0)) {
         pushUndo({ kind: 'edit_geometry', measurementId: d.id, previousMeasurement: d.before, nextMeasurement: { ...after, points: [...after.points] } });
@@ -9673,10 +9711,7 @@ export default function TakeoffViewerModule({
           ctx.fill();
           ctx.globalAlpha = 1;
         }
-        // Annotation label at centroid
-        const centroidX = pts.reduce((s, p) => s + p.x, 0) / pts.length * dpr * zoom;
-        const centroidY = pts.reduce((s, p) => s + p.y, 0) / pts.length * dpr * zoom;
-        drawAnnotationLabel(m.annotation, centroidX, centroidY, annoColor);
+        // (the cloud's name shows in the Markups list, not on the sheet)
       }
 
       if (m.type === 'arrow' && m.points.length === 2) {
@@ -9704,8 +9739,6 @@ export default function TakeoffViewerModule({
         ctx.closePath();
         ctx.fill();
         ctx.lineWidth = 2 * dpr;
-        // Annotation label near start
-        drawAnnotationLabel(m.annotation, x0 + 8 * dpr, y0 - 8 * dpr, annoColor);
       }
 
       // FSFTM markup + arc tools (OE-DELIVERY 2026-10-30-fsftm-markup-tools).
@@ -9878,8 +9911,6 @@ export default function TakeoffViewerModule({
         ctx.lineWidth = 2.5 * dpr;
         ctx.strokeRect(rx, ry, rw, rh);
         ctx.lineWidth = 2 * dpr;
-        // Annotation label at top-left
-        drawAnnotationLabel(m.annotation, rx, ry - 4 * dpr, annoColor);
       }
 
       if (m.type === 'highlight' && m.points.length === 2) {
@@ -10125,6 +10156,22 @@ export default function TakeoffViewerModule({
         ctx.lineTo(first.x * dpr * zoom, first.y * dpr * zoom);
         ctx.stroke();
         ctx.globalAlpha = 1;
+      }
+      ctx.restore();
+    }
+
+    // A caption being dragged into line with others: the dashed guide.
+    if (labelGuides) {
+      ctx.save();
+      ctx.strokeStyle = '#2563EB';
+      ctx.globalAlpha = 0.85;
+      ctx.lineWidth = Math.max(1, dpr);
+      ctx.setLineDash([5 * dpr, 4 * dpr]);
+      for (const g of labelGuides) {
+        ctx.beginPath();
+        ctx.moveTo(g.x1 * dpr * zoom, g.y1 * dpr * zoom);
+        ctx.lineTo(g.x2 * dpr * zoom, g.y2 * dpr * zoom);
+        ctx.stroke();
       }
       ctx.restore();
     }
@@ -10516,9 +10563,13 @@ export default function TakeoffViewerModule({
         // Outline the selected shape so it reads as active (a count's spots
         // are separate: no line joins them).
         if (pts.length >= 2 && selected.type !== 'count' && selected.type !== 'callout' && selected.type !== 'cloud') {
+          // A soft halo marks it as selected (no dashed ghost line).
           ctx.strokeStyle = accent;
-          ctx.lineWidth = 1.5 * dpr;
-          ctx.setLineDash([5 * dpr, 4 * dpr]);
+          ctx.lineWidth = 7 * dpr;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.globalAlpha = 0.22;
+          ctx.setLineDash([]);
           ctx.beginPath();
           const isClosed = selected.type === 'area' || selected.type === 'volume' || selected.type === 'cloud';
           const isRect = selected.type === 'rectangle' || selected.type === 'highlight';
@@ -10549,6 +10600,7 @@ export default function TakeoffViewerModule({
             ctx.stroke();
             ctx.globalAlpha = 1;
           }
+          ctx.globalAlpha = 1;
           ctx.setLineDash([]);
         }
 
@@ -10975,7 +11027,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked, hiddenPeek]);
+  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked, hiddenPeek, labelGuides]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -13520,7 +13572,11 @@ export default function TakeoffViewerModule({
       if (!g) return;
       const st = resolveCalloutStyle(o.textStyle);
       let patch: Partial<Measurement> | null = null;
-      if (rs.mode === 'box') {
+      if (rs.mode === 'move-box') {
+        // The text box goes where it is dragged; the arrows' tips stay.
+        const b0 = o.points[1]!;
+        patch = { points: [o.points[0]!, { x: b0.x + (cur.x - rs.startPt.x), y: b0.y + (cur.y - rs.startPt.y) }, ...o.points.slice(2)] };
+      } else if (rs.mode === 'box') {
         let nb = resizeCalloutBox(g.box, g.rot, rs.handle, cur, 20, 12);
         // The height never goes below what the text needs at this width.
         const need = layoutTextBox(o.text ?? '', nb.w, st).contentHeight;
@@ -13978,11 +14034,24 @@ export default function TakeoffViewerModule({
           e.preventDefault();
           return;
         }
-        if (hit.kind === 'callout-handle' || hit.kind === 'cloud-rotate') {
-          // Callout: size / turn / knee handle. Cloud: turn.
+        // Pressing a callout's box moves the box alone - unless other markups are
+        // selected with it (then the whole selection moves, below). A Cloud+
+        // comment's own cloud does not count as "other".
+        const boxMoveAlone = (): boolean => {
+          if (hit.kind !== 'callout-handle' || hit.index !== CALLOUT_BOX_MOVE) return true;
+          const sel = selectedLedgerIdsRef.current;
+          for (const id of sel) {
+            if (id === m.id) continue;
+            const sm = measurementsRef.current.find((x) => x.id === id);
+            if (!(m.markupGroupId && sm?.markupGroupId === m.markupGroupId)) return false;
+          }
+          return true;
+        };
+        if ((hit.kind === 'callout-handle' && boxMoveAlone()) || hit.kind === 'cloud-rotate') {
+          // Callout: move box / size / turn / knee handle. Cloud: turn.
           const grp = m.markupGroupId;
           calloutDragRef.current = {
-            mode: hit.kind === 'cloud-rotate' ? 'cloud-rotate' : hit.index === CALLOUT_KNOB ? 'rotate' : hit.index >= CALLOUT_KNEE0 ? 'knee' : 'box',
+            mode: hit.kind === 'cloud-rotate' ? 'cloud-rotate' : hit.index === CALLOUT_BOX_MOVE ? 'move-box' : hit.index === CALLOUT_KNOB ? 'rotate' : hit.index >= CALLOUT_KNEE0 ? 'knee' : 'box',
             measurementId: m.id,
             original: { ...m, points: [...m.points] },
             handle: hit.index,
@@ -14032,12 +14101,14 @@ export default function TakeoffViewerModule({
           // moves with it.
           activeVertexRef.current = null;
           const multi = selectedLedgerIdsRef.current;
-          const companions =
-            multi.size > 1 && multi.has(m.id)
-              ? onPage
-                  .filter((x) => x.id !== m.id && multi.has(x.id) && !x.locked && !x.flattened)
-                  .map((x) => ({ id: x.id, original: { ...x, points: [...x.points] } }))
-              : undefined;
+          // A group (Cloud+ cloud and its comment ...) moves as one, straight
+          // from its markups - not from the selection, which only catches up
+          // after the press has been handled (the "sometimes only one moves").
+          const gid = m.markupGroupId;
+          const movers = onPage.filter(
+            (x) => x.id !== m.id && !x.locked && !x.flattened && ((multi.size > 1 && multi.has(m.id) && multi.has(x.id)) || (gid !== undefined && x.markupGroupId === gid)),
+          );
+          const companions = movers.length > 0 ? movers.map((x) => ({ id: x.id, original: { ...x, points: [...x.points] } })) : undefined;
           dragRef.current = {
             mode: 'shape',
             measurementId: m.id,
@@ -23338,12 +23409,6 @@ export default function TakeoffViewerModule({
                 },
                 { label: 'Deselect', shortcut: 'Esc', onClick: () => { setSelectedLedgerIds(new Set()); setSelectedMeasurementId(null); } },
                 {
-                  label: 'Duplicate',
-                  shortcut: 'Ctrl+D',
-                  disabled: !selectedMeasurementId,
-                  onClick: () => { if (selectedMeasurementId) duplicateMeasurement(selectedMeasurementId); },
-                },
-                {
                   label: 'Delete',
                   shortcut: 'Del',
                   disabled: !selectedMeasurementId && selectedLedgerIds.size === 0,
@@ -25080,6 +25145,55 @@ export default function TakeoffViewerModule({
                 onWallHeight={setPropsWallHeight}
                 onPatch={applyPropsPatch}
                 totals={propsBar.totals}
+                extra={
+                  showAreaPopup && (propsBar.type === 'area' || propsBar.type === 'volume') ? (
+                    <>
+                      <label className="flex shrink-0 items-center gap-1" data-testid="area-tool-popup">
+                        <span className="select-none text-[11px] font-semibold text-content-secondary">Length</span>
+                        <select value={areaLengthUnit} onChange={(e) => setAreaLengthUnit(e.target.value)} className="h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none">
+                          {['in','ft','ft in"','in"','yd','mi','mm','cm','m','km'].map((u) => (<option key={u} value={u}>{u}</option>))}
+                        </select>
+                      </label>
+                      <label className="flex shrink-0 items-center gap-1">
+                        <span className="select-none text-[11px] font-semibold text-content-secondary">Area</span>
+                        <select value={areaAreaUnit} onChange={(e) => setAreaAreaUnit(e.target.value)} className="h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none">
+                          {['sf','sq in','sq yd','sq mi','ac'].map((u) => (<option key={u} value={u}>{u}</option>))}
+                        </select>
+                      </label>
+                      <label className="flex shrink-0 items-center gap-1">
+                        <span className="select-none text-[11px] font-semibold text-content-secondary">Volume</span>
+                        <select value={areaVolumeUnit} onChange={(e) => setAreaVolumeUnit(e.target.value)} className="h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none">
+                          {['cu in','cu ft','cu yd','cu mi','cu mm','cu cm','cu m','cu km'].map((u) => (<option key={u} value={u}>{u}</option>))}
+                        </select>
+                      </label>
+                      <label className="flex shrink-0 items-center gap-1">
+                        <span className="select-none text-[11px] font-semibold text-content-secondary">Depth</span>
+                        <input value={areaDepth} onChange={(e) => { const v = e.target.value; setAreaDepth(v); applyDepthSlopeToSelection(v, areaDepthUnit, areaSlopeType, areaSlopeValue, areaPitchRise, areaPitchRun); }} inputMode="decimal" className="h-6 w-14 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none" />
+                        <select value={areaDepthUnit} onChange={(e) => setAreaDepthUnit(e.target.value)} className="h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none">
+                          {['in','ft','ft in"','in"','yd','mi','mm','cm','m','km'].map((u) => (<option key={u} value={u}>{u}</option>))}
+                        </select>
+                      </label>
+                      <span className="flex shrink-0 items-center gap-1">
+                        <span className="select-none text-[11px] font-semibold text-content-secondary">Slope</span>
+                        <select value={areaSlopeType} onChange={(e) => setAreaSlopeType(e.target.value as 'Pitch' | 'Degree' | 'Grade')} className="h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none">
+                          {['Pitch','Degree','Grade'].map((u) => (<option key={u} value={u}>{u}</option>))}
+                        </select>
+                        {areaSlopeType === 'Pitch' ? (
+                          <>
+                            <input value={areaPitchRise} onChange={(e) => { const v = e.target.value; setAreaPitchRise(v); applyDepthSlopeToSelection(areaDepth, areaDepthUnit, areaSlopeType, areaSlopeValue, v, areaPitchRun); }} inputMode="decimal" aria-label="Pitch rise" className="h-6 w-14 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none" />
+                            <span className="select-none text-[11px] font-semibold text-content-secondary">/</span>
+                            <input value={areaPitchRun} onChange={(e) => { const v = e.target.value; setAreaPitchRun(v); applyDepthSlopeToSelection(areaDepth, areaDepthUnit, areaSlopeType, areaSlopeValue, areaPitchRise, v); }} inputMode="decimal" aria-label="Pitch run" className="h-6 w-14 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none" />
+                          </>
+                        ) : (
+                          <>
+                            <input value={areaSlopeValue} onChange={(e) => { const v = e.target.value; setAreaSlopeValue(v); applyDepthSlopeToSelection(areaDepth, areaDepthUnit, areaSlopeType, v, areaPitchRise, areaPitchRun); }} inputMode="decimal" className="h-6 w-14 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none" />
+                            <span className="select-none text-[11px] font-semibold text-content-secondary">{areaSlopeType === 'Degree' ? '\u00B0' : '%'}</span>
+                          </>
+                        )}
+                      </span>
+                    </>
+                  ) : undefined
+                }
                 defaults={propsBar.defaults}
                 onAddToChest={() => addSelectionToChest(chestSets.find((x) => !x.recent)?.id ?? 'my-tools')}
                 onLayoutFraming={() => setShowFraming(true)}
@@ -25102,71 +25216,6 @@ export default function TakeoffViewerModule({
               <div className="mb-1.5" data-testid="cloudplus-comment-bar">{renderCalloutBar([cpComment], 'Comment:')}</div>
             )}
 
-            {/* Area options, docked at the top like FSFTM (update 8). */}
-{showAreaPopup && (
-              <div
-                className="mb-1.5 rounded-lg border border-border bg-[#1e1e1e] shadow-sm"
-                data-testid="area-tool-popup"
-              >
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-1.5">
-                  <div className="order-last ml-auto flex items-center gap-2">
-              
-                    <button
-                      type="button"
-                      onClick={() => setAreaPopupDismissed(true)}
-                      className="rounded p-0.5 text-white/50 hover:text-white hover:bg-white/10"
-                      title="Close"
-                      aria-label="Close area popup"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 text-xs text-neutral-300">Length:</span>
-                    <select value={areaLengthUnit} onChange={(e) => setAreaLengthUnit(e.target.value)} className="w-auto rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100">
-                      {['in','ft','ft in\"','in\"','yd','mi','mm','cm','m','km'].map((u) => (<option key={u} value={u}>{u}</option>))}
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 text-xs text-neutral-300">Area:</span>
-                    <select value={areaAreaUnit} onChange={(e) => setAreaAreaUnit(e.target.value)} className="w-auto rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100">
-                      {['sf','sq in','sq yd','sq mi','ac'].map((u) => (<option key={u} value={u}>{u}</option>))}
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 text-xs text-neutral-300">Volume:</span>
-                    <select value={areaVolumeUnit} onChange={(e) => setAreaVolumeUnit(e.target.value)} className="w-auto rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100">
-                      {['cu in','cu ft','cu yd','cu mi','cu mm','cu cm','cu m','cu km'].map((u) => (<option key={u} value={u}>{u}</option>))}
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 text-xs text-neutral-300">Depth:</span>
-                    <input value={areaDepth} onChange={(e) => { const v = e.target.value; setAreaDepth(v); applyDepthSlopeToSelection(v, areaDepthUnit, areaSlopeType, areaSlopeValue, areaPitchRise, areaPitchRun); }} inputMode="decimal" className="w-20 rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100" />
-                    <select value={areaDepthUnit} onChange={(e) => setAreaDepthUnit(e.target.value)} className="w-24 shrink-0 rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100">
-                      {['in','ft','ft in\"','in\"','yd','mi','mm','cm','m','km'].map((u) => (<option key={u} value={u}>{u}</option>))}
-                    </select>
-                  </div>
-                  <div className="flex items-center gap-1.5">
-                    <span className="shrink-0 text-xs text-neutral-300">Slope:</span>
-                    <select value={areaSlopeType} onChange={(e) => setAreaSlopeType(e.target.value as 'Pitch' | 'Degree' | 'Grade')} className="w-24 shrink-0 rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100">
-                      {['Pitch','Degree','Grade'].map((u) => (<option key={u} value={u}>{u}</option>))}
-                    </select>
-                    {areaSlopeType === 'Pitch' ? (
-                      <>
-                        <input value={areaPitchRise} onChange={(e) => { const v = e.target.value; setAreaPitchRise(v); applyDepthSlopeToSelection(areaDepth, areaDepthUnit, areaSlopeType, areaSlopeValue, v, areaPitchRun); }} inputMode="decimal" aria-label="Pitch rise" className="w-20 rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100" />
-                        <span className="shrink-0 text-xs text-neutral-300">/</span>
-                        <input value={areaPitchRun} onChange={(e) => { const v = e.target.value; setAreaPitchRun(v); applyDepthSlopeToSelection(areaDepth, areaDepthUnit, areaSlopeType, areaSlopeValue, areaPitchRise, v); }} inputMode="decimal" aria-label="Pitch run" className="w-20 rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100" />
-                      </>
-                    ) : (
-                      <>
-                        <input value={areaSlopeValue} onChange={(e) => { const v = e.target.value; setAreaSlopeValue(v); applyDepthSlopeToSelection(areaDepth, areaDepthUnit, areaSlopeType, v, areaPitchRise, areaPitchRun); }} inputMode="decimal" className="w-20 rounded border border-neutral-600 bg-neutral-800 px-2 py-1 text-xs text-neutral-100" />
-                        <span className="shrink-0 text-xs text-neutral-300">{areaSlopeType === 'Degree' ? '\u00B0' : '%'}</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            )}
             </div>
             </div>
             ))}
@@ -30228,17 +30277,6 @@ export default function TakeoffViewerModule({
                 <span className="text-content-tertiary tabular-nums">Ctrl+V</span>
               </button>
             )}
-            <button
-              type="button"
-              onClick={() => duplicateMeasurement(contextMenu.measurementId)}
-              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors"
-              role="menuitem"
-              data-testid="context-duplicate"
-            >
-              <Copy size={13} />
-              <span className="flex-1">{t('takeoff_viewer.duplicate_measurement', { defaultValue: 'Duplicate' })}</span>
-              <span className="text-content-tertiary tabular-nums">Ctrl+D</span>
-            </button>
             <button
               type="button"
               onClick={() => {

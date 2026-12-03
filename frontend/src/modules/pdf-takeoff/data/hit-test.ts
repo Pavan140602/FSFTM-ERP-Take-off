@@ -34,7 +34,7 @@ import {
   type ScaleConfig,
 } from './scale-helpers';
 // OE-DELIVERY: 2026-10-30-fsftm-markup-tools
-import { arcLengthPx, hitFSFTMBody, calloutHandleAt, type CalloutSide } from './fsftm-markups';
+import { arcLengthPx, hitFSFTMBody, calloutHandleAt, calloutGeom, CALLOUT_BOX_MOVE, type CalloutSide } from './fsftm-markups';
 
 export interface Point {
   x: number;
@@ -306,6 +306,14 @@ export function hitTest(
   if (selected && m.type === 'callout') {
     const hi = calloutHandleAt(m as never, pt, z);
     if (hi !== null) return { kind: 'callout-handle', index: hi };
+  }
+  // A callout's text box: pressing it moves the box alone (the arrows' tips stay).
+  if (m.type === 'callout') {
+    const g = calloutGeom(m as never);
+    if (g) {
+      const lp = g.toLocal(pt);
+      if (lp.x >= g.box.x && lp.x <= g.box.x + g.box.w && lp.y >= g.box.y && lp.y <= g.box.y + g.box.h) return { kind: 'callout-handle', index: CALLOUT_BOX_MOVE };
+    }
   }
   // A selected cloud: its rotate knob.
   if (selected && m.type === 'cloud') {

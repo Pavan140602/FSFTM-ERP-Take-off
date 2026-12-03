@@ -382,6 +382,8 @@ export function calloutDirOf(tip: Point, box: { x: number; y: number; w: number;
 /** Handle indices: 0 TL, 1 TR, 2 BR, 3 BL, 4 top, 5 right, 6 bottom, 7 left,
  *  8 rotate knob, 10 + side (left, right, top, bottom) = a knee. */
 export const CALLOUT_KNOB = 8;
+/** Pressing the box itself (not a handle): moves the box, the arrows' tips stay. */
+export const CALLOUT_BOX_MOVE = 9;
 export const CALLOUT_KNEE0 = 10;
 export const CALLOUT_KNOB_PX = 26;
 

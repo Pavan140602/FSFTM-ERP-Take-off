@@ -111,6 +111,8 @@ interface Props {
   onCutout?: (shape: 'polygon' | 'ellipse') => void;
   /** Selection totals, already formatted. */
   totals?: string;
+  /** Extra controls for the Units group (area / volume: units, depth, slope). */
+  extra?: React.ReactNode;
   /** Fallbacks shown when the markup has no override. */
   defaults: { color: string; font: string; size: number; textColor: string; bold: boolean; italic: boolean };
 }
@@ -169,6 +171,16 @@ function Field({ label, children }: { label: string; children: React.ReactNode }
 
 function Sep() {
   return <span className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />;
+}
+
+/** A titled group of related controls, so the bar reads in meaningful parts. */
+function Group({ title, children }: { title: string; children: React.ReactNode }) {
+  return (
+    <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded border border-border bg-surface-primary px-1.5 py-0.5" data-testid={`props-group-${title.toLowerCase()}`}>
+      <span className="select-none text-[10px] font-bold uppercase tracking-wide text-content-secondary">{title}</span>
+      {children}
+    </div>
+  );
 }
 
 /** Caption pick list: tick what the caption shows; closes on outside click. */
@@ -256,7 +268,7 @@ function CaptionPicker({
   );
 }
 
-export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubject, label, onLabel, onWallHeight, onPatch, totals, defaults, onAddToChest, onLayoutFraming, onCutout, popover }: Props) {
+export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubject, label, onLabel, onWallHeight, onPatch, totals, defaults, onAddToChest, onLayoutFraming, onCutout, popover, extra }: Props) {
   const [popOpen, setPopOpen] = useState(false);
   const [chestOpen, setChestOpen] = useState(false);
   const off = mode === 'none';
@@ -267,8 +279,6 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
   const stroke = !NO_STROKE.has(type);
   const textCtl = !NO_TEXT.has(type);
   const opacity = Math.round(((areal ? value.fillAlpha : value.strokeAlpha) ?? (hl ? 0.4 : areal ? 0.3 : 1)) * 100);
-  /** Filled shapes also get a Line Opacity of their own (outline). */
-  const lineOpacity = Math.round((value.strokeAlpha ?? 1) * 100);
   const toggle = (k: 'labelBold' | 'labelItalic' | 'labelUnderline', fallback: boolean) => onPatch({ [k]: !(value[k] ?? fallback) });
   const metricHeight = value.dispUnit === 'mm' || value.dispUnit === 'cm' || value.dispUnit === 'm' || value.dispUnit === 'km';
   const heightText = value.wallHeight
@@ -327,10 +337,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
                 {Array.from(new Set([popover.layer, ...popover.layers])).filter(Boolean).map((g) => <option key={g} value={g}>{g}</option>)}
               </select>
             </div>
-            <div className="mt-2.5 grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => { popover.onSetDefault(); setPopOpen(false); }} className="h-7 rounded border border-border bg-surface-primary text-[11px] hover:bg-surface-secondary" data-testid="pop-set-default">
-                Set as Default
-              </button>
+            <div className="mt-2.5 grid grid-cols-1 gap-2">
               <div className="relative">
                 <button type="button" onClick={() => setChestOpen((v) => !v)} className="flex h-7 w-full items-center justify-center gap-1 rounded border border-border bg-surface-primary text-[11px] hover:bg-surface-secondary" data-testid="pop-add-chest">
                   Add to Tool Chest <ChevronDown size={11} />
@@ -349,6 +356,8 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           </div>
         )}
       </div>
+      {!hl && (subject !== undefined || label !== undefined) && (
+        <Group title="Name">
       {!hl && subject !== undefined && (
         <Field label="Subject">
           <TextField value={subject} onCommit={(v) => onSubject?.(v)} placeholder="Subject" width="w-24" testId="props-subject" />
@@ -359,8 +368,10 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           <TextField value={label} onCommit={(v) => onLabel?.(v)} placeholder="Label" width="w-28" testId="props-label" />
         </Field>
       )}
-      <Sep />
-      <Field label={type === 'count' || hl ? 'Colour' : 'Line Colour'}>
+        </Group>
+      )}
+      <Group title={type === 'count' ? 'Marker' : hl ? 'Highlight' : 'Line'}>
+      <Field label="Colour">
         {off ? (
           <input type="color" disabled value={value.color ?? defaults.color} readOnly className="h-6 w-7 rounded border border-border bg-transparent p-0 opacity-40" data-testid="props-color" />
         ) : (
@@ -390,6 +401,89 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           />
         </Field>
       )}
+      {stroke && (<>
+      <Field label="Style">
+        <select disabled={off} value={value.lineStyle ?? 'solid'} onChange={(e) => onPatch({ lineStyle: e.target.value as PropsBarValue['lineStyle'] })} className={sel} data-testid="props-linestyle">
+          <option value="solid">━━ Solid</option>
+          <option value="dashed">╍╍ Dashed</option>
+          <option value="dotted">┈┈ Dotted</option>
+          <option value="dashdot">━·━ Dash-dot</option>
+        </select>
+      </Field>
+      {LINE_ENDING_TYPES.has(type) && (
+        <span className="inline-flex items-center gap-2" data-testid="props-line-endings">
+          <LineEndingPicker label="Start" flip value={value.lineStart} onChange={(v) => onPatch({ lineStart: v })} disabled={off} testId="props-line-start" />
+          <LineEndingPicker label="End" value={value.lineEnd} onChange={(v) => onPatch({ lineEnd: v })} disabled={off} testId="props-line-end" />
+        </span>
+      )}
+      <Field label="Width">
+        <NumberCombo
+          value={value.strokeWidth ?? 2}
+          onChange={(v) => onPatch({ strokeWidth: v })}
+          presets={WIDTHS}
+          unit="px"
+          min={0.1}
+          max={50}
+          step={0.5}
+          sliderMax={20}
+          disabled={off}
+          title="Line width: type a value, or pick one from the list"
+          testId="props-width"
+        />
+      </Field>
+      </>)}
+      {(!areal || hl) && (
+      <Field label="Opacity">
+        <NumberCombo
+          value={opacity}
+          onChange={(pct) => {
+            const v = Math.max(0, Math.min(100, pct)) / 100;
+            onPatch(areal ? { fillAlpha: v } : { strokeAlpha: v });
+          }}
+          presets={OPACITIES}
+          unit="%"
+          min={0}
+          max={100}
+          step={5}
+          disabled={off}
+          title={areal ? 'Fill opacity: type a value, pick one, or drag the slider' : 'Opacity: type a value, pick one, or drag the slider'}
+          testId="props-opacity"
+        />
+      </Field>
+      )}
+      </Group>
+      {areal && !hl && type !== 'count' && (
+        <Group title="Fill">
+      {(
+        <Field label="Colour">
+          {off ? (
+            <input type="color" disabled value={value.fillColor ?? value.color ?? defaults.color} readOnly className="h-6 w-7 rounded border border-border bg-transparent p-0 opacity-40" data-testid="props-fill" />
+          ) : (
+            <ColorPicklist value={value.fillColor ?? value.color ?? defaults.color} onChange={(c) => c && onPatch({ fillColor: c })} title="Fill" testId="props-fill" size={22} />
+          )}
+        </Field>
+      )}
+      <Field label="Opacity">
+        <NumberCombo
+          value={opacity}
+          onChange={(pct) => {
+            const v = Math.max(0, Math.min(100, pct)) / 100;
+            onPatch(areal ? { fillAlpha: v } : { strokeAlpha: v });
+          }}
+          presets={OPACITIES}
+          unit="%"
+          min={0}
+          max={100}
+          step={5}
+          disabled={off}
+          title={areal ? 'Fill opacity: type a value, pick one, or drag the slider' : 'Opacity: type a value, pick one, or drag the slider'}
+          testId="props-opacity"
+        />
+      </Field>
+        </Group>
+      )}
+      {type === 'count' && (
+        <Group title="Fill">
       {type === 'count' && (
         <Field label="Fill">
           {/* No fill by default: plain outlines. Picking a colour fills the
@@ -420,81 +514,11 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           />
         </Field>
       )}
-      {stroke && (<>
-      <Field label="Line Style">
-        <select disabled={off} value={value.lineStyle ?? 'solid'} onChange={(e) => onPatch({ lineStyle: e.target.value as PropsBarValue['lineStyle'] })} className={sel} data-testid="props-linestyle">
-          <option value="solid">━━ Solid</option>
-          <option value="dashed">╍╍ Dashed</option>
-          <option value="dotted">┈┈ Dotted</option>
-          <option value="dashdot">━·━ Dash-dot</option>
-        </select>
-      </Field>
-      {LINE_ENDING_TYPES.has(type) && (
-        <span className="inline-flex items-center gap-2" data-testid="props-line-endings">
-          <LineEndingPicker label="Start" flip value={value.lineStart} onChange={(v) => onPatch({ lineStart: v })} disabled={off} testId="props-line-start" />
-          <LineEndingPicker label="End" value={value.lineEnd} onChange={(v) => onPatch({ lineEnd: v })} disabled={off} testId="props-line-end" />
-        </span>
+        </Group>
       )}
-      <Field label="Line Width">
-        <NumberCombo
-          value={value.strokeWidth ?? 2}
-          onChange={(v) => onPatch({ strokeWidth: v })}
-          presets={WIDTHS}
-          unit="px"
-          min={0.1}
-          max={50}
-          step={0.5}
-          sliderMax={20}
-          disabled={off}
-          title="Line width: type a value, or pick one from the list"
-          testId="props-width"
-        />
-      </Field>
-      </>)}
-      {areal && !hl && (
-        <Field label="Fill Colour">
-          {off ? (
-            <input type="color" disabled value={value.fillColor ?? value.color ?? defaults.color} readOnly className="h-6 w-7 rounded border border-border bg-transparent p-0 opacity-40" data-testid="props-fill" />
-          ) : (
-            <ColorPicklist value={value.fillColor ?? value.color ?? defaults.color} onChange={(c) => c && onPatch({ fillColor: c })} title="Fill" testId="props-fill" size={22} />
-          )}
-        </Field>
-      )}
-      {areal && !hl && (
-        <Field label="Line Opacity">
-          <NumberCombo
-            value={lineOpacity}
-            onChange={(pct) => onPatch({ strokeAlpha: Math.max(0, Math.min(100, pct)) / 100 })}
-            presets={OPACITIES}
-            unit="%"
-            min={0}
-            max={100}
-            step={5}
-            disabled={off}
-            title="Line opacity (outline): type a value, pick one, or drag the slider"
-            testId="props-line-opacity"
-          />
-        </Field>
-      )}
-      <Field label={areal && !hl ? 'Fill Opacity' : 'Opacity'}>
-        <NumberCombo
-          value={opacity}
-          onChange={(pct) => {
-            const v = Math.max(0, Math.min(100, pct)) / 100;
-            onPatch(areal ? { fillAlpha: v } : { strokeAlpha: v });
-          }}
-          presets={OPACITIES}
-          unit="%"
-          min={0}
-          max={100}
-          step={5}
-          disabled={off}
-          title={areal ? 'Fill opacity: type a value, pick one, or drag the slider' : 'Opacity: type a value, pick one, or drag the slider'}
-          testId="props-opacity"
-        />
-      </Field>
-      <Sep />
-      {measure && type !== 'angle' && type !== 'count' && hasLengthUnit(type) && (
+      {(((measure && type !== 'angle' && type !== 'count' && type !== 'area' && type !== 'volume' && (hasLengthUnit(type) || hasAreaUnit(type))) || (WALLABLE.has(type) && !!onWallHeight)) || !!extra) && (
+        <Group title="Units">
+      {measure && type !== 'angle' && type !== 'count' && type !== 'area' && type !== 'volume' && hasLengthUnit(type) && (
         <Field label="Units">
           <select disabled={off} value={value.dispUnit ?? ''} onChange={(e) => onPatch({ dispUnit: (e.target.value || undefined) as DispUnit | undefined })} className={sel} data-testid="props-unit">
             <option value="">Default</option>
@@ -504,7 +528,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           </select>
         </Field>
       )}
-      {measure && hasAreaUnit(type) && (WALLABLE.has(type) ? Boolean(value.wallHeight) : true) && (
+      {measure && type !== 'area' && type !== 'volume' && hasAreaUnit(type) && (WALLABLE.has(type) ? Boolean(value.wallHeight) : true) && (
         <Field label="Area">
           <select disabled={off} value={value.dispAreaUnit ?? ''} onChange={(e) => onPatch({ dispAreaUnit: (e.target.value || undefined) as AreaDispUnit | undefined })} className={sel} data-testid="props-area-unit">
             <option value="">Default</option>
@@ -519,13 +543,17 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           <TextField value={heightText} onCommit={commitHeight} placeholder={metricHeight ? '2.7 m' : "9'-0\""} width="w-20" testId="props-height" />
         </Field>
       )}
+      {extra}
+        </Group>
+      )}
+      {(measure || textCtl) && (
+        <Group title="Label">
       {measure && (
       <Field label="Caption">
         <CaptionPicker disabled={off} options={captionOptionsFor(type)} value={value.captions} labelMode={value.labelMode} onChange={(c) => onPatch({ captions: c })} />
       </Field>
       )}
       {textCtl && (<>
-      <Sep />
       <Field label="Label Font">
         <select disabled={off} value={value.labelFont ?? defaults.font} onChange={(e) => onPatch({ labelFont: e.target.value })} className={clsx(sel, 'w-24')} data-testid="props-font">
           {Array.from(new Set([...FONTS, value.labelFont ?? defaults.font])).map((f) => (
@@ -578,6 +606,8 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         })}
       </div>
       </>)}
+        </Group>
+      )}
       {totals && !hl && (
         <>
           <Sep />
@@ -636,24 +666,6 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         >
           Lay out framing
         </button>
-      )}
-      {popover && !off && (
-        <span className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={popover.onSetDefault}
-            className="h-6 rounded border border-border bg-surface-primary px-2 text-[11px] hover:bg-surface-secondary"
-            title={mode === 'selection' ? 'New markups of this kind start with this look (this project)' : 'This tool starts with this look every time (this project)'}
-            data-testid="props-set-default"
-          >
-            Set as Default
-          </button>
-          {popover.onResetDefault && (
-            <button type="button" onClick={popover.onResetDefault} className="h-6 rounded px-1.5 text-[11px] font-medium text-content-secondary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="props-reset-default">
-              Reset
-            </button>
-          )}
-        </span>
       )}
       {onAddToChest && mode === 'selection' && (
         <button

@@ -615,11 +615,6 @@ export function renderMeasurementsOnCanvas(
         ctx.fill();
         ctx.globalAlpha = 1;
       }
-      const centroidX =
-        (pts.reduce((s, p) => s + p.x, 0) / pts.length) * dpr * zoom;
-      const centroidY =
-        (pts.reduce((s, p) => s + p.y, 0) / pts.length) * dpr * zoom;
-      drawLabel(m.annotation, centroidX, centroidY, annoColor);
       continue;
     }
 
@@ -652,7 +647,6 @@ export function renderMeasurementsOnCanvas(
       ctx.closePath();
       ctx.fill();
       ctx.lineWidth = 2 * dpr;
-      drawLabel(m.annotation, x0 + 8 * dpr, y0 - 8 * dpr, annoColor);
       continue;
     }
 
@@ -688,7 +682,6 @@ export function renderMeasurementsOnCanvas(
       ctx.lineWidth = 2.5 * dpr;
       ctx.strokeRect(rx, ry, rw, rh);
       ctx.lineWidth = 2 * dpr;
-      drawLabel(m.annotation, rx, ry - 4 * dpr, annoColor);
       continue;
     }
 
