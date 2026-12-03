@@ -52,7 +52,7 @@
 // CAD2DATA Pipeline · PDF Takeoff Module
 // Copyright (c) 2026 Artem Boiko / DataDrivenConstruction
 // DDC-CWICR-OE-2026
-import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useState, useRef, useCallback, useEffect, useLayoutEffect, useMemo, useDeferredValue, lazy, Suspense, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { columnShape, columnProfileOf, isColumnMarkup, isManualColumn, profileKey, drawColumnSymbol } from './data/column-shape';
 import { type TextStyle, resolveTextStyle, resolveCalloutStyle, layoutTextBox, drawTextBox, fontCss, LEGACY_TEXT_STYLE, PLAIN_NEW_TEXT_STYLE, loadProjectTextDefault, saveProjectTextDefault, tidyText, blockExtraSpace, autoBoxSize, naturalWidth } from './data/text-box';
 import NumberCombo from './components/NumberCombo';
@@ -67,6 +67,8 @@ import { CombineDialog, NewPdfDialog, type CombineItem } from './components/PdfC
 import { wordsFromItems, wordsInRect, wordsBetween, markerBand, wordChunks, groupBox, textOf, type Word, type RawItem } from './data/text-words';
 import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDialog, type ExtractOptions } from './components/PageToolsDialogs';
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
+import { polylineMiddle } from './data/label-anchor';
+import ThumbMarkups, { type ThumbItem } from './components/ThumbMarkups';
 import * as pdfPages from './data/pdf-pages';
 import { parseLengthInches, formatFtIn } from './data/length-input';
 import {
@@ -8744,6 +8746,8 @@ export default function TakeoffViewerModule({
       m: Measurement,
       cx: number, // device px (already scaled by dpr * zoom)
       cy: number,
+      /** The way the stretch carrying the label runs (a multi-length line). */
+      lineAngle?: number,
     ) => {
       // An auto markup's sheet label is its profile; its Subject ("Beam")
       // lives in the Markups list only (OE-DELIVERY 2026-11-02-fsftm-markups-list).
@@ -8772,7 +8776,8 @@ export default function TakeoffViewerModule({
       // the pill to match the line direction — horizontal line → horizontal
       // text, vertical → vertical, angular → angular. Other types stay horizontal.
       let labelAngle = 0;
-      if ((m.type === 'distance' || m.type === 'polyline') && m.points.length >= 2) {
+      if (lineAngle !== undefined) labelAngle = lineAngle;
+      else if ((m.type === 'distance' || m.type === 'polyline') && m.points.length >= 2) {
         const p0 = m.points[0]!;
         const p1 = m.points[m.points.length - 1]!;
         const dx = p1.x - p0.x;
@@ -8791,9 +8796,10 @@ export default function TakeoffViewerModule({
       {
         const off = m.labelOffset;
         if (off && (off.dx !== 0 || off.dy !== 0)) {
+          // Moved: it stays turned the way the markup was drawn (vertical
+          // stays vertical); only the knob changes the angle.
           cx += off.dx * dpr * zoom;
           cy += off.dy * dpr * zoom;
-          labelAngle = 0;
         }
         // Turned by hand (any angle): only the caption turns.
         if (typeof m.labelRotation === 'number') labelAngle = (m.labelRotation * Math.PI) / 180;
@@ -9230,19 +9236,11 @@ export default function TakeoffViewerModule({
         // Single centered name + total-dimension stack floating just above
         // the shape's centre — replaces the old per-segment labels.
         {
-          let minX = Infinity;
-          let minY = Infinity;
-          let maxX = -Infinity;
-          let maxY = -Infinity;
-          for (const p of m.points) {
-            const x = p.x * dpr * zoom;
-            const y = p.y * dpr * zoom;
-            if (x < minX) minX = x;
-            if (x > maxX) maxX = x;
-            if (y < minY) minY = y;
-            if (y > maxY) maxY = y;
-          }
-          drawLabelStack(m, (minX + maxX) / 2, (minY + maxY) / 2);
+          // On the line itself, half its length along it (an exterior wall
+          // drawn as an L / U keeps its label on the wall), turned the way
+          // that stretch runs.
+          const mid = polylineMiddle(m.points);
+          if (mid) drawLabelStack(m, mid.x * dpr * zoom, mid.y * dpr * zoom, mid.angle);
         }
         // Draw points
         for (const p of m.points) {
@@ -14379,8 +14377,19 @@ export default function TakeoffViewerModule({
           const k = overlayPxPerCss(ov, r);
           const px = (e.clientX - r.left) * k;
           const py = (e.clientY - r.top) * k;
+          // Only a caption that can really be grabbed counts (not another
+          // page's, not a locked one) so it never masks the one under the
+          // mouse; of overlapping captions the smallest wins.
+          let bestArea = Infinity;
           for (const [id, b] of labelHitRef.current) {
-            if (onLabelBox(px, py, b, 5 * k)) overLabel = id;
+            if (!onLabelBox(px, py, b, 5 * k)) continue;
+            const lm0 = measurementsRef.current.find((x) => x.id === id);
+            if (!lm0 || lm0.locked || lm0.page !== currentPageRef.current) continue;
+            const area = b.w * b.h;
+            if (area < bestArea) {
+              bestArea = area;
+              overLabel = id;
+            }
           }
           overKnob = false;
           for (const [id, kb] of labelKnobRef.current) {
@@ -16326,6 +16335,51 @@ export default function TakeoffViewerModule({
     [measurements],
   );
 
+  /** Markups drawn on each page's thumbnail (the sheets with takeoff are easy
+   *  to spot). Follows the Show / Hide switches; deferred so dragging a
+   *  markup never waits on the thumbnails. */
+  const thumbMeasurements = useDeferredValue(measurements);
+  const thumbMarkups = useMemo(() => {
+    const by = new Map<number, ThumbItem[]>();
+    for (const m of thumbMeasurements) {
+      if (!m.points || m.points.length === 0) continue;
+      if (hiddenMeasurements.has(m.id) || hiddenTypes.has(m.type) || hiddenGroups.has(m.group)) continue;
+      if (isAnnotationType(m.type) && hiddenGroups.has('__annotations__')) continue;
+      const list = by.get(m.page);
+      const item = { m, color: resolveMeasurementColor(m, groupColorMap) };
+      if (list) list.push(item);
+      else by.set(m.page, [item]);
+    }
+    return by;
+  }, [thumbMeasurements, hiddenMeasurements, hiddenTypes, hiddenGroups, groupColorMap]);
+  /** Each page's size (PDF units), read once for the pages that have markups,
+   *  so their picture lines up on the thumbnail. */
+  const [thumbSizes, setThumbSizes] = useState<Record<number, { w: number; h: number }>>({});
+  const thumbSizeDocRef = useRef<PDFDocumentProxy | null>(null);
+  const thumbMarkupPagesKey = useMemo(() => [...thumbMarkups.keys()].sort((a, b) => a - b).join(','), [thumbMarkups]);
+  useEffect(() => {
+    const doc = pdfDoc;
+    if (!doc) return;
+    if (thumbSizeDocRef.current !== doc) {
+      thumbSizeDocRef.current = doc;
+      setThumbSizes({});
+    }
+    let cancelled = false;
+    (async () => {
+      for (const n of thumbMarkupPagesKey ? thumbMarkupPagesKey.split(',').map(Number) : []) {
+        if (cancelled) return;
+        if (n < 1 || n > doc.numPages) continue;
+        try {
+          const pg = await doc.getPage(n);
+          const vp = pg.getViewport({ scale: 1 });
+          if (cancelled) return;
+          setThumbSizes((prev) => (prev[n] && prev[n]!.w === vp.width && prev[n]!.h === vp.height ? prev : { ...prev, [n]: { w: vp.width, h: vp.height } }));
+        } catch { /* a bad page: no markups on its thumbnail */ }
+      }
+    })();
+    return () => { cancelled = true; };
+  }, [pdfDoc, thumbMarkupPagesKey]);
+
 
   /** Summaries for the color-coded legend overlay (bottom-left of canvas). */
   const legendSummaries = useMemo(
@@ -17484,11 +17538,12 @@ export default function TakeoffViewerModule({
     }
     // Anchor per type, as the canvas passes it to drawLabelStack.
     let at: { x: number; y: number } | null = null;
+    let polyAngle: number | undefined;
     if (m.type === 'distance' && P.length === 2) at = { x: (P[0]!.x + P[1]!.x) / 2, y: (P[0]!.y + P[1]!.y) / 2 };
     else if (m.type === 'polyline' && P.length >= 2) {
-      const xs = P.map((p) => p.x);
-      const ys = P.map((p) => p.y);
-      at = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+      const mid = polylineMiddle(P);
+      at = mid ? { x: mid.x, y: mid.y } : centroid();
+      polyAngle = mid?.angle;
     } else if ((m.type === 'perimeter' || m.type === 'polygonCutout' || m.type === 'dynamicFill') && P.length >= 3) at = centroid();
     else if (m.type === 'area' && P.length >= 3) at = areaLabelPoint(P, m.holes);
     else if (m.type === 'ellipseCutout' && P.length === 2) at = { ...P[0]! };
@@ -17512,7 +17567,8 @@ export default function TakeoffViewerModule({
     const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
     if (!showName && !showMaterial && !showValue) return undefined;
     let angle = 0;
-    if ((m.type === 'distance' || m.type === 'polyline') && P.length >= 2) {
+    if (polyAngle !== undefined) angle = polyAngle;
+    else if ((m.type === 'distance' || m.type === 'polyline') && P.length >= 2) {
       const dx = P[P.length - 1]!.x - P[0]!.x;
       const dy = P[P.length - 1]!.y - P[0]!.y;
       if (Math.abs(dx) > 1e-9 || Math.abs(dy) > 1e-9) {
@@ -17521,12 +17577,12 @@ export default function TakeoffViewerModule({
         if (angle < -Math.PI / 2) angle += Math.PI;
       }
     }
-    // A caption the user dragged sits at its offset, level - as on the sheet.
+    // A caption the user dragged sits at its offset, still turned the way the
+    // markup runs - as on the sheet.
     {
       const off = m.labelOffset;
       if (off && (off.dx !== 0 || off.dy !== 0)) {
         at = { x: at.x + off.dx, y: at.y + off.dy };
-        angle = 0;
       }
     }
     // Auto Takeoff lines: profile above the line, length below, centred on it.
@@ -23566,7 +23622,7 @@ export default function TakeoffViewerModule({
                   )}
                   <span
                     className={clsx(
-                      'block w-full overflow-hidden bg-white transition-shadow',
+                      'relative block w-full overflow-hidden bg-white transition-shadow',
                       n === currentPage
                         ? 'outline outline-[3px] outline-offset-0 outline-[#1f6fd1]'
                         : thumbSel.has(n)
@@ -23575,7 +23631,12 @@ export default function TakeoffViewerModule({
                     )}
                   >
                     {img ? (
-                      <img src={img} alt={label || `Page ${n}`} className="block w-full bg-white" style={{ imageRendering: 'auto' }} draggable={false} />
+                      <>
+                        <img src={img} alt={label || `Page ${n}`} className="block w-full bg-white" style={{ imageRendering: 'auto' }} draggable={false} />
+                        {typeof slot === 'number' && thumbMarkups.get(slot) && thumbSizes[slot] && (
+                          <ThumbMarkups items={thumbMarkups.get(slot)!} w={thumbSizes[slot]!.w} h={thumbSizes[slot]!.h} />
+                        )}
+                      </>
                     ) : (
                       <span className="flex items-center justify-center bg-white text-content-tertiary" style={{ aspectRatio: pageSizePdfRef.current ? `${pageSizePdfRef.current.w} / ${pageSizePdfRef.current.h}` : "3 / 2" }}>
                         <Loader2 size={16} className="animate-spin" />
