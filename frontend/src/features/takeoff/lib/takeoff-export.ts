@@ -602,16 +602,19 @@ export function renderMeasurementsOnCanvas(
       }
       ctx.stroke();
       ctx.lineWidth = 2 * dpr;
-      ctx.fillStyle = annoColor;
-      ctx.globalAlpha = 0.06;
-      ctx.beginPath();
-      ctx.moveTo(pts[0]!.x * dpr * zoom, pts[0]!.y * dpr * zoom);
-      for (let i = 1; i < pts.length; i++) {
-        ctx.lineTo(pts[i]!.x * dpr * zoom, pts[i]!.y * dpr * zoom);
+      // No background colour unless one is picked (Fill).
+      if ((m.fillAlpha ?? 0) > 0) {
+        ctx.fillStyle = m.fillColor ?? annoColor;
+        ctx.globalAlpha = m.fillAlpha ?? 0;
+        ctx.beginPath();
+        ctx.moveTo(pts[0]!.x * dpr * zoom, pts[0]!.y * dpr * zoom);
+        for (let i = 1; i < pts.length; i++) {
+          ctx.lineTo(pts[i]!.x * dpr * zoom, pts[i]!.y * dpr * zoom);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.globalAlpha = 1;
       }
-      ctx.closePath();
-      ctx.fill();
-      ctx.globalAlpha = 1;
       const centroidX =
         (pts.reduce((s, p) => s + p.x, 0) / pts.length) * dpr * zoom;
       const centroidY =

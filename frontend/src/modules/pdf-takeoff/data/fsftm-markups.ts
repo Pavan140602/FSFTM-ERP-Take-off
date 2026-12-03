@@ -586,8 +586,8 @@ export function drawFSFTMMarkup(
       ctx.beginPath();
       pts.forEach((p, i) => { const q = P(p); if (i === 0) ctx.moveTo(q.x, q.y); else ctx.lineTo(q.x, q.y); });
       ctx.closePath();
-      ctx.globalAlpha = o.fillAlpha ?? 0.08;
-      ctx.fill();
+      ctx.globalAlpha = o.fillAlpha ?? 0;
+      if (ctx.globalAlpha > 0) ctx.fill();
       ctx.globalAlpha = o.strokeAlpha ?? 1;
       ctx.stroke();
       break;
@@ -598,8 +598,8 @@ export function drawFSFTMMarkup(
       const A = P(a); const B = P(b);
       ctx.beginPath();
       ctx.ellipse((A.x + B.x) / 2, (A.y + B.y) / 2, Math.abs(B.x - A.x) / 2, Math.abs(B.y - A.y) / 2, 0, 0, Math.PI * 2);
-      ctx.globalAlpha = o.fillAlpha ?? 0.06;
-      ctx.fill();
+      ctx.globalAlpha = o.fillAlpha ?? 0;
+      if (ctx.globalAlpha > 0) ctx.fill();
       ctx.globalAlpha = o.strokeAlpha ?? 1;
       ctx.stroke();
       break;

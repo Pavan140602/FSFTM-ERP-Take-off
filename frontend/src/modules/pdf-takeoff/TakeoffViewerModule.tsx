@@ -788,6 +788,113 @@ function nearestOnRing(ring: Point[], q: Point): Point {
   return best;
 }
 
+/** A hidden markup shown where it is (pointing at "N Markups Hidden"): an
+ *  orange halo and a dashed outline in its own colour, with its name. */
+function drawHiddenGhost(ctx: CanvasRenderingContext2D, m: Measurement, k: number, dpr: number, color: string): void {
+  const pts = m.points;
+  if (!pts || pts.length === 0) return;
+  const P = (p: Point) => ({ x: p.x * k, y: p.y * k });
+  const closed = new Set(['area', 'volume', 'polygon', 'cloud', 'dynamicFill', 'polygonCutout', 'perimeter']);
+  const trace = () => {
+    ctx.beginPath();
+    switch (m.type) {
+      case 'count':
+        for (const p of pts) {
+          const q = P(p);
+          const r = Math.max(6 * dpr, countRadius(m) * k);
+          ctx.moveTo(q.x + r, q.y);
+          ctx.arc(q.x, q.y, r, 0, Math.PI * 2);
+        }
+        return;
+      case 'rectangle':
+      case 'highlight':
+      case 'rectarea':
+        if (pts.length === 2) {
+          const a = P(pts[0]!);
+          const b = P(pts[1]!);
+          ctx.rect(Math.min(a.x, b.x), Math.min(a.y, b.y), Math.abs(b.x - a.x), Math.abs(b.y - a.y));
+          return;
+        }
+        break;
+      case 'ellipse':
+        if (pts.length >= 2) {
+          const a = P(pts[0]!);
+          const b = P(pts[1]!);
+          ctx.ellipse((a.x + b.x) / 2, (a.y + b.y) / 2, Math.abs(b.x - a.x) / 2, Math.abs(b.y - a.y) / 2, 0, 0, Math.PI * 2);
+          return;
+        }
+        break;
+      case 'text':
+      case 'stamp': {
+        const a = P(pts[0]!);
+        ctx.rect(a.x, a.y, (m.width && m.width > 0 ? m.width : 60) * k, (m.height && m.height > 0 ? m.height : 20) * k);
+        return;
+      }
+      case 'callout': {
+        const b = pts[1];
+        if (!b) break;
+        ctx.rect(b.x * k, b.y * k, (m.width ?? 0) * k, (m.height ?? 0) * k);
+        const c = P({ x: b.x + (m.width ?? 0) / 2, y: b.y + (m.height ?? 0) / 2 });
+        for (const t of [pts[0]!, ...pts.slice(2)]) {
+          const q = P(t);
+          ctx.moveTo(c.x, c.y);
+          ctx.lineTo(q.x, q.y);
+        }
+        return;
+      }
+      default:
+        break;
+    }
+    pts.forEach((p, i) => {
+      const q = P(p);
+      if (i === 0) ctx.moveTo(q.x, q.y);
+      else ctx.lineTo(q.x, q.y);
+    });
+    if (closed.has(m.type) && pts.length >= 3) ctx.closePath();
+  };
+  ctx.save();
+  ctx.setLineDash([]);
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  trace();
+  ctx.strokeStyle = '#f97316';
+  ctx.globalAlpha = 0.35;
+  ctx.lineWidth = 7 * dpr;
+  ctx.stroke();
+  trace();
+  ctx.strokeStyle = color;
+  ctx.globalAlpha = 0.95;
+  ctx.lineWidth = 2 * dpr;
+  ctx.setLineDash([6 * dpr, 4 * dpr]);
+  ctx.stroke();
+  const name = (m.annotation ?? '').trim();
+  if (name) {
+    const a = P(pts[0]!);
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+    ctx.font = `bold ${11 * dpr}px sans-serif`;
+    const w = ctx.measureText(name).width + 8 * dpr;
+    ctx.fillStyle = '#f97316';
+    ctx.fillRect(a.x, a.y - 18 * dpr, w, 15 * dpr);
+    ctx.fillStyle = '#ffffff';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(name, a.x + 4 * dpr, a.y - 10.5 * dpr);
+  }
+  ctx.restore();
+}
+
+/** Where a caption's rotate knob and grip badge sit (overlay px), from its
+ *  recorded box - so they work the moment the caption is pointed at or
+ *  selected, not only after their own paint. */
+function labelCueGeom(b: { x: number; y: number; w: number; h: number; a?: number }, dpr: number): { kx: number; ky: number; gx: number; gy: number; cx: number; cy: number } {
+  const a = b.a ?? 0;
+  const c = Math.cos(a);
+  const s = Math.sin(a);
+  const along = b.w / 2 + 12.5 * dpr;
+  const up = b.h / 2 + 11 * dpr;
+  return { kx: b.x + c * along, ky: b.y + s * along, gx: b.x + s * up, gy: b.y - c * up, cx: b.x, cy: b.y };
+}
+
 /** Leader + arrow head at `tip` (callout / Cloud+ previews, update 10). */
 function drawLeader(ctx: CanvasRenderingContext2D, from: Point, tip: Point, k: number, dpr: number, color: string): void {
   const F = { x: from.x * k, y: from.y * k };
@@ -1810,6 +1917,8 @@ type UndoOperation =
   | { kind: 'complete_measurement'; measurement: Measurement; previousActivePoints: Point[] }
   | { kind: 'add_count_point'; measurementId: string; point: Point; wasNew: boolean; previousMeasurement: Measurement | null }
   | { kind: 'delete_measurement'; measurement: Measurement }
+  // Several markups deleted by one action: one undo brings them all back.
+  | { kind: 'bulk_delete'; measurements: Measurement[] }
   | { kind: 'change_annotation'; measurementId: string; previousAnnotation: string }
   // Bulk add (Multiply / Offset): a set of measurements created by one user
   // action, so a single undo removes them all together.
@@ -5150,6 +5259,8 @@ export default function TakeoffViewerModule({
   // restored. View concern only - it never affects CSV/XLSX/BOQ or totals.
   // Session-scoped, like hiddenGroups (not persisted).
   const [hiddenMeasurements, setHiddenMeasurements] = useState<Set<string>>(new Set());
+  /** The pointer is on the "N Markups Hidden" badge: show them faintly where they are. */
+  const [hiddenPeek, setHiddenPeek] = useState(false);
   /** Markups hidden one by one (right-click > Hide) or by type. */
   const hiddenMarkupCount = useMemo(
     () => measurements.reduce((n, m) => n + (hiddenMeasurements.has(m.id) || hiddenTypes.has(m.type) ? 1 : 0), 0),
@@ -9549,17 +9660,19 @@ export default function TakeoffViewerModule({
         }
         ctx.stroke();
         ctx.lineWidth = 2 * dpr;
-        // Semi-transparent fill
-        ctx.fillStyle = annoColor;
-        ctx.globalAlpha = 0.06;
-        ctx.beginPath();
-        ctx.moveTo(pts[0]!.x * dpr * zoom, pts[0]!.y * dpr * zoom);
-        for (let i = 1; i < pts.length; i++) {
-          ctx.lineTo(pts[i]!.x * dpr * zoom, pts[i]!.y * dpr * zoom);
+        // No background colour unless the user picked one (Fill).
+        if ((m.fillAlpha ?? 0) > 0) {
+          ctx.fillStyle = m.fillColor ?? annoColor;
+          ctx.globalAlpha = m.fillAlpha ?? 0;
+          ctx.beginPath();
+          ctx.moveTo(pts[0]!.x * dpr * zoom, pts[0]!.y * dpr * zoom);
+          for (let i = 1; i < pts.length; i++) {
+            ctx.lineTo(pts[i]!.x * dpr * zoom, pts[i]!.y * dpr * zoom);
+          }
+          ctx.closePath();
+          ctx.fill();
+          ctx.globalAlpha = 1;
         }
-        ctx.closePath();
-        ctx.fill();
-        ctx.globalAlpha = 1;
         // Annotation label at centroid
         const centroidX = pts.reduce((s, p) => s + p.x, 0) / pts.length * dpr * zoom;
         const centroidY = pts.reduce((s, p) => s + p.y, 0) / pts.length * dpr * zoom;
@@ -10016,6 +10129,15 @@ export default function TakeoffViewerModule({
       ctx.restore();
     }
 
+    // Pointing at "N Markups Hidden": the hidden ones, faintly, where they are.
+    if (hiddenPeek) {
+      for (const gm of measurements) {
+        if (gm.page !== currentPage) continue;
+        const isHidden = hiddenMeasurements.has(gm.id) || hiddenTypes.has(gm.type) || hiddenGroups.has(gm.group) || (isAnnotationType(gm.type) && hiddenGroups.has('__annotations__'));
+        if (isHidden) drawHiddenGhost(ctx, gm, dpr * zoom, dpr, resolveMeasurementColor(gm, groupColorMap));
+      }
+    }
+
     // Callout / Cloud+ leaders (update 10): arrow head on the called-out
     // point, box end on the mouse; while typing, the leader to the box.
     {
@@ -10393,26 +10515,14 @@ export default function TakeoffViewerModule({
 
         // Outline the selected shape so it reads as active (a count's spots
         // are separate: no line joins them).
-        if (pts.length >= 2 && selected.type !== 'count') {
+        if (pts.length >= 2 && selected.type !== 'count' && selected.type !== 'callout' && selected.type !== 'cloud') {
           ctx.strokeStyle = accent;
           ctx.lineWidth = 1.5 * dpr;
           ctx.setLineDash([5 * dpr, 4 * dpr]);
           ctx.beginPath();
           const isClosed = selected.type === 'area' || selected.type === 'volume' || selected.type === 'cloud';
           const isRect = selected.type === 'rectangle' || selected.type === 'highlight';
-          if (selected.type === 'callout') {
-            // A callout: one dashed frame round its box and all its arrows
-            // (its points are separate arrows, not one line).
-            const hv = calloutHandles({ ...selected, points: pts }, zoom);
-            const cs = hv ? hv.box.slice(0, 4) : [pts[1]!];
-            const xs = [...cs.map((q) => q.x), ...pts.filter((_, i) => i !== 1).map((q) => q.x)];
-            const ys = [...cs.map((q) => q.y), ...pts.filter((_, i) => i !== 1).map((q) => q.y)];
-            const pad = 6 / (zoom || 1);
-            const x0 = Math.min(...xs) - pad;
-            const y0 = Math.min(...ys) - pad;
-            ctx.lineWidth = 1 * dpr;
-            ctx.strokeRect(x0 * dpr * zoom, y0 * dpr * zoom, (Math.max(...xs) + pad - x0) * dpr * zoom, (Math.max(...ys) + pad - y0) * dpr * zoom);
-          } else if (isRect && pts.length === 2) {
+          if (isRect && pts.length === 2) {
             const a = pts[0]!;
             const b = pts[1]!;
             ctx.strokeRect(
@@ -10865,7 +10975,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked]);
+  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked, hiddenPeek]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -13494,8 +13604,14 @@ export default function TakeoffViewerModule({
           const k = overlayPxPerCss(ov, r);
           const px = (e.clientX - r.left) * k;
           const py = (e.clientY - r.top) * k;
-          // Rotate knob first.
-          for (const [id, kb] of labelKnobRef.current) {
+          // Rotate knob first (found from the caption's box, like the hover).
+          const dprH = window.devicePixelRatio || 1;
+          const cueIds = new Set<string>();
+          for (const cid of [labelHoverIdRef.current, selectedMeasurementIdRef.current, ...labelKnobRef.current.keys()]) if (cid) cueIds.add(cid);
+          for (const id of cueIds) {
+            const cb = labelHitRef.current.get(id);
+            if (!cb) continue;
+            const kb = labelCueGeom(cb, dprH);
             if (Math.hypot(px - kb.kx, py - kb.ky) > 12 * k) continue;
             const km = measurementsRef.current.find((x) => x.id === id);
             if (!km || km.locked || km.page !== currentPageRef.current) continue;
@@ -13508,9 +13624,23 @@ export default function TakeoffViewerModule({
             e.preventDefault();
             return;
           }
+          // The smallest caption under the pointer; the grip badge above a
+          // caption grabs it too.
           let hitId: string | null = null;
+          let bestArea = Infinity;
           for (const [id, b] of labelHitRef.current) {
-            if (onLabelBox(px, py, b, 5 * k)) hitId = id;
+            const onBox = onLabelBox(px, py, b, 3 * k);
+            let onBadge = false;
+            if (!onBox && cueIds.has(id)) {
+              const cg = labelCueGeom(b, dprH);
+              onBadge = Math.hypot(px - cg.gx, py - cg.gy) <= 9 * k;
+            }
+            if (!onBox && !onBadge) continue;
+            const area = b.w * b.h;
+            if (area < bestArea) {
+              bestArea = area;
+              hitId = id;
+            }
           }
           const hm = hitId ? measurementsRef.current.find((x) => x.id === hitId) : undefined;
           if (hm && !hm.locked && hm.page === currentPageRef.current) {
@@ -14382,7 +14512,7 @@ export default function TakeoffViewerModule({
           // mouse; of overlapping captions the smallest wins.
           let bestArea = Infinity;
           for (const [id, b] of labelHitRef.current) {
-            if (!onLabelBox(px, py, b, 5 * k)) continue;
+            if (!onLabelBox(px, py, b, 3 * k)) continue;
             const lm0 = measurementsRef.current.find((x) => x.id === id);
             if (!lm0 || lm0.locked || lm0.page !== currentPageRef.current) continue;
             const area = b.w * b.h;
@@ -14392,19 +14522,23 @@ export default function TakeoffViewerModule({
             }
           }
           overKnob = false;
-          for (const [id, kb] of labelKnobRef.current) {
-            if (Math.hypot(px - kb.kx, py - kb.ky) <= 12 * k) {
-              overLabel = id;
-              overKnob = true;
-            }
-          }
-          // On the way from a caption to its rotate knob the mouse crosses a
-          // small gap: keep that caption hovered there, or the knob would
-          // vanish before it can be reached (it shows only while hovered).
-          if (!overLabel && labelHoverIdRef.current) {
-            const prevId = labelHoverIdRef.current;
-            const pb = labelHitRef.current.get(prevId);
-            if (pb && onLabelBox(px, py, pb, 28 * k)) overLabel = prevId;
+          // The knob and grip badge are found from the caption's own box (not
+          // from the last paint of them), so they work the moment a caption is
+          // pointed at or selected - however heavy the sheet.
+          const dprH = window.devicePixelRatio || 1;
+          const cueIds = new Set<string>();
+          for (const cid of [labelHoverIdRef.current, selectedMeasurementIdRef.current, ...labelKnobRef.current.keys()]) if (cid) cueIds.add(cid);
+          for (const id of cueIds) {
+            const cb = labelHitRef.current.get(id);
+            if (!cb) continue;
+            const cg = labelCueGeom(cb, dprH);
+            const onKnob = Math.hypot(px - cg.kx, py - cg.ky) <= 11 * k;
+            if (!onKnob && Math.hypot(px - cg.gx, py - cg.gy) > 9 * k) continue;
+            const lm1 = measurementsRef.current.find((x) => x.id === id);
+            if (!lm1 || lm1.locked || lm1.page !== currentPageRef.current) continue;
+            overLabel = id;
+            overKnob = onKnob;
+            if (onKnob) break;
           }
           if (overLabel) {
             const lm = measurementsRef.current.find((x) => x.id === overLabel);
@@ -18076,11 +18210,24 @@ export default function TakeoffViewerModule({
     // Deleting many at once ("select all beams, delete") is a clear-out, not
     // "this one is wrong": a re-run places them again. One on its own stays
     // rejected (OE-DELIVERY 2026-11-04-perf-rerun).
-    for (const id of ids) deleteMeasurement(id, { reject: ids.length === 1 });
+    // One action, one undo step: undo brings all of them back together.
+    const targets = ids.map((id) => measurements.find((m) => m.id === id)).filter((m): m is Measurement => !!m);
+    if (targets.length > 0) {
+      const copies = targets.map((m) => ({ ...m, points: [...m.points] }));
+      if (targets.length === 1) {
+        if (targets[0]!.auto) rememberRejectedRef.current([targets[0]!]);
+        pushUndo({ kind: 'delete_measurement', measurement: copies[0]! });
+      } else {
+        pushUndo({ kind: 'bulk_delete', measurements: copies });
+      }
+      for (const t of targets) registerDeletion(t.serverId);
+      const goneIds = new Set(targets.map((t) => t.id));
+      setMeasurements((prev) => prev.filter((m) => !goneIds.has(m.id)));
+    }
     setSelectedLedgerIds(new Set());
     setSelectedMeasurementId(null);
     addToast({ type: 'info', title: `${ids.length} measurement${ids.length === 1 ? '' : 's'} deleted` });
-  }, [selectedLedgerIds, deleteMeasurement, addToast, measurements]);
+  }, [selectedLedgerIds, pushUndo, registerDeletion, addToast, measurements]);
 
   /** Move every multi-selected measurement into one group. */
   const bulkSetGroup = useCallback(
@@ -19604,10 +19751,9 @@ export default function TakeoffViewerModule({
       const set = new Set(ids);
       const gone = measurementsRef.current.filter((m) => set.has(m.id) && !m.locked && !m.flattened);
       if (gone.length === 0) return;
-      for (const m of gone) {
-        pushUndo({ kind: 'delete_measurement', measurement: { ...m, points: [...m.points] } });
-        if (m.serverId) registerDeletion(m.serverId);
-      }
+      if (gone.length === 1) pushUndo({ kind: 'delete_measurement', measurement: { ...gone[0]!, points: [...gone[0]!.points] } });
+      else pushUndo({ kind: 'bulk_delete', measurements: gone.map((m) => ({ ...m, points: [...m.points] })) });
+      for (const m of gone) if (m.serverId) registerDeletion(m.serverId);
       rememberRejected(gone);
       const goneIds = new Set(gone.map((m) => m.id));
       setMeasurements((prev) => prev.filter((m) => !goneIds.has(m.id)));
@@ -21026,7 +21172,11 @@ export default function TakeoffViewerModule({
           if (live?.serverId) registerDeletion(live.serverId);
           return prev.filter((m) => m.id !== op.measurement.id);
         });
-        setActivePoints(op.previousActivePoints);
+        // The whole markup goes - not back to half drawn with its end dots:
+        // the clicks that made it leave the undo stack with it.
+        setActivePoints([]);
+        for (let i = 0; i < op.previousActivePoints.length && stack.length > 0 && stack[stack.length - 1]!.kind === 'add_point'; i++) stack.pop();
+        setUndoCount(stack.length);
         // Clear selection if we undid its creation
         setSelectedMeasurementId((sel) => (sel === op.measurement.id ? null : sel));
         break;
@@ -21074,6 +21224,14 @@ export default function TakeoffViewerModule({
       case 'delete_measurement':
         // Restore the deleted measurement
         setMeasurements((prev) => [...prev, op.measurement]);
+        break;
+
+      case 'bulk_delete':
+        // Every markup deleted together comes back together.
+        setMeasurements((prev) => {
+          const have = new Set(prev.map((m) => m.id));
+          return [...prev, ...op.measurements.filter((m) => !have.has(m.id))];
+        });
         break;
 
       case 'change_annotation': {
@@ -21223,6 +21381,18 @@ export default function TakeoffViewerModule({
           );
         }
         break;
+
+      case 'bulk_delete': {
+        const gone = new Set(op.measurements.map((m) => m.id));
+        setMeasurements((prev) => {
+          prev.forEach((m) => {
+            if (gone.has(m.id) && m.serverId) registerDeletion(m.serverId);
+          });
+          return prev.filter((m) => !gone.has(m.id));
+        });
+        setSelectedMeasurementId((sel) => (sel != null && gone.has(sel) ? null : sel));
+        break;
+      }
 
       case 'delete_measurement':
         // Re-queue the server-side delete (issue #282): an undo cancelled it
@@ -25374,9 +25544,11 @@ export default function TakeoffViewerModule({
                   <div className="pointer-events-none sticky left-2 top-2 z-30 h-0 w-0 shrink-0 self-start">
                     <button
                       type="button"
-                      onClick={() => { setHiddenMeasurements(new Set()); setHiddenTypes(new Set()); }}
+                      onClick={() => { setHiddenPeek(false); setHiddenMeasurements(new Set()); setHiddenTypes(new Set()); }}
+                      onMouseEnter={() => setHiddenPeek(true)}
+                      onMouseLeave={() => setHiddenPeek(false)}
                       className="pointer-events-auto whitespace-nowrap rounded bg-orange-500 px-2 py-0.5 text-[11px] font-semibold text-white shadow hover:bg-orange-600"
-                      title="Click to show them again"
+                      title="Point at it to see where they are; click to show them again"
                       data-testid="hidden-markups-badge"
                     >
                       {hiddenMarkupCount} Markup{hiddenMarkupCount === 1 ? '' : 's'} Hidden
@@ -29702,7 +29874,7 @@ export default function TakeoffViewerModule({
                       close();
                     }}
                   >
-                    <Copy size={13} className="opacity-0" /><span className="flex-1">{allHidden ? 'Show' : 'Hide'}</span>
+                    <Copy size={13} className="opacity-0" /><span className="flex-1">{`${allHidden ? 'Show' : 'Hide'} Markup${n > 1 ? 's' : ''}`}</span>
                   </button>
                   <button
                     type="button"
