@@ -698,7 +698,6 @@ import { ManageColumnsDialog } from './ManageColumnsDialog';
 import { CreateRfiFromMeasurementDialog } from '../../features/takeoff/components/CreateRfiFromMeasurementDialog';
 import { ReferencedInPanel } from '../../features/file-references/ReferencedInPanel';
 import {
-  buildExportFilename,
   buildTakeoffPdf,
   renderMeasurementsOnCanvas,
   buildTakeoffWorkbook,
@@ -1777,6 +1776,21 @@ function multiplyCentre(srcs: Measurement[]): Point {
   let n = 0;
   for (const s of srcs) for (const p of s.points) { sx += p.x; sy += p.y; n++; }
   return n ? { x: sx / n, y: sy / n } : { x: 0, y: 0 };
+}
+
+/** A legend's size: the box the user sized (free width and height) over its content.
+ *  The text scales with the tighter of the two (so it always fits); any extra
+ *  room opens up the columns / rows. ``autoW`` / ``autoH`` = its content at scale 1. */
+function legendFit(userW: number | undefined, userH: number | undefined, autoW: number, autoH: number): { cs: number; slackW: number; slackH: number; w: number; h: number } {
+  const uw = userW && userW > 0 ? userW : 0;
+  const uh = userH && userH > 0 ? userH : 0;
+  if (!uw && !uh) return { cs: 1, slackW: 0, slackH: 0, w: autoW, h: autoH };
+  const csW = uw ? uw / Math.max(autoW, 1) : Infinity;
+  const csH = uh ? uh / Math.max(autoH, 1) : Infinity;
+  const cs = Math.min(4, Math.max(0.1, Math.min(csW, csH)));
+  const slackW = uw ? Math.max(0, uw / cs - autoW) : 0;
+  const slackH = uh ? Math.max(0, uh / cs - autoH) : 0;
+  return { cs, slackW, slackH, w: (autoW + slackW) * cs, h: (autoH + slackH) * cs };
 }
 
 interface MultiplyGhostData {
@@ -11787,27 +11801,9 @@ export default function TakeoffViewerModule({
           const mm = measurementsRef.current.find((x) => x.id === id);
           return mm && mm.type !== 'legend' && !isAnnotationType(mm.type);
         });
-        const alreadyCovered = new Set<string>();
-        for (const ex of measurementsRef.current) {
-          if (ex.type === 'legend' && ex.legendMeasurementIds) {
-            for (const id of ex.legendMeasurementIds) alreadyCovered.add(id);
-          }
-        }
-        // An explicit Create New Legend may list markups another legend
-        // already shows (FSFTM); the old auto-placement still skips them.
-        const freshIds = pickedForLegend && pickedForLegend.length ? selectedIds : selectedIds.filter((id) => !alreadyCovered.has(id));
-        // If the user selected lines but all are already in other legends,
-        // warn instead of placing an empty legend.
-        if (selectedIds.length > 0 && freshIds.length === 0) {
-          addToast({
-            type: 'info',
-            title: t('takeoff_viewer.legend_all_covered_title', { defaultValue: 'Already in legends' }),
-            message: t('takeoff_viewer.legend_all_covered_msg', { defaultValue: 'All selected lines are already covered by existing legends.' }),
-          });
-          setLegendPlacing(false);
-          return;
-        }
-        const legendIds = selectedIds.length > 0 ? freshIds : undefined;
+        // A new legend takes the data: the markups it lists leave the legend(s)
+        // that showed them, which then read "No data" until they are deleted.
+        const legendIds = selectedIds.length > 0 ? selectedIds : undefined;
         // Row count: selection legends group by material; "all" legends use
         // the grouped row count.
         const rowCount = legendIds
@@ -11840,14 +11836,39 @@ export default function TakeoffViewerModule({
             : {}),
         };
         pendingLegendSetupRef.current = null;
+        // Hand the data over from the legends that had it.
+        const take = legendIds ? new Set(legendIds) : null;
+        const emptyOf = (x: Measurement): Measurement => ({ ...x, legendMeasurementIds: [], legendSetup: { ...(x.legendSetup ?? {}), ids: [], emptied: true } });
+        const handed: { before: Measurement; after: Measurement }[] = [];
+        for (const x of measurementsRef.current) {
+          if (x.type !== 'legend' || x.legendSetup?.emptied) continue;
+          const own = x.legendMeasurementIds ?? x.legendSetup?.ids;
+          let after: Measurement | null = null;
+          if (!own || own.length === 0) {
+            // It showed everything on its sheet: now nothing.
+            if (x.page === currentPage) after = emptyOf(x);
+          } else if (take) {
+            const keep = own.filter((id) => !take.has(id));
+            if (keep.length === 0) after = emptyOf(x);
+            else if (keep.length < own.length) after = { ...x, legendMeasurementIds: keep, legendSetup: { ...(x.legendSetup ?? {}), ids: keep, excludeIds: [...new Set([...(x.legendSetup?.excludeIds ?? []), ...legendIds!])] } };
+          } else if (x.page === currentPage) {
+            // The new legend shows everything: the picked-markups legend on this sheet gives up its data.
+            after = emptyOf(x);
+          }
+          if (after) handed.push({ before: { ...x, points: [...x.points] }, after });
+        }
+        if (handed.length > 0) pushUndo({ kind: 'bulk_edit', before: handed.map((h) => h.before), after: handed.map((h) => h.after) });
         pushUndo({ kind: 'complete_measurement', measurement: legend, previousActivePoints: [] });
-        setMeasurements((prev) => [...prev, legend]);
+        const handedById = new Map(handed.map((h) => [h.after.id, h.after] as const));
+        setMeasurements((prev) => [...prev.map((x) => handedById.get(x.id) ?? x), legend]);
         setSelectedMeasurementId(legend.id);
         setLegendPlacing(false);
         addToast({
           type: 'success',
           title: t('takeoff_viewer.legend_placed_title', { defaultValue: 'Legend placed' }),
-          message: t('takeoff_viewer.legend_placed_msg', { defaultValue: 'Drag to move, Delete to remove.' }),
+          message: handed.length > 0
+            ? t('takeoff_viewer.legend_moved_msg', { defaultValue: 'The data moved to this legend. The old one now shows No data - delete it when you like.' })
+            : t('takeoff_viewer.legend_placed_msg', { defaultValue: 'Drag to move, Delete to remove.' }),
         });
         return;
       }
@@ -13575,19 +13596,12 @@ export default function TakeoffViewerModule({
       let dyFix = 0;
       let nx = rs.origAnchor.x;
       let ny = rs.origAnchor.y;
-      let nw = rs.origW + (isLeft ? -dx : isRight ? dx : 0);
-      let nh = rs.origH + (isTop ? -dy : isBottom ? dy : 0);
-      // FSFTM: a legend scales as a whole - one factor for width and height
-      // (OE-DELIVERY 2026-11-12-fsftm-ui).
-      {
-        const sw = (isLeft || isRight) ? nw / Math.max(rs.origW, 1) : nh / Math.max(rs.origH, 1);
-        const sh = (isTop || isBottom) ? nh / Math.max(rs.origH, 1) : sw;
-        const f = Math.max(0.2, (isLeft || isRight) && (isTop || isBottom) ? Math.max(sw, sh) : sw);
-        nw = rs.origW * f;
-        nh = rs.origH * f;
-        if (isLeft) dxFix = rs.origW - nw;
-        if (isTop) dyFix = rs.origH - nh;
-      }
+      // Free size, any side or corner, bigger or smaller: width and height
+      // follow the pointer on their own (the content scales / spreads to fit).
+      const nw = Math.max(48, rs.origW + (isLeft ? -dx : isRight ? dx : 0));
+      const nh = Math.max(32, rs.origH + (isTop ? -dy : isBottom ? dy : 0));
+      if (isLeft) dxFix = rs.origW - nw;
+      if (isTop) dyFix = rs.origH - nh;
       if (leftMoves) nx = rs.origAnchor.x + dxFix;
       if (topMoves) ny = rs.origAnchor.y + dyFix;
       rs.moved = true;
@@ -16029,18 +16043,8 @@ export default function TakeoffViewerModule({
 
   /** Markups list scope (FSFTM lists every sheet): 'all' | 'page'
    *  (OE-DELIVERY 2026-11-12-fsftm-ui). */
-  const [ledgerScope, setLedgerScope] = useState<'all' | 'page'>(() => {
-    try {
-      return localStorage.getItem('takeoff.ledgerScope') === 'page' ? 'page' : 'all';
-    } catch {
-      return 'all';
-    }
-  });
-  useEffect(() => {
-    try {
-      localStorage.setItem('takeoff.ledgerScope', ledgerScope);
-    } catch { /* ignore */ }
-  }, [ledgerScope]);
+  // The list always shows every sheet; click the Page Label heading to sort by sheet.
+  const ledgerScope: 'all' | 'page' = 'all';
   /** Filtered measurements for the ledger. */
   const filteredLedgerMeasurements = useMemo(
     () =>
@@ -16317,6 +16321,8 @@ export default function TakeoffViewerModule({
    *  is set, otherwise the live "all measurements" rows. */
   const getPlacedLegendRows = useCallback(
     (legend: Measurement) => {
+      // Its data moved to a newer legend: nothing to list.
+      if (legend.legendSetup?.emptied) return [];
       const pickedIds = legend.legendMeasurementIds ?? legend.legendSetup?.ids;
       if (pickedIds && pickedIds.length > 0) {
         const idSet = new Set(pickedIds);
@@ -16453,10 +16459,9 @@ export default function TakeoffViewerModule({
   legendSizeRef.current = (m: Measurement) => {
     const cols = legendColsFor(m);
     const autoW = legendAutoWidthRef.current.get(m.id) ?? legendContentWidth(cols.length);
-    const cs = m.width && m.width > 0 ? Math.min(4, Math.max(0.25, m.width / Math.max(autoW, 1))) : 1;
     const met = legendMetrics(m.legendSetup, legendPadTop + legendPadBottom);
-    const h = legendTotalHeight(getPlacedLegendRowsRef.current(m).length, met, m.legendSetup?.showTitle !== false) * cs;
-    return { w: autoW * cs, h, cs };
+    const fit = legendFit(m.width, m.height, autoW, legendTotalHeight(Math.max(1, getPlacedLegendRowsRef.current(m).length), met, m.legendSetup?.showTitle !== false));
+    return { w: fit.w, h: fit.h, cs: fit.cs };
   };
   getPlacedLegendRowsRef.current = getPlacedLegendRows;
   const buildLegendRowsRef = useRef(buildLegendRows);
@@ -16487,7 +16492,6 @@ export default function TakeoffViewerModule({
     });
     const showTitle = lSetup?.showTitle !== false;
     const met = legendMetrics(lSetup, legendPadTop + legendPadBottom);
-    const userW = m.width && m.width > 0 ? m.width : 0;
     // Column widths at scale 1 (PDF units): header and every value.
     const typeColW = (24 + 24 * met.cf) + legendPadLeft + legendPadRight;
     const colWidths: number[] = cols.map((col) => {
@@ -16512,14 +16516,27 @@ export default function TakeoffViewerModule({
     }
     const autoW = Math.max(120, acc + 12);
     legendAutoWidthRef.current.set(m.id, autoW);
-    const cs = userW > 0 ? Math.min(4, Math.max(0.25, userW / Math.max(autoW, 1))) : 1;
+    const autoH = legendTotalHeight(Math.max(1, rows.length), met, showTitle);
+    // Free size: the text scales to fit the tighter side; spare width goes to the
+    // columns, spare height to the rows.
+    const fit = legendFit(m.width, m.height, autoW, autoH);
+    const cs = fit.cs;
+    if (fit.slackW > 0 && cols.length > 0) {
+      const add = fit.slackW / cols.length;
+      let acc2 = typeColW;
+      for (let ci = 0; ci < colWidths.length; ci++) {
+        colWidths[ci] = colWidths[ci]! + add;
+        colXOffsets[ci] = acc2;
+        acc2 += colWidths[ci]!;
+      }
+    }
     const S = cs * k; // PDF units -> canvas px
-    const lw = autoW * S;
+    const lw = (autoW + fit.slackW) * S;
     const headerH = showTitle ? met.titleH * S : 0;
     const colHeaderH = met.colH * S;
-    const rowH = met.rowH * S;
+    const rowH = (met.rowH + fit.slackH / Math.max(1, rows.length)) * S;
     const totalHeaderH = headerH + colHeaderH;
-    const lh = (legendTotalHeight(rows.length, met, showTitle)) * S;
+    const lh = (autoH + fit.slackH) * S;
     ctx.save();
     ctx.globalAlpha = look.opacity;
     // Fill (background) with its own opacity.
@@ -16602,6 +16619,14 @@ export default function TakeoffViewerModule({
         if (look.cell.underline) underline(x0, x0 + ctx.measureText(val).width, ry + rowH / 2 + cpx * 0.55, look.cell.color, cpx);
       });
     });
+    // Nothing to list: say so.
+    if (rows.length === 0) {
+      ctx.font = legendFont({ ...look.cell, italic: true }, look.cell.size * S, look.font);
+      ctx.fillStyle = look.cell.color;
+      ctx.globalAlpha *= 0.6;
+      ctx.textAlign = 'center';
+      ctx.fillText('No data', lx + lw / 2, ly + totalHeaderH + rowH / 2);
+    }
     ctx.restore();
     ctx.textAlign = 'left';
     // Table lines in the legend style, line colour and width.
@@ -17247,13 +17272,13 @@ export default function TakeoffViewerModule({
     const csvContent = rows.join('\n');
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     if (toExcel) {
-      void openInExcel(blob, `takeoff-measurements-${new Date().toISOString().slice(0, 10)}.csv`);
+      void openInExcel(blob, `${drawingBaseName(fileName, activeProjectName)}.csv`);
       return;
     }
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `takeoff-measurements-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `${drawingBaseName(fileName, activeProjectName)}.csv`;
     noteDownload(link.download, blob);
     link.click();
     URL.revokeObjectURL(url);
@@ -17261,7 +17286,7 @@ export default function TakeoffViewerModule({
     // `measurements` stays in the deps alongside `orderedMeasurements`: the
     // early return still reads its length, so dropping it would staleness-trap
     // the empty check.
-  }, [measurements, orderedMeasurements, addToast, t, measurementSystem]);
+  }, [measurements, orderedMeasurements, addToast, t, measurementSystem, fileName, activeProjectName]);
 
   /**
    * Resolve the human-friendly project name for export filenames.
@@ -18383,10 +18408,10 @@ export default function TakeoffViewerModule({
       });
       if (toExcel) {
         // Straight into desktop Excel (save it from there).
-        await openInExcel(blob, buildExportFilename(exportProjectName, 'xlsx'));
+        await openInExcel(blob, `${drawingBaseName(fileName, exportProjectName)}.xlsx`);
         return;
       }
-      triggerDownload(blob, buildExportFilename(exportProjectName, 'xlsx'));
+      triggerDownload(blob, `${drawingBaseName(fileName, exportProjectName)}.xlsx`);
       addToast({
         type: 'success',
         title: t('takeoff_viewer.excel_export_success', {
@@ -18405,7 +18430,7 @@ export default function TakeoffViewerModule({
     } finally {
       setIsExportingXlsx(false);
     }
-  }, [measurements, scale, exportProjectName, addToast, t, measurementSystem, groupColorMap, customColumns, displayPageLabels]);
+  }, [measurements, scale, exportProjectName, fileName, addToast, t, measurementSystem, groupColorMap, customColumns, displayPageLabels]);
 
   const deleteMeasurement = useCallback((id: string, opts?: { reject?: boolean }) => {
     // Capture the target up front so we can both push an undo frame and queue
@@ -27588,33 +27613,7 @@ export default function TakeoffViewerModule({
                     groupColorMap={groupColorMap}
                     onRowClick={handleLedgerRowClick}
                     onRowContextMenu={openListContextMenu}
-                    headerExtra={
-                      <div className="flex items-center gap-1">
-                        <div className="flex h-6 overflow-hidden rounded border border-border text-[11px]" role="group" aria-label="Markups shown" data-testid="ledger-scope">
-                          {(['page', 'all'] as const).map((sc) => (
-                            <button
-                              key={sc}
-                              type="button"
-                              onClick={() => setLedgerScope(sc)}
-                              className={ledgerScope === sc ? 'bg-oe-blue px-2 text-white' : 'px-2 text-content-secondary hover:bg-surface-secondary'}
-                              aria-pressed={ledgerScope === sc}
-                              data-testid={`ledger-scope-${sc}`}
-                            >
-                              {sc === 'page' ? 'This sheet' : 'All sheets'}
-                            </button>
-                          ))}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setManageColumnsOpen(true)}
-                          className="flex h-6 w-6 items-center justify-center rounded border border-border text-content-secondary transition-colors hover:bg-surface-secondary"
-                          title={t('takeoff_viewer.manage_columns', { defaultValue: 'Manage columns (show / hide, your own columns)' })}
-                          data-testid="ledger-manage-columns"
-                        >
-                          <Settings2 size={13} />
-                        </button>
-                      </div>
-                    }
+                    exportBaseName={drawingBaseName(fileName, exportProjectName)}
                     selectedMeasurementId={selectedMeasurementId}
                     selectedIds={selectedLedgerIds}
                     onToggleSelect={toggleLedgerSelect}
@@ -30028,7 +30027,7 @@ export default function TakeoffViewerModule({
           setLegendSetupDlg(null);
           if (!dlg) return;
           if (dlg.mode === 'edit') {
-            setMeasurements((prev) => prev.map((x) => (x.id === dlg.id ? { ...x, legendSetup: { ...(x.legendSetup ?? {}), ...setup } } : x)));
+            setMeasurements((prev) => prev.map((x) => (x.id === dlg.id ? { ...x, legendSetup: { ...(x.legendSetup ?? {}), ...setup, emptied: undefined } } : x)));
             return;
           }
           pendingLegendSetupRef.current = setup;
@@ -30783,7 +30782,7 @@ export default function TakeoffViewerModule({
                         n += 1;
                         const keepIds = (x.legendMeasurementIds ?? x.legendSetup?.ids ?? []).filter((id) => !ids.has(id));
                         const excl = [...new Set([...(x.legendSetup?.excludeIds ?? []), ...ids])];
-                        return { ...x, legendMeasurementIds: keepIds, legendSetup: { ...(x.legendSetup ?? {}), ids: keepIds, excludeIds: excl } };
+                        return { ...x, legendMeasurementIds: keepIds, legendSetup: { ...(x.legendSetup ?? {}), ids: keepIds, excludeIds: excl, ...(keepIds.length === 0 ? { emptied: true } : {}) } };
                       }),
                     );
                     setContextMenu(null);

@@ -18,7 +18,6 @@ import {
   ArrowUpDown,
   Check,
   FileSpreadsheet,
-  Filter,
   HelpCircle,
   Link2,
   Plus,
@@ -27,15 +26,11 @@ import {
 } from 'lucide-react';
 import type { Measurement } from '../lib/takeoff-types';
 import {
-  emptyFilter,
-  filterMeasurements,
   groupSubtotals,
   sortMeasurements,
   typeGrandTotals,
-  uniqueFilterOptions,
   withOrdinals,
   type GroupSubtotal,
-  type LedgerFilter,
   type LedgerSortColumn,
   type SortDirection,
 } from '../lib/takeoff-ledger';
@@ -73,8 +68,10 @@ export interface MeasurementLedgerProps {
   /** Right-click on a row: the parent opens its markup menu for the
    *  selection (FSFTM markups-list menu, OE-DELIVERY 2026-11-12-fsftm-ui). */
   onRowContextMenu?: (e: React.MouseEvent, measurement: Measurement) => void;
-  /** Extra controls beside the title (e.g. This sheet / All sheets). */
+  /** Extra controls beside the title. */
   headerExtra?: React.ReactNode;
+  /** File name (no extension) the CSV is saved under: the drawing's name. */
+  exportBaseName?: string;
   /** Current selection, to highlight the matching row. */
   selectedMeasurementId?: string | null;
   /** Multi-selection for bulk export. When provided (with onToggleSelect),
@@ -407,6 +404,7 @@ export function MeasurementLedger({
   onRowClick,
   onRowContextMenu,
   headerExtra,
+  exportBaseName,
   selectedMeasurementId,
   selectedIds,
   onToggleSelect,
@@ -534,8 +532,6 @@ export function MeasurementLedger({
   const measurementSystem = measurementSystemProp ?? preferredSystem;
   const [sortCol, setSortCol] = useState<LedgerSortColumn>('ordinal');
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
-  const [filter, setFilter] = useState<LedgerFilter>(emptyFilter());
-  const [showFilters, setShowFilters] = useState(false);
   /** New custom-column name draft (null = the add-column input is hidden). */
   const [newColumnDraft, setNewColumnDraft] = useState<string | null>(null);
   /** Text filter: rows whose chosen column (or any column) contains it. */
@@ -660,17 +656,15 @@ export function MeasurementLedger({
     }
   };
 
-  const options = useMemo(() => uniqueFilterOptions(measurements), [measurements]);
-
   const filtered = useMemo(() => {
-    const base = filterMeasurements(measurements, filter);
+    const base = measurements;
     const q = textFilter.trim().toLowerCase();
     if (!q) return base;
     const keys = textFilterCol === 'all' ? listColumns.map((c) => c.key).filter((k) => k !== 'ordinal') : [textFilterCol];
     return base.filter((m) => keys.some((k) => cellText(m, k).toLowerCase().includes(q)));
     // cellText reads the props it formats with; the list re-renders with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measurements, filter, textFilter, textFilterCol, listColumns, pageLabels, formatQuantityCell, measurementSystem]);
+  }, [measurements, textFilter, textFilterCol, listColumns, pageLabels, formatQuantityCell, measurementSystem]);
 
   const sorted = useMemo(
     () => {
@@ -775,21 +769,6 @@ if (sortCol === col) {
 }
   };
 
-  const toggleInSet = <T,>(set: Set<T>, value: T): Set<T> => {
-const next = new Set(set);
-if (next.has(value)) next.delete(value);
-else next.add(value);
-return next;
-  };
-
-  const clearFilters = () => {
-    setFilter({ groups: new Set(), types: new Set(), pages: new Set() });
-    setTextFilter('');
-  };
-
-  const hasFilters =
-filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || textFilter.trim() !== '';
-
   /** CSV of the listed (filtered, sorted) rows with the chosen columns, in
    *  the list's order and wording. */
   const handleExport = (keys: string[], toExcel = false) => {
@@ -807,13 +786,13 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
     });
     const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
     if (toExcel) {
-      void openInExcel(blob, `takeoff-markups-${new Date().toISOString().slice(0, 10)}.csv`);
+      void openInExcel(blob, `${exportBaseName || 'takeoff-markups'}.csv`);
       return;
     }
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `takeoff-markups-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `${exportBaseName || 'takeoff-markups'}.csv`;
     noteDownload(link.download, blob);
     link.click();
     URL.revokeObjectURL(url);
@@ -965,24 +944,6 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           ))}
         </select>
       </label>
-      <button
-        type="button"
-        onClick={() => setShowFilters((v) => !v)}
-        className={clsx(
-          'flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors',
-          showFilters || hasFilters
-            ? 'border-oe-blue/40 bg-oe-blue/10 text-oe-blue'
-            : 'border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary',
-        )}
-        aria-pressed={showFilters}
-        data-testid="ledger-filter-toggle"
-      >
-        <Filter size={10} />
-        {t('takeoff_viewer.filters', { defaultValue: 'Filters' })}
-        {hasFilters && (
-          <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-oe-blue" />
-        )}
-      </button>
       {/* Columns: tick what the list shows (like the Markups list of a PDF editor). */}
       {onHiddenColumnsChange && (
         <div className="relative">
@@ -1126,54 +1087,6 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
       )}
     </div>
   </div>
-
-  {showFilters && (
-    <div
-      className="mb-2 rounded border border-border-light bg-surface-secondary/50 p-2 space-y-1.5"
-      data-testid="ledger-filters"
-    >
-      <FilterChipGroup
-        label={t('takeoff_viewer.filter_groups', { defaultValue: 'Groups' })}
-        options={options.groups}
-        active={filter.groups}
-        onToggle={(v) =>
-          setFilter((f) => ({ ...f, groups: toggleInSet(f.groups, v) }))
-        }
-        renderLabel={(g) => g}
-        dataTestId="filter-group"
-      />
-      <FilterChipGroup
-        label={t('takeoff_viewer.filter_types', { defaultValue: 'Types' })}
-        options={options.types}
-        active={filter.types}
-        onToggle={(v) =>
-          setFilter((f) => ({ ...f, types: toggleInSet(f.types, v) }))
-        }
-        renderLabel={(tp) => tp}
-        dataTestId="filter-type"
-      />
-      <FilterChipGroup
-        label={t('takeoff_viewer.filter_pages', { defaultValue: 'Pages' })}
-        options={options.pages}
-        active={filter.pages}
-        onToggle={(v) =>
-          setFilter((f) => ({ ...f, pages: toggleInSet(f.pages, v) }))
-        }
-        renderLabel={(p) => `p${p}`}
-        dataTestId="filter-page"
-      />
-      {hasFilters && (
-        <button
-          type="button"
-          onClick={clearFilters}
-          className="flex items-center gap-1 text-[10px] text-content-tertiary hover:text-content-primary transition-colors"
-        >
-          <X size={9} />
-          {t('takeoff_viewer.clear_filters', { defaultValue: 'Clear filters' })}
-        </button>
-      )}
-    </div>
-  )}
 
   {csvCols && (
     <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/30" onMouseDown={() => setCsvCols(null)}>
@@ -2000,54 +1913,6 @@ function GroupRows({
     </>
   )}
 </>
-  );
-}
-
-function FilterChipGroup<T extends string | number>({
-  label,
-  options,
-  active,
-  onToggle,
-  renderLabel,
-  dataTestId,
-}: {
-  label: string;
-  options: T[];
-  active: Set<T>;
-  onToggle: (value: T) => void;
-  renderLabel: (value: T) => string;
-  dataTestId: string;
-}) {
-  if (options.length === 0) return null;
-  return (
-<div>
-  <p className="text-[9px] font-bold uppercase tracking-wider text-content-tertiary mb-0.5">
-    {label}
-  </p>
-  <div className="flex flex-wrap gap-1">
-    {options.map((opt) => {
-      const on = active.has(opt);
-      return (
-        <button
-          key={String(opt)}
-          type="button"
-          onClick={() => onToggle(opt)}
-          className={clsx(
-            'px-1.5 py-0.5 rounded-full text-[10px] border transition-colors',
-            on
-              ? 'bg-oe-blue/15 text-oe-blue border-oe-blue/30'
-              : 'bg-surface-primary text-content-secondary border-border hover:border-oe-blue/40',
-          )}
-          data-testid={dataTestId}
-          data-value={String(opt)}
-          data-active={on}
-        >
-          {renderLabel(opt)}
-        </button>
-      );
-    })}
-  </div>
-</div>
   );
 }
 

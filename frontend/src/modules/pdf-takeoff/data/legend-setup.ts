@@ -29,6 +29,8 @@ export interface LegendSetup {
   ids?: string[];
   /** Markups taken out with Legend ▸ None. */
   excludeIds?: string[];
+  /** Its data moved to a newer legend (or all was taken out): it reads "No data" until deleted. */
+  emptied?: boolean;
   font?: string;
   /** Text colour for the whole legend (title / cells may override). */
   textColor?: string;
@@ -118,6 +120,7 @@ export function cleanLegendSetup(v: unknown): LegendSetup | undefined {
   if (typeof o.live === 'boolean') out.live = o.live;
   if (Array.isArray(o.ids)) out.ids = o.ids.filter((c): c is string => typeof c === 'string').slice(0, 5000);
   if (Array.isArray(o.excludeIds)) out.excludeIds = o.excludeIds.filter((c): c is string => typeof c === 'string').slice(0, 5000);
+  if (o.emptied === true) out.emptied = true;
   if (typeof o.font === 'string' && o.font.length <= 60) out.font = o.font;
   if (hex(o.textColor)) out.textColor = hex(o.textColor);
   const ts = cleanText(o.titleStyle);
