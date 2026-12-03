@@ -16,6 +16,7 @@ import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
+  Check,
   FileSpreadsheet,
   Filter,
   HelpCircle,
@@ -45,6 +46,7 @@ import { convertQuantity } from '../lib/takeoff-display-units';
 import { formatCountQuantity, formatQuantity } from '../lib/measurement-format';
 import { displayGroupName } from '../lib/group-labels';
 import { localizedUnitCode } from '@/shared/lib/unitLabels';
+import { EXTRA_COLUMNS, PICKER_ORDER, OTHER_KEYS, applyColumnOrder, moveColumn, cleanColumnValue, COLUMN_TYPES } from '../lib/ledger-columns';
 import {
   slopeDisplayText,
   effectiveQuantity,
@@ -110,7 +112,7 @@ export interface MeasurementLedgerProps {
    *  Excel can export all of them, not only the rows listed. */
   exportAllMeasurements?: Measurement[];
   /** Add a user-defined column. */
-  onAddCustomColumn?: (name: string) => void;
+  onAddCustomColumn?: (name: string, type?: string) => void;
   /** Delete a user-defined column (and its cell values). */
   onDeleteCustomColumn?: (name: string) => void;
   /** A custom-column cell was edited. */
@@ -119,6 +121,15 @@ export interface MeasurementLedgerProps {
   onFieldChange?: (id: string, field: 'annotation' | 'group' | 'qty' | 'label' | 'material' | 'subject', value: string) => void;
   /** FSFTM-style column visibility. Keys of hidden built-in columns. */
   hiddenColumns?: ReadonlySet<string>;
+  /** The columns' order (keys), saved by the parent; set by dragging the headers. */
+  columnOrder?: string[];
+  onColumnOrderChange?: (order: string[]) => void;
+  /** What each of the user's own columns holds: text / number / date / checkbox. */
+  customColumnTypes?: Record<string, string>;
+  /** Choose which built-in columns show (the column picker). */
+  onHiddenColumnsChange?: (hidden: Set<string>) => void;
+  /** Open the Manage Columns dialog. */
+  onOpenManageColumns?: () => void;
   /** PDF page labels (e.g. "T1.0") indexed by 0-based page; null when unknown. */
   pageLabels?: string[] | null;
   /** Area display unit from the area tool popup (e.g. "sf"). */
@@ -223,6 +234,107 @@ export const COLUMNS: {
 
 const GROUP_BY_KEY = 'oe.ledger.groupBy';
 
+/** The columns a list shows when nothing was chosen (the classic list). */
+const LEGACY_ORDER = ['ordinal', 'type', 'subject', 'label', 'material', 'length', 'qty', 'area', 'slope', 'unit', 'page', 'author', 'date', 'group', 'comments'];
+
+const PT_TO_CM = 2.54 / 72;
+/** The markup's box in cm (PDF units / 72 * 2.54): x, y, width, height. */
+function boxCm(m: Measurement): { x: number; y: number; docw: number; doch: number } | null {
+  if (!m.points || m.points.length === 0) return null;
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const p of m.points) {
+    x0 = Math.min(x0, p.x);
+    y0 = Math.min(y0, p.y);
+    x1 = Math.max(x1, p.x);
+    y1 = Math.max(y1, p.y);
+  }
+  // A text box / stamp / callout box has a size of its own.
+  const w = m.width ?? 0;
+  const h = m.height ?? 0;
+  if (w > 0 && (m.type === 'text' || m.type === 'stamp')) {
+    x1 = Math.max(x1, m.points[0]!.x + w);
+    y1 = Math.max(y1, m.points[0]!.y + h);
+  }
+  return { x: x0 * PT_TO_CM, y: y0 * PT_TO_CM, docw: (x1 - x0) * PT_TO_CM, doch: (y1 - y0) * PT_TO_CM };
+}
+
+/** Custom-field names the free-text extra columns are kept under. */
+const EXTRA_FIELD: Record<string, string> = {
+  capture: 'Capture',
+  legend: 'Legend',
+  risedrop: 'Rise/Drop',
+  space: 'Space',
+  view3d: '3D View',
+  gocanvas: 'GoCanvas Status',
+};
+
+/** The text of an extra (Markups-list only) column, where it needs nothing from the list. */
+function extraValue(m: Measurement, key: string, ordinal?: number): string {
+  const flags = m as Measurement & { locked?: boolean; status?: string };
+  switch (key) {
+    case 'pageindex': return String(m.page);
+    case 'lock': return flags.locked ? 'Locked' : '';
+    case 'checkmark': return m.customFields?.Checkmark === '1' ? 'Yes' : '';
+    case 'created': return m.createdAt ? new Date(m.createdAt).toLocaleString() : '';
+    case 'x': case 'y': case 'docw': case 'doch': {
+      const b = boxCm(m);
+      return b ? b[key].toFixed(2) : '';
+    }
+    case 'count': return m.type === 'count' ? String(m.points.length) : '';
+    case 'measurement': return m.label ?? '';
+    case 'sequence': return ordinal != null ? String(ordinal) : '';
+    case 'depth': return m.depth != null && m.depth !== 0 ? String(m.depth) : '';
+    case 'status': return flags.status ?? '';
+    case 'color': return m.color ?? '';
+    case 'height': return m.wallHeight ? `${m.wallHeight.toFixed(2)} m` : '';
+    case 'width': return (m.type === 'rectangle' || m.type === 'rectarea') && m.width ? m.width.toFixed(2) : '';
+    default: {
+      const field = EXTRA_FIELD[key];
+      return field ? (m.customFields?.[field] ?? '') : '';
+    }
+  }
+}
+
+/** A cell of one of the user's own columns, as its kind: text, number, date or check box. */
+function TypedCell({ type, value, onCommit, testId }: { type?: string; value: string; onCommit: (v: string) => void; testId: string }) {
+  if (type === 'checkbox') {
+    return (
+      <input
+        type="checkbox"
+        checked={value === '1'}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => onCommit(e.target.checked ? '1' : '')}
+        className="h-3.5 w-3.5 accent-oe-blue align-middle"
+        data-testid={testId}
+      />
+    );
+  }
+  if (type === 'date') {
+    return (
+      <input
+        type="date"
+        value={value}
+        onClick={(e) => e.stopPropagation()}
+        onChange={(e) => onCommit(cleanColumnValue('date', e.target.value))}
+        className="h-6 rounded-sm border border-border bg-transparent px-1 text-[11px] text-content-primary"
+        data-testid={testId}
+      />
+    );
+  }
+  return (
+    <EditableCell
+      value={value}
+      onCommit={(v) => onCommit(cleanColumnValue(type, v))}
+      placeholder={type === 'number' ? '0' : '—'}
+      testId={testId}
+      className={clsx('truncate', type === 'number' && 'text-right font-mono')}
+    />
+  );
+}
+
 /** Inline-editable ledger cell. Click to edit; Enter/blur commits,
  *  Escape cancels. Stops propagation so the row click never fires. */
 function EditableCell({
@@ -306,6 +418,11 @@ export function MeasurementLedger({
   onAddAllToBoq,
   onCreateRfi,
   customColumns = [],
+  columnOrder,
+  onColumnOrderChange,
+  customColumnTypes,
+  onHiddenColumnsChange,
+  onOpenManageColumns,
   exportAllMeasurements,
   onAddCustomColumn,
   onDeleteCustomColumn,
@@ -386,8 +503,30 @@ export function MeasurementLedger({
     onSetSelection?.([m.id]);
     onRowClick?.(m);
   };
-  /** Check if a built-in column key is visible. */
-  const isColVisible = (key: string): boolean => !hiddenColumns?.has(key);
+  /** Every column key, in the order the user set by dragging the headers. */
+  const legacyView = hiddenColumns === undefined;
+  const allKeys = useMemo(
+    () => [...(legacyView ? [...LEGACY_ORDER, ...PICKER_ORDER.filter((k) => !LEGACY_ORDER.includes(k)), ...OTHER_KEYS.filter((k) => !LEGACY_ORDER.includes(k))] : [...PICKER_ORDER, ...OTHER_KEYS]), ...customColumns.map((n) => `custom:${n}`)],
+    [customColumns, legacyView],
+  );
+  const orderedAll = useMemo(() => applyColumnOrder(columnOrder, allKeys), [columnOrder, allKeys]);
+  /** The columns showing, left to right (with no saved choice: the classic set). */
+  const orderedKeys = useMemo(
+    () => orderedAll.filter((k) => (legacyView ? LEGACY_ORDER.includes(k) || k.startsWith('custom:') : !hiddenColumns?.has(k))),
+    [orderedAll, hiddenColumns, legacyView],
+  );
+  /** Name and alignment of a column. */
+  const colMeta = (key: string): { label: string; align: 'left' | 'right' } => {
+    if (key.startsWith('custom:')) return { label: key.slice(7), align: customColumnTypes?.[key.slice(7)] === 'number' ? 'right' : 'left' };
+    const b = COLUMNS.find((c) => c.key === key);
+    if (b) return { label: key === 'group' ? 'Layer' : t(b.i18nKey, { defaultValue: b.fallback }), align: b.align };
+    const x = EXTRA_COLUMNS.find((c) => c.key === key);
+    return { label: x?.fallback ?? key, align: x?.align ?? 'left' };
+  };
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dropKey, setDropKey] = useState<string | null>(null);
+  const [colPickerOpen, setColPickerOpen] = useState(false);
+  const [newColumnType, setNewColumnType] = useState<string>('text');
   // Display the canonical-metric quantities in the user's preferred system.
   // Storage stays metric (D-TKC-016); this only converts at the view +
   // CSV-export boundary, matching how QuantityDisplay reads the preference.
@@ -429,11 +568,10 @@ export function MeasurementLedger({
   /** Every column shown at the bottom, in order: built-in ones not hidden,
    *  then the user's own columns. */
   const listColumns = useMemo(
-    () => [
-      ...COLUMNS.filter((c) => !hiddenColumns?.has(c.key)).map((c) => ({ key: c.key as string, label: t(c.i18nKey, { defaultValue: c.fallback }) })),
-      ...customColumns.map((name) => ({ key: `custom:${name}`, label: name })),
-    ],
-    [hiddenColumns, customColumns, t],
+    () => orderedKeys.map((k) => ({ key: k, label: colMeta(k).label })),
+    // colMeta only reads t, customColumnTypes and the fixed column lists.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [orderedKeys, customColumnTypes, t],
   );
 
   /** Columns the CSV can export: every built-in one (hidden ones too), the
@@ -449,6 +587,7 @@ export function MeasurementLedger({
     }
     return [
       ...COLUMNS.map((c) => ({ key: c.key as string, label: t(c.i18nKey, { defaultValue: c.fallback }), hidden: !!hiddenColumns?.has(c.key) })),
+      ...EXTRA_COLUMNS.map((c) => ({ key: c.key, label: c.fallback, hidden: !!hiddenColumns?.has(c.key) })),
       ...customColumns.map((name) => ({ key: `custom:${name}`, label: name, hidden: false })),
       ...[...extra].sort((a, b) => a.localeCompare(b)).map((name) => ({ key: `custom:${name}`, label: name, hidden: false })),
     ];
@@ -495,7 +634,10 @@ export function MeasurementLedger({
 
   /** The text of one cell, as listed (used by the text filter and the CSV). */
   const cellText = (m: Measurement, key: string, ordinal?: number): string => {
-    if (key.startsWith('custom:')) return m.customFields?.[key.slice(7)] ?? '';
+    if (key.startsWith('custom:')) {
+      const v = m.customFields?.[key.slice(7)] ?? '';
+      return customColumnTypes?.[key.slice(7)] === 'checkbox' ? (v === '1' ? 'Yes' : '') : v;
+    }
     switch (key) {
       case 'ordinal': return ordinal != null ? String(ordinal) : '';
       case 'type': return m.isDeduction ? `${m.type} (deduction)` : m.type;
@@ -512,7 +654,9 @@ export function MeasurementLedger({
       case 'date': return m.createdAt ? new Date(m.createdAt).toLocaleDateString() : '';
       case 'group': return displayGroupName(m.group || 'General');
       case 'comments': return commentText(m);
-      default: return '';
+      case 'wallarea': return isWallMeasurement(m) ? quantityCells(m).area : '';
+      case 'volume': return m.type === 'volume' ? `${quantityCells(m).length} ${quantityCells(m).unit}`.trim() : '';
+      default: return extraValue(m, key, ordinal);
     }
   };
 
@@ -529,8 +673,23 @@ export function MeasurementLedger({
   }, [measurements, filter, textFilter, textFilterCol, listColumns, pageLabels, formatQuantityCell, measurementSystem]);
 
   const sorted = useMemo(
-() => sortMeasurements(filtered, sortCol, sortDir),
-[filtered, sortCol, sortDir],
+    () => {
+      const builtin = ['ordinal', 'type', 'subject', 'label', 'material', 'group', 'value', 'length', 'qty', 'area', 'slope', 'unit', 'page', 'author', 'date', 'comments'];
+      if (builtin.includes(sortCol)) return sortMeasurements(filtered, sortCol, sortDir);
+      // The other columns sort by what they show: numbers as numbers, the rest as text.
+      const mult = sortDir === 'asc' ? 1 : -1;
+      return [...filtered].sort((a, b) => {
+        const x = cellText(a, sortCol);
+        const y = cellText(b, sortCol);
+        const nx = Number(x);
+        const ny = Number(y);
+        const c = x !== '' && y !== '' && Number.isFinite(nx) && Number.isFinite(ny) ? nx - ny : x.localeCompare(y, undefined, { numeric: true });
+        return c * mult || a.id.localeCompare(b.id);
+      });
+    },
+    // cellText reads the props it formats with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [filtered, sortCol, sortDir, pageLabels, formatQuantityCell, measurementSystem],
   );
 
   const rows = useMemo(() => withOrdinals(sorted), [sorted]);
@@ -541,7 +700,7 @@ export function MeasurementLedger({
   const linkableRows = useMemo(() => sorted.filter(isLinkable), [sorted]);
   const hasActionColumn = Boolean(onAddToBoq) || Boolean(onCreateRfi);
   const columnCount =
-COLUMNS.length + customColumns.length + (hasActionColumn ? 1 : 0) + (multiSelect ? 1 : 0);
+orderedKeys.length + (hasActionColumn ? 1 : 0) + (multiSelect ? 1 : 0);
   /** Select-all checkbox state over the currently filtered rows. */
   const allFilteredSelected =
 multiSelect && rows.length > 0 && rows.every((r) => selectedIds?.has(r.measurement.id));
@@ -660,6 +819,90 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
     URL.revokeObjectURL(url);
   };
 
+  /** Add the column name(s) typed in the New column form, with the chosen kind. */
+  const addColumnsFromDraft = () => {
+    const names = [...new Set((newColumnDraft ?? '').split(',').map((x) => x.trim()).filter(Boolean))];
+    for (const name of names) if (!customColumns.includes(name)) onAddCustomColumn?.(name, newColumnType);
+    setNewColumnDraft(null);
+  };
+
+  /** One column heading: click sorts, drag moves the column (like a spreadsheet). */
+  const headerCell = (key: string) => {
+    const meta = colMeta(key);
+    const isActive = sortCol === key;
+    const SortIcon = isActive && sortDir === 'asc' ? ArrowUp : isActive && sortDir === 'desc' ? ArrowDown : ArrowUpDown;
+    const customName = key.startsWith('custom:') ? key.slice(7) : null;
+    return (
+      <th
+        key={key}
+        scope="col"
+        draggable
+        onDragStart={(e) => {
+          setDragKey(key);
+          e.dataTransfer.effectAllowed = 'move';
+          e.dataTransfer.setData('text/plain', key);
+        }}
+        onDragOver={(e) => {
+          if (!dragKey || dragKey === key) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'move';
+          if (dropKey !== key) setDropKey(key);
+        }}
+        onDragLeave={() => setDropKey((d) => (d === key ? null : d))}
+        onDrop={(e) => {
+          e.preventDefault();
+          if (dragKey && dragKey !== key) onColumnOrderChange?.(moveColumn(orderedAll, dragKey, key));
+          setDragKey(null);
+          setDropKey(null);
+        }}
+        onDragEnd={() => {
+          setDragKey(null);
+          setDropKey(null);
+        }}
+        onClick={() => toggleSort(key)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            toggleSort(key);
+          }
+        }}
+        tabIndex={0}
+        role="columnheader"
+        aria-sort={isActive ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}
+        title="Click to sort - drag to move this column"
+        className={clsx(
+          'px-1.5 py-1 font-semibold text-content-secondary cursor-pointer select-none hover:bg-surface-secondary transition-colors whitespace-nowrap',
+          'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40 focus-visible:ring-inset',
+          meta.align === 'right' ? 'text-right' : 'text-left',
+          dragKey === key && 'opacity-40',
+          dropKey === key && 'border-l-2 border-l-oe-blue',
+        )}
+        data-testid={customName ? `ledger-header-custom-${customName}` : `ledger-header-${key}`}
+        data-sort={isActive ? sortDir : undefined}
+      >
+        <span className="inline-flex items-center gap-0.5">
+          {meta.label}
+          <SortIcon size={9} aria-hidden className={clsx('shrink-0', isActive ? 'text-oe-blue' : 'text-content-quaternary')} />
+          {customName && onDeleteCustomColumn && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onDeleteCustomColumn(customName);
+              }}
+              title={t('takeoff_viewer.ledger_delete_column', { defaultValue: 'Delete column' })}
+              aria-label={t('takeoff_viewer.ledger_delete_column_named', { defaultValue: 'Delete column {{name}}', name: customName })}
+              data-testid={`ledger-delete-column-${customName}`}
+              className="rounded-sm p-0.5 text-content-quaternary opacity-60 transition-all hover:bg-red-100 hover:text-red-600 hover:opacity-100"
+            >
+              <X size={9} />
+            </button>
+          )}
+        </span>
+      </th>
+    );
+  };
+
   return (
 <div
   className={bare ? '' : 'rounded-md border border-border/80 bg-surface-primary/80 backdrop-blur-sm p-3 shadow-sm'}
@@ -740,43 +983,114 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
           <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-oe-blue" />
         )}
       </button>
-      {onAddCustomColumn && (
-        newColumnDraft === null ? (
+      {/* Columns: tick what the list shows (like the Markups list of a PDF editor). */}
+      {onHiddenColumnsChange && (
+        <div className="relative">
           <button
             type="button"
-            onClick={() => setNewColumnDraft('')}
-            className="flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary"
-            title={t('takeoff_viewer.ledger_add_column_hint', {
-              defaultValue: 'Add your own column to the ledger',
-            })}
+            onClick={() => setColPickerOpen((v) => !v)}
+            className={clsx(
+              'flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors',
+              colPickerOpen ? 'border-oe-blue/40 bg-oe-blue/10 text-oe-blue' : 'border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary',
+            )}
+            aria-expanded={colPickerOpen}
+            title="Choose the columns to show"
+            data-testid="ledger-columns-picker"
+          >
+            Columns
+          </button>
+          {colPickerOpen && (
+            <>
+              <div className="fixed inset-0 z-40" onClick={() => setColPickerOpen(false)} />
+              <div className="absolute right-0 top-full z-50 mt-1 max-h-[60vh] w-52 overflow-y-auto rounded-md border border-border bg-surface-elevated py-1 shadow-xl" role="menu" data-testid="ledger-columns-menu">
+                {[...PICKER_ORDER, ...OTHER_KEYS, ...customColumns.map((n) => `custom:${n}`)].map((k) => {
+                  const on = !hiddenColumns?.has(k);
+                  return (
+                    <button
+                      key={k}
+                      type="button"
+                      role="menuitemcheckbox"
+                      aria-checked={on}
+                      onClick={() => {
+                        const next = new Set(hiddenColumns ?? []);
+                        if (on) next.add(k);
+                        else next.delete(k);
+                        onHiddenColumnsChange(next);
+                      }}
+                      className="flex w-full items-center gap-2 px-2 py-1 text-left text-[12px] text-content-primary hover:bg-surface-secondary"
+                      data-testid={`ledger-col-${k}`}
+                    >
+                      <span className="flex h-3.5 w-3.5 shrink-0 items-center justify-center">{on && <Check size={12} />}</span>
+                      <span className="truncate">{colMeta(k).label}</span>
+                    </button>
+                  );
+                })}
+                <div className="my-1 border-t border-border" />
+                <button type="button" onClick={() => onHiddenColumnsChange(new Set())} className="flex w-full items-center gap-2 px-2 py-1 text-left text-[12px] text-content-primary hover:bg-surface-secondary" data-testid="ledger-col-all">
+                  <span className="w-3.5" />Select All
+                </button>
+                {onOpenManageColumns && (
+                  <button type="button" onClick={() => { setColPickerOpen(false); onOpenManageColumns(); }} className="flex w-full items-center gap-2 px-2 py-1 text-left text-[12px] text-content-primary hover:bg-surface-secondary" data-testid="ledger-col-manage">
+                    <span className="w-3.5" />Manage Columns…
+                  </button>
+                )}
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {onAddCustomColumn && (
+        <div className="relative">
+          <button
+            type="button"
+            onClick={() => setNewColumnDraft((v) => (v === null ? '' : null))}
+            className={clsx(
+              'flex h-6 items-center gap-1 rounded border px-2 text-[11px] transition-colors',
+              newColumnDraft !== null ? 'border-oe-blue/40 bg-oe-blue/10 text-oe-blue' : 'border-border text-content-secondary hover:bg-surface-secondary hover:text-content-primary',
+            )}
+            title={t('takeoff_viewer.ledger_add_column_hint', { defaultValue: 'Add your own column to the ledger' })}
             data-testid="ledger-add-column"
           >
             <Plus size={10} />
             {t('takeoff_viewer.ledger_add_column', { defaultValue: 'Column' })}
           </button>
-        ) : (
-          <input
-            autoFocus
-            value={newColumnDraft}
-            onChange={(e) => setNewColumnDraft(e.target.value)}
-            onBlur={() => setNewColumnDraft(null)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                // Several columns at once: "Cost code, Phase, Notes".
-                const names = [...new Set(newColumnDraft.split(',').map((x) => x.trim()).filter(Boolean))];
-                for (const name of names) if (!customColumns.includes(name)) onAddCustomColumn(name);
-                setNewColumnDraft(null);
-              } else if (e.key === 'Escape') {
-                setNewColumnDraft(null);
-              }
-            }}
-            placeholder={t('takeoff_viewer.ledger_column_names', {
-              defaultValue: 'Names, comma separated…',
-            })}
-            data-testid="ledger-add-column-input"
-            className="w-40 rounded-sm border border-oe-blue bg-surface-elevated px-1.5 py-1 text-[10px] text-content-primary focus:outline-none"
-          />
-        )
+          {newColumnDraft !== null && (
+            <div className="absolute right-0 top-full z-50 mt-1 w-64 rounded-md border border-border bg-surface-elevated p-2.5 shadow-xl" data-testid="ledger-add-column-form">
+              <p className="mb-1.5 text-[11px] font-bold text-content-primary">New column</p>
+              <label className="mb-1.5 block text-[11px] text-content-secondary">
+                Name
+                <input
+                  autoFocus
+                  value={newColumnDraft}
+                  onChange={(e) => setNewColumnDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === 'Enter') addColumnsFromDraft();
+                    else if (e.key === 'Escape') setNewColumnDraft(null);
+                  }}
+                  placeholder="e.g. Cost code (comma for several)"
+                  data-testid="ledger-add-column-input"
+                  className="mt-0.5 block h-7 w-full rounded border border-border bg-surface-primary px-2 text-[12px] text-content-primary focus:border-oe-blue focus:outline-none"
+                />
+              </label>
+              <label className="mb-2 block text-[11px] text-content-secondary">
+                What goes in it
+                <select
+                  value={newColumnType}
+                  onChange={(e) => setNewColumnType(e.target.value)}
+                  className="mt-0.5 block h-7 w-full rounded border border-border bg-surface-primary px-1 text-[12px] text-content-primary"
+                  data-testid="ledger-add-column-type"
+                >
+                  {COLUMN_TYPES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+                </select>
+              </label>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setNewColumnDraft(null)} className="rounded border border-border px-3 py-1 text-[11px] text-content-secondary hover:bg-surface-secondary">Cancel</button>
+                <button type="button" onClick={addColumnsFromDraft} disabled={!newColumnDraft.trim()} className="rounded bg-oe-blue px-3 py-1 text-[11px] font-semibold text-white hover:bg-oe-blue-dark disabled:opacity-40" data-testid="ledger-add-column-ok">Add</button>
+              </div>
+            </div>
+          )}
+        </div>
       )}
       <button
         type="button"
@@ -964,114 +1278,7 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 />
               </th>
             )}
-            {COLUMNS.map((col) => {
-              const isActive = sortCol === col.key;
-              const Arrow =
-                isActive && sortDir === 'asc'
-                  ? ArrowUp
-                  : isActive && sortDir === 'desc'
-                    ? ArrowDown
-                    : ArrowUpDown;
-              const label = t(col.i18nKey, { defaultValue: col.fallback });
-              return (
-                <th
-                  key={col.key}
-                  onClick={() => toggleSort(col.key)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleSort(col.key);
-                    }
-                  }}
-                  tabIndex={0}
-                  role="columnheader"
-                  scope="col"
-                  aria-sort={
-                    isActive
-                      ? sortDir === 'asc'
-                        ? 'ascending'
-                        : 'descending'
-                      : 'none'
-                  }
-                  className={clsx(
-                    'px-1.5 py-1 font-semibold text-content-secondary cursor-pointer select-none hover:bg-surface-secondary transition-colors',
-                    'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40 focus-visible:ring-inset',
-                    col.align === 'right' ? 'text-right' : 'text-left',
-                  )}
-                  data-testid={`ledger-header-${col.key}`}
-                  data-sort={isActive ? sortDir : undefined}
-                  style={isColVisible(col.key) ? undefined : { display: 'none' }}
-                >
-                  <span className="inline-flex items-center gap-0.5">
-                    {label}
-                    <Arrow
-                      size={9}
-                      aria-hidden
-                      className={clsx(
-                        'shrink-0',
-                        isActive ? 'text-oe-blue' : 'text-content-quaternary',
-                      )}
-                    />
-                  </span>
-                </th>
-              );
-            })}
-            {customColumns.map((col) => {
-              const isActive = sortCol === col;
-              const SortIcon =
-                isActive && sortDir === 'asc'
-                  ? ArrowUp
-                  : isActive && sortDir === 'desc'
-                    ? ArrowDown
-                    : ArrowUpDown;
-              return (
-                <th
-                  key={`custom-${col}`}
-                  scope="col"
-                  onClick={() => toggleSort(col)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      toggleSort(col);
-                    }
-                  }}
-                  tabIndex={0}
-                  className="px-1.5 py-1 font-semibold text-content-secondary text-left cursor-pointer select-none"
-                  data-testid={`ledger-header-custom-${col}`}
-                >
-                  <span className="inline-flex items-center gap-0.5">
-                    {col}
-                    <SortIcon
-                      size={9}
-                      className={clsx(
-                        'shrink-0',
-                        isActive ? 'text-oe-blue' : 'text-content-quaternary',
-                      )}
-                    />
-                    {onDeleteCustomColumn && (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteCustomColumn(col);
-                        }}
-                        title={t('takeoff_viewer.ledger_delete_column', {
-                          defaultValue: 'Delete column',
-                        })}
-                        aria-label={t('takeoff_viewer.ledger_delete_column_named', {
-                          defaultValue: 'Delete column {{name}}',
-                          name: col,
-                        })}
-                        data-testid={`ledger-delete-column-${col}`}
-                        className="rounded-sm p-0.5 text-content-quaternary opacity-60 transition-all hover:bg-red-100 hover:text-red-600 hover:opacity-100"
-                      >
-                        <X size={9} />
-                      </button>
-                    )}
-                  </span>
-                </th>
-              );
-            })}
+            {orderedKeys.map((key) => headerCell(key))}
             {hasActionColumn && (
               <th
                 scope="col"
@@ -1148,7 +1355,8 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 customColumns={customColumns}
                 onCustomFieldChange={onCustomFieldChange}
                 onFieldChange={onFieldChange}
-                hiddenColumns={hiddenColumns}
+                orderedKeys={orderedKeys}
+                customColumnTypes={customColumnTypes}
                 pageLabels={pageLabels}
                 areaUnit={areaUnit}
                 lengthUnit={lengthUnit}
@@ -1169,31 +1377,32 @@ filter.groups.size > 0 || filter.types.size > 0 || filter.pages.size > 0 || text
                 data-type={gt.type}
               >
                 {multiSelect && <td className="px-1.5 py-1" />}
-                <td className="px-1.5 py-1 text-right text-content-tertiary" />
-                <td className="px-1.5 py-1 font-semibold text-content-primary capitalize">
-                  {t('takeoff_viewer.total_of_type', {
-                    defaultValue: 'Total {{type}}',
-                    type: gt.type,
-                  })}
-                </td>
-                <td className="px-1.5 py-1 text-content-tertiary">
-                  {gt.count} {t('takeoff_viewer.items', { defaultValue: 'items' })}
-                </td>
-                <td className="px-1.5 py-1" />
-                <td className="px-1.5 py-1 text-right font-semibold text-content-primary">
-                  {/* Count totals are whole pieces (K-14). */}
-                  {gt.type === 'count'
-                    ? formatCountQuantity(disp.value)
-                    : formatQuantity(disp.value)}
-                </td>
-                <td className="px-1.5 py-1 text-content-secondary">
-                  {localizedUnitCode(disp.unit, i18n.language)}
-                </td>
-                <td className="px-1.5 py-1" />
-                <td className="px-1.5 py-1" />
-                {customColumns.map((col) => (
-                  <td key={`custom-total-${col}`} className="px-1.5 py-1" />
-                ))}
+                {orderedKeys.map((k, i) => {
+                  const totalName = t('takeoff_viewer.total_of_type', { defaultValue: 'Total {{type}}', type: gt.type });
+                  const itemsText = `${gt.count} ${t('takeoff_viewer.items', { defaultValue: 'items' })}`;
+                  const valueText = gt.type === 'count' ? formatCountQuantity(disp.value) : formatQuantity(disp.value);
+                  const unitText = localizedUnitCode(disp.unit, i18n.language);
+                  const anchored = orderedKeys.some((x) => x === 'type' || x === 'subject' || x === 'length' || x === 'unit');
+                  return (
+                    <td
+                      key={k}
+                      className={clsx(
+                        'px-1.5 py-1',
+                        (k === 'type' || (!anchored && i === 0)) && 'whitespace-nowrap font-semibold capitalize text-content-primary',
+                        k === 'length' && 'text-right font-semibold text-content-primary',
+                        k === 'unit' && 'text-content-secondary',
+                        k === 'subject' && 'text-content-tertiary',
+                      )}
+                    >
+                      {k === 'type' ? `${totalName}${orderedKeys.includes('length') ? '' : ` · ${valueText} ${unitText}`}`
+                        : k === 'subject' ? (orderedKeys.includes('type') ? itemsText : `${totalName} · ${itemsText}${orderedKeys.includes('length') ? '' : ` · ${valueText} ${unitText}`}`)
+                        : k === 'length' ? valueText
+                        : k === 'unit' ? unitText
+                        : !anchored && i === 0 ? `${totalName} · ${itemsText} · ${valueText} ${unitText}`
+                        : ''}
+                    </td>
+                  );
+                })}
                 {hasActionColumn && <td className="px-1.5 py-1" />}
               </tr>
               );
@@ -1227,7 +1436,8 @@ function GroupRows({
   customColumns,
   onCustomFieldChange,
   onFieldChange,
-  hiddenColumns,
+  orderedKeys,
+  customColumnTypes,
   pageLabels,
   areaUnit = 'sf',
   lengthUnit,
@@ -1255,7 +1465,8 @@ function GroupRows({
   customColumns: string[];
   onCustomFieldChange?: (id: string, column: string, value: string) => void;
   onFieldChange?: (id: string, field: 'annotation' | 'group' | 'qty' | 'label' | 'material' | 'subject', value: string) => void;
-  hiddenColumns?: ReadonlySet<string>;
+  orderedKeys: string[];
+  customColumnTypes?: Record<string, string>;
   /** PDF page labels (e.g. "T1.0") indexed by 0-based page; null when unknown. */
   pageLabels?: string[] | null;
   /** Area display unit from the area tool popup (e.g. "sf"). */
@@ -1266,8 +1477,6 @@ function GroupRows({
 }) {
   const { t, i18n } = useTranslation();
   const hasRowActions = Boolean(onAddToBoq) || Boolean(onCreateRfi);
-  /** Check if a built-in column key is visible. */
-  const isColVisible = (key: string): boolean => !hiddenColumns?.has(key);
   return (
 <>
   {groupRows.map(({ ordinal, measurement }) => {
@@ -1304,6 +1513,339 @@ function GroupRows({
       }
       return { primary: fmt('length', signed), area: null };
     })();
+    const cells: Record<string, React.ReactNode> = {};
+    cells['ordinal'] = (
+      <Fragment key="ordinal">
+        <td className="px-1.5 py-1 text-right text-content-tertiary font-mono">
+          {ordinal}
+        </td>
+      </Fragment>
+    );
+    cells['type'] = (
+      <Fragment key="type">
+        <td className="px-1.5 py-1 capitalize">
+          {measurement.type}
+          {measurement.isDeduction && (
+            <span
+              className="ml-1 text-[9px] font-semibold uppercase text-semantic-error"
+              data-testid="ledger-deduction-badge"
+            >
+              {t('takeoff_viewer.deduction', { defaultValue: 'deduction' })}
+            </span>
+          )}
+          {isWall && (
+            <span
+              className="ml-1 text-[9px] font-semibold uppercase text-oe-blue"
+              data-testid="ledger-wall-badge"
+              title={t('takeoff_wall.ledger_badge_hint', {
+                defaultValue: 'Wall area: length x height, minus openings',
+              })}
+            >
+              {openingCount > 0
+                ? t('takeoff_wall.ledger_badge_openings', {
+                    defaultValue: 'wall, {{count}} openings',
+                    count: openingCount,
+                  })
+                : t('takeoff_wall.ledger_badge', { defaultValue: 'wall' })}
+            </span>
+          )}
+          {adjustment && (
+            <span
+              className="ml-1 text-[9px] font-semibold text-oe-blue tabular-nums"
+              data-testid="ledger-adjustment-badge"
+              title={t('takeoff_viewer.adjustment_hint', {
+                defaultValue:
+                  'Reported quantity adjusted (slope / wastage / typical multiplier)',
+              })}
+            >
+              {adjustment}
+            </span>
+          )}
+        </td>
+      </Fragment>
+    );
+    cells['subject'] = (
+      <Fragment key="subject">
+        <td
+          className="px-1.5 py-1 text-content-primary truncate max-w-[140px]"
+          title={measurement.customFields?.Subject || ''}
+        >
+          {onFieldChange ? (
+            <EditableCell
+              value={measurement.customFields?.Subject || ''}
+              onCommit={(v) => onFieldChange(measurement.id, 'subject', v)}
+              placeholder="Add subject…"
+              testId={`ledger-subject-${measurement.id}`}
+              className="truncate"
+            />
+          ) : (
+            measurement.customFields?.Subject || '—'
+          )}
+        </td>
+      </Fragment>
+    );
+    cells['label'] = (
+      <Fragment key="label">
+        <td
+          className="px-1.5 py-1 text-content-primary truncate max-w-[140px]"
+          title={measurement.annotation || ''}
+        >
+          {/* Label = the text on the sheet, as in FSFTM. */}
+          {onFieldChange ? (
+            <EditableCell
+              value={measurement.annotation || ''}
+              onCommit={(v) => onFieldChange(measurement.id, 'label', v)}
+              placeholder="Add label…"
+              testId={`ledger-label-${measurement.id}`}
+              className="truncate"
+            />
+          ) : (
+            measurement.annotation || '—'
+          )}
+        </td>
+      </Fragment>
+    );
+    cells['material'] = (
+      <Fragment key="material">
+        <td
+          className="px-1.5 py-1 text-content-primary truncate max-w-[140px]"
+          title={measurement.customFields?.Material || ''}
+        >
+          {onFieldChange ? (
+            <EditableCell
+              value={measurement.customFields?.Material || ''}
+              onCommit={(v) => onFieldChange(measurement.id, 'material', v)}
+              placeholder="Add material…"
+              testId={`ledger-material-${measurement.id}`}
+              className="truncate"
+            />
+          ) : (
+            measurement.customFields?.Material || '—'
+          )}
+        </td>
+      </Fragment>
+    );
+    cells['length'] = (
+      <Fragment key="length">
+        <td
+          className={clsx(
+            'px-1.5 py-1 text-right font-mono',
+            measurement.isDeduction && 'text-semantic-error',
+          )}
+        >
+          {/* Voids display as a negative so the column reconciles with the
+              net subtotal below (gross - openings). Value is shown in the
+              user's measurement system (stored metric, D-TKC-016), unless the
+              area popup's length unit overrides it. Counts are whole pieces,
+              never "17,00" (K-14). */}
+          {sheet
+            ? sheet.primary.num
+            : measurement.type === 'count'
+            ? formatCountQuantity(disp.value)
+            : lengthUnit
+              ? (() => {
+                  // signed is in canonical metres for linear/area types.
+                  const [v] = convertLengthTo(signed, lengthUnit);
+                  return formatQuantity(v);
+                })()
+              : formatQuantity(disp.value)}
+        </td>
+      </Fragment>
+    );
+    cells['qty'] = (
+      <Fragment key="qty">
+        <td className="px-1.5 py-1 text-right font-mono text-content-primary">
+          {onFieldChange ? (
+            <EditableCell
+              value={String(measurement.multiplier ?? 1)}
+              onCommit={(v) => {
+                const n = parseInt(v, 10);
+                if (Number.isFinite(n) && n >= 1) onFieldChange(measurement.id, 'qty', String(n));
+              }}
+              placeholder="1"
+              testId={`ledger-qty-${measurement.id}`}
+            />
+          ) : (
+            String(measurement.multiplier ?? 1)
+          )}
+        </td>
+      </Fragment>
+    );
+    cells['area'] = (
+      <Fragment key="area">
+        <td className="px-1.5 py-1 text-right font-mono text-content-secondary">
+          {sheet
+            ? sheet.area
+              ? `${sheet.area.num}${sheet.area.unit === 'ft-in' ? '' : ` ${sheet.area.unit}`}`
+              : '—'
+            : measurement.type === 'area' || measurement.type === 'rectangle'
+            ? (() => {
+                const trueArea = (measurement.value || 0) * quantityFactor(measurement);
+                const [v, u] = convertAreaTo(trueArea, measurement.unit || 'm2', areaUnit);
+                return `${formatQuantity(v)} ${u}`;
+              })()
+            : '—'}
+        </td>
+      </Fragment>
+    );
+    cells['slope'] = (
+      <Fragment key="slope">
+        <td className="px-1.5 py-1 text-content-secondary">
+          {measurement.slopeFactor != null && measurement.slopeFactor > 1
+            ? slopeDisplayText(measurement.slopeFactor, measurement.slopeText)
+            : '—'}
+        </td>
+      </Fragment>
+    );
+    cells['unit'] = (
+      <Fragment key="unit">
+        <td className="px-1.5 py-1 text-content-secondary">
+          {/* A linear row's Length is shown in the chosen length unit (mm by
+              default), so the Unit column must name that unit, not the
+              stored metre (OE-DELIVERY 2026-11-02-fsftm-markups-list). */}
+          {sheet
+            ? sheet.primary.unit
+            : localizedUnitCode(
+                lengthUnit && LINEAR_KINDS.has(measurement.type) ? lengthUnit : disp.unit,
+                i18n.language,
+              )}
+        </td>
+      </Fragment>
+    );
+    cells['page'] = (
+      <Fragment key="page">
+        <td className="px-1.5 py-1 text-left text-content-tertiary whitespace-nowrap">
+          {shortPageLabel(pageLabels?.[measurement.page - 1], `p.${measurement.page}`)}
+        </td>
+      </Fragment>
+    );
+    cells['author'] = (
+      <Fragment key="author">
+        <td className="px-1.5 py-1 text-content-secondary truncate max-w-[100px]">
+          {measurement.author || '—'}
+        </td>
+      </Fragment>
+    );
+    cells['date'] = (
+      <Fragment key="date">
+        <td className="px-1.5 py-1 text-content-tertiary whitespace-nowrap">
+          {measurement.createdAt
+            ? new Date(measurement.createdAt).toLocaleDateString()
+            : '—'}
+        </td>
+      </Fragment>
+    );
+    cells['group'] = (
+      <Fragment key="group">
+        <td className="px-1.5 py-1">
+          {onFieldChange ? (
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="h-2 w-2 rounded-full shrink-0"
+                style={{ backgroundColor: color }}
+              />
+              <EditableCell
+                value={rowGroup}
+                onCommit={(v) => {
+                  const name = v.trim();
+                  if (name && name !== rowGroup) onFieldChange(measurement.id, 'group', name);
+                }}
+                placeholder="Group…"
+                testId={`ledger-group-${measurement.id}`}
+              />
+            </span>
+          ) : (
+            <span className="inline-flex items-center gap-1">
+              <span
+                className="h-2 w-2 rounded-full shrink-0"
+                style={{ backgroundColor: color }}
+              />
+              {displayGroupName(rowGroup)}
+            </span>
+          )}
+        </td>
+      </Fragment>
+    );
+    cells['comments'] = (
+      <Fragment key="comments">
+        <td className="px-1.5 py-1 max-w-[160px] text-content-primary" title={measurement.customFields?.Comments ? undefined : 'Filled in with the value; click to type your own comment'}>
+          {onCustomFieldChange ? (
+            <EditableCell
+              value={measurement.customFields?.Comments || commentAuto?.(measurement) || ''}
+              onCommit={(v) => {
+                const auto = commentAuto?.(measurement) ?? '';
+                const typed = v.trim() === auto ? '' : v;
+                if (typed !== (measurement.customFields?.Comments ?? '')) onCustomFieldChange(measurement.id, 'Comments', typed);
+              }}
+              placeholder="Comment…"
+              testId={`ledger-comments-${measurement.id}`}
+            />
+          ) : (
+            <span className={measurement.customFields?.Comments ? undefined : 'text-content-tertiary'}>{measurement.customFields?.Comments || commentAuto?.(measurement) || ''}</span>
+          )}
+        </td>
+      </Fragment>
+    );
+    const flagsM = measurement as Measurement & { locked?: boolean };
+    for (const k of orderedKeys) {
+      if (cells[k] !== undefined) continue;
+      if (k.startsWith('custom:')) {
+        const col = k.slice(7);
+        const ctype = customColumnTypes?.[col];
+        cells[k] = (
+          <td key={k} className={clsx('px-1.5 py-1 text-content-primary max-w-[140px]', ctype === 'number' && 'text-right')}>
+            {onCustomFieldChange ? (
+              <TypedCell type={ctype} value={measurement.customFields?.[col] ?? ''} onCommit={(v) => onCustomFieldChange(measurement.id, col, v)} testId={`ledger-custom-${measurement.id}-${col}`} />
+            ) : (
+              <span className="block truncate">{ctype === 'checkbox' ? (measurement.customFields?.[col] === '1' ? 'Yes' : '') : (measurement.customFields?.[col] ?? '—')}</span>
+            )}
+          </td>
+        );
+        continue;
+      }
+      const ex = EXTRA_COLUMNS.find((c) => c.key === k);
+      const text =
+        k === 'wallarea' ? (isWall && sheet?.area ? `${sheet.area.num} ${sheet.area.unit}` : '')
+        : k === 'volume' ? (measurement.type === 'volume' && sheet ? `${sheet.primary.num} ${sheet.primary.unit}` : '')
+        : extraValue(measurement, k, ordinal);
+      if (k === 'checkmark') {
+        cells[k] = (
+          <td key={k} className="px-1.5 py-1" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="checkbox"
+              checked={measurement.customFields?.Checkmark === '1'}
+              disabled={!onCustomFieldChange}
+              onChange={(e) => onCustomFieldChange?.(measurement.id, 'Checkmark', e.target.checked ? '1' : '')}
+              className="h-3.5 w-3.5 accent-oe-blue align-middle"
+              data-testid={`ledger-checkmark-${measurement.id}`}
+            />
+          </td>
+        );
+      } else if (k === 'color') {
+        cells[k] = (
+          <td key={k} className="px-1.5 py-1 whitespace-nowrap">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-3 w-3 shrink-0 rounded-sm border border-border" style={{ backgroundColor: measurement.color || color }} />
+              <span className="text-content-tertiary">{measurement.color ?? ''}</span>
+            </span>
+          </td>
+        );
+      } else if (k === 'lock') {
+        cells[k] = <td key={k} className="px-1.5 py-1 text-content-secondary">{flagsM.locked ? 'Locked' : ''}</td>;
+      } else if (EXTRA_FIELD[k] && onCustomFieldChange) {
+        cells[k] = (
+          <td key={k} className="px-1.5 py-1 text-content-primary max-w-[140px]">
+            <EditableCell value={text} onCommit={(v) => onCustomFieldChange(measurement.id, EXTRA_FIELD[k]!, v)} placeholder="—" testId={`ledger-${k}-${measurement.id}`} className="truncate" />
+          </td>
+        );
+      } else {
+        cells[k] = (
+          <td key={k} className={clsx('px-1.5 py-1 whitespace-nowrap text-content-secondary', ex?.align === 'right' && 'text-right font-mono')}>
+            {text || '—'}
+          </td>
+        );
+      }
+    }
     return (
       <tr
         key={measurement.id}
@@ -1344,263 +1886,7 @@ function GroupRows({
             />
           </td>
         )}
-        {isColVisible('ordinal') && (
-        <td className="px-1.5 py-1 text-right text-content-tertiary font-mono">
-          {ordinal}
-        </td>
-        )}
-        {isColVisible('type') && (
-        <td className="px-1.5 py-1 capitalize">
-          {measurement.type}
-          {measurement.isDeduction && (
-            <span
-              className="ml-1 text-[9px] font-semibold uppercase text-semantic-error"
-              data-testid="ledger-deduction-badge"
-            >
-              {t('takeoff_viewer.deduction', { defaultValue: 'deduction' })}
-            </span>
-          )}
-          {isWall && (
-            <span
-              className="ml-1 text-[9px] font-semibold uppercase text-oe-blue"
-              data-testid="ledger-wall-badge"
-              title={t('takeoff_wall.ledger_badge_hint', {
-                defaultValue: 'Wall area: length x height, minus openings',
-              })}
-            >
-              {openingCount > 0
-                ? t('takeoff_wall.ledger_badge_openings', {
-                    defaultValue: 'wall, {{count}} openings',
-                    count: openingCount,
-                  })
-                : t('takeoff_wall.ledger_badge', { defaultValue: 'wall' })}
-            </span>
-          )}
-          {adjustment && (
-            <span
-              className="ml-1 text-[9px] font-semibold text-oe-blue tabular-nums"
-              data-testid="ledger-adjustment-badge"
-              title={t('takeoff_viewer.adjustment_hint', {
-                defaultValue:
-                  'Reported quantity adjusted (slope / wastage / typical multiplier)',
-              })}
-            >
-              {adjustment}
-            </span>
-          )}
-        </td>
-        )}
-        {isColVisible('subject') && (
-        <td
-          className="px-1.5 py-1 text-content-primary truncate max-w-[140px]"
-          title={measurement.customFields?.Subject || ''}
-        >
-          {onFieldChange ? (
-            <EditableCell
-              value={measurement.customFields?.Subject || ''}
-              onCommit={(v) => onFieldChange(measurement.id, 'subject', v)}
-              placeholder="Add subject…"
-              testId={`ledger-subject-${measurement.id}`}
-              className="truncate"
-            />
-          ) : (
-            measurement.customFields?.Subject || '—'
-          )}
-        </td>
-        )}
-        {isColVisible('label') && (
-        <td
-          className="px-1.5 py-1 text-content-primary truncate max-w-[140px]"
-          title={measurement.annotation || ''}
-        >
-          {/* Label = the text on the sheet, as in FSFTM. */}
-          {onFieldChange ? (
-            <EditableCell
-              value={measurement.annotation || ''}
-              onCommit={(v) => onFieldChange(measurement.id, 'label', v)}
-              placeholder="Add label…"
-              testId={`ledger-label-${measurement.id}`}
-              className="truncate"
-            />
-          ) : (
-            measurement.annotation || '—'
-          )}
-        </td>
-        )}
-        {isColVisible('material') && (
-        <td
-          className="px-1.5 py-1 text-content-primary truncate max-w-[140px]"
-          title={measurement.customFields?.Material || ''}
-        >
-          {onFieldChange ? (
-            <EditableCell
-              value={measurement.customFields?.Material || ''}
-              onCommit={(v) => onFieldChange(measurement.id, 'material', v)}
-              placeholder="Add material…"
-              testId={`ledger-material-${measurement.id}`}
-              className="truncate"
-            />
-          ) : (
-            measurement.customFields?.Material || '—'
-          )}
-        </td>
-        )}
-        {isColVisible('length') && (
-        <td
-          className={clsx(
-            'px-1.5 py-1 text-right font-mono',
-            measurement.isDeduction && 'text-semantic-error',
-          )}
-        >
-          {/* Voids display as a negative so the column reconciles with the
-              net subtotal below (gross - openings). Value is shown in the
-              user's measurement system (stored metric, D-TKC-016), unless the
-              area popup's length unit overrides it. Counts are whole pieces,
-              never "17,00" (K-14). */}
-          {sheet
-            ? sheet.primary.num
-            : measurement.type === 'count'
-            ? formatCountQuantity(disp.value)
-            : lengthUnit
-              ? (() => {
-                  // signed is in canonical metres for linear/area types.
-                  const [v] = convertLengthTo(signed, lengthUnit);
-                  return formatQuantity(v);
-                })()
-              : formatQuantity(disp.value)}
-        </td>
-        )}
-        {isColVisible('qty') && (
-        <td className="px-1.5 py-1 text-right font-mono text-content-primary">
-          {onFieldChange ? (
-            <EditableCell
-              value={String(measurement.multiplier ?? 1)}
-              onCommit={(v) => {
-                const n = parseInt(v, 10);
-                if (Number.isFinite(n) && n >= 1) onFieldChange(measurement.id, 'qty', String(n));
-              }}
-              placeholder="1"
-              testId={`ledger-qty-${measurement.id}`}
-            />
-          ) : (
-            String(measurement.multiplier ?? 1)
-          )}
-        </td>
-        )}
-        {isColVisible('area') && (
-        <td className="px-1.5 py-1 text-right font-mono text-content-secondary">
-          {sheet
-            ? sheet.area
-              ? `${sheet.area.num}${sheet.area.unit === 'ft-in' ? '' : ` ${sheet.area.unit}`}`
-              : '—'
-            : measurement.type === 'area' || measurement.type === 'rectangle'
-            ? (() => {
-                const trueArea = (measurement.value || 0) * quantityFactor(measurement);
-                const [v, u] = convertAreaTo(trueArea, measurement.unit || 'm2', areaUnit);
-                return `${formatQuantity(v)} ${u}`;
-              })()
-            : '—'}
-        </td>
-        )}
-        {isColVisible('slope') && (
-        <td className="px-1.5 py-1 text-content-secondary">
-          {measurement.slopeFactor != null && measurement.slopeFactor > 1
-            ? slopeDisplayText(measurement.slopeFactor, measurement.slopeText)
-            : '—'}
-        </td>
-        )}
-        {isColVisible('unit') && (
-        <td className="px-1.5 py-1 text-content-secondary">
-          {/* A linear row's Length is shown in the chosen length unit (mm by
-              default), so the Unit column must name that unit, not the
-              stored metre (OE-DELIVERY 2026-11-02-fsftm-markups-list). */}
-          {sheet
-            ? sheet.primary.unit
-            : localizedUnitCode(
-                lengthUnit && LINEAR_KINDS.has(measurement.type) ? lengthUnit : disp.unit,
-                i18n.language,
-              )}
-        </td>
-        )}
-        {isColVisible('page') && (
-        <td className="px-1.5 py-1 text-left text-content-tertiary whitespace-nowrap">
-          {shortPageLabel(pageLabels?.[measurement.page - 1], `p.${measurement.page}`)}
-        </td>
-        )}
-        {isColVisible('author') && (
-        <td className="px-1.5 py-1 text-content-secondary truncate max-w-[100px]">
-          {measurement.author || '—'}
-        </td>
-        )}
-        {isColVisible('date') && (
-        <td className="px-1.5 py-1 text-content-tertiary whitespace-nowrap">
-          {measurement.createdAt
-            ? new Date(measurement.createdAt).toLocaleDateString()
-            : '—'}
-        </td>
-        )}
-        {isColVisible('group') && (
-        <td className="px-1.5 py-1">
-          {onFieldChange ? (
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="h-2 w-2 rounded-full shrink-0"
-                style={{ backgroundColor: color }}
-              />
-              <EditableCell
-                value={rowGroup}
-                onCommit={(v) => {
-                  const name = v.trim();
-                  if (name && name !== rowGroup) onFieldChange(measurement.id, 'group', name);
-                }}
-                placeholder="Group…"
-                testId={`ledger-group-${measurement.id}`}
-              />
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1">
-              <span
-                className="h-2 w-2 rounded-full shrink-0"
-                style={{ backgroundColor: color }}
-              />
-              {displayGroupName(rowGroup)}
-            </span>
-          )}
-        </td>
-        )}
-        {isColVisible('comments') && (
-        <td className="px-1.5 py-1 max-w-[160px] text-content-primary" title={measurement.customFields?.Comments ? undefined : 'Filled in with the value; click to type your own comment'}>
-          {onCustomFieldChange ? (
-            <EditableCell
-              value={measurement.customFields?.Comments || commentAuto?.(measurement) || ''}
-              onCommit={(v) => {
-                const auto = commentAuto?.(measurement) ?? '';
-                const typed = v.trim() === auto ? '' : v;
-                if (typed !== (measurement.customFields?.Comments ?? '')) onCustomFieldChange(measurement.id, 'Comments', typed);
-              }}
-              placeholder="Comment…"
-              testId={`ledger-comments-${measurement.id}`}
-            />
-          ) : (
-            <span className={measurement.customFields?.Comments ? undefined : 'text-content-tertiary'}>{measurement.customFields?.Comments || commentAuto?.(measurement) || ''}</span>
-          )}
-        </td>
-        )}
-        {customColumns.map((col) => (
-          <td key={`custom-${col}`} className="px-1.5 py-1 text-content-primary max-w-[120px]">
-            {onCustomFieldChange ? (
-              <EditableCell
-                value={measurement.customFields?.[col] ?? ''}
-                onCommit={(v) => onCustomFieldChange(measurement.id, col, v)}
-                placeholder="—"
-                testId={`ledger-custom-${measurement.id}-${col}`}
-                className="truncate"
-              />
-            ) : (
-              <span className="truncate block">{measurement.customFields?.[col] ?? '—'}</span>
-            )}
-          </td>
-        ))}
+        {orderedKeys.map((k) => cells[k] ?? null)}
         {hasRowActions && (
           <td className="px-1 py-1 text-end">
             {isLinkable(measurement) && (
@@ -1680,25 +1966,33 @@ function GroupRows({
           data-unit={disp.unit}
         >
           {onToggleSelect && <td />}
-          <td />
-          <td className="px-1.5 py-1 text-content-tertiary">
-            {t('takeoff_viewer.subtotal', { defaultValue: 'subtotal' })}
-          </td>
-          <td className="px-1.5 py-1 text-content-secondary">
-            {displayGroupName(group)} · {subtotal.count}
-          </td>
-          <td />
-          <td className="px-1.5 py-1 text-right font-semibold text-content-primary">
-            {isCount ? formatCountQuantity(disp.value) : formatQuantity(disp.value)}
-          </td>
-          <td className="px-1.5 py-1 text-content-secondary">
-            {localizedUnitCode(disp.unit, i18n.language)}
-          </td>
-          <td />
-          <td />
-          {customColumns.map((col) => (
-            <td key={`custom-subtotal-${col}`} />
-          ))}
+          {orderedKeys.map((k, i) => {
+            const valueText = isCount ? formatCountQuantity(disp.value) : formatQuantity(disp.value);
+            const unitText = localizedUnitCode(disp.unit, i18n.language);
+            const subText = t('takeoff_viewer.subtotal', { defaultValue: 'subtotal' });
+            const groupText = `${displayGroupName(group)} · ${subtotal.count}`;
+            const anchored = orderedKeys.some((x) => x === 'type' || x === 'subject' || x === 'length' || x === 'unit');
+            return (
+              <td
+                key={k}
+                className={clsx(
+                  'px-1.5 py-1',
+                  k === 'type' && 'text-content-tertiary',
+                  k === 'subject' && 'text-content-secondary',
+                  k === 'length' && 'text-right font-semibold text-content-primary',
+                  k === 'unit' && 'text-content-secondary',
+                  !anchored && i === 0 && 'whitespace-nowrap text-content-secondary',
+                )}
+              >
+                {k === 'type' ? subText
+                  : k === 'subject' ? (orderedKeys.includes('type') || orderedKeys.includes('length') ? groupText : `${subText} · ${groupText} · ${valueText} ${unitText}`)
+                  : k === 'length' ? valueText
+                  : k === 'unit' ? unitText
+                  : !anchored && i === 0 ? `${subText} · ${groupText} · ${valueText} ${unitText}`
+                  : ''}
+              </td>
+            );
+          })}
           {hasRowActions && <td />}
         </tr>
         );

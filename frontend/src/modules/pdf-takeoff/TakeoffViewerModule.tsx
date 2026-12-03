@@ -69,7 +69,7 @@ import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDi
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import { polylineMiddle } from './data/label-anchor';
 import BulkPropertiesPanel, { type BulkItem } from './components/BulkPropertiesPanel';
-import { mirrorPatch, mirrorBounds, NOT_MIRRORABLE, type MirrorAxis } from './data/mirror';
+import { mirrorPatch, mirrorAcross, mirrorBounds, NOT_MIRRORABLE, type MirrorAxis } from './data/mirror';
 import ThumbMarkups, { type ThumbItem } from './components/ThumbMarkups';
 import * as pdfPages from './data/pdf-pages';
 import { parseLengthInches, formatFtIn } from './data/length-input';
@@ -694,6 +694,7 @@ const THUMB_SIZE_MAX = 320;
 const STACK_CLOSED_TYPES = new Set(['area', 'volume', 'rectangle', 'rectarea', 'polygon', 'cloud', 'cloudPlus', 'ellipse']);
 import { ScaleAutoDetect } from '../../features/takeoff/components/ScaleAutoDetect';
 import { MeasurementLedger, COLUMNS as LEDGER_COLUMNS, shortPageLabel } from '../../features/takeoff/components/MeasurementLedger';
+import { EXTRA_COLUMNS, PICKER_ORDER, OTHER_KEYS, defaultHiddenColumns, isColumnType } from '../../features/takeoff/lib/ledger-columns';
 import { ManageColumnsDialog } from './ManageColumnsDialog';
 import { CreateRfiFromMeasurementDialog } from '../../features/takeoff/components/CreateRfiFromMeasurementDialog';
 import { ReferencedInPanel } from '../../features/file-references/ReferencedInPanel';
@@ -794,7 +795,7 @@ function nearestOnRing(ring: Point[], q: Point): Point {
 
 /** A hidden markup shown where it is (pointing at "N Markups Hidden"): an
  *  orange halo and a dashed outline in its own colour, with its name. */
-function drawHiddenGhost(ctx: CanvasRenderingContext2D, m: Measurement, k: number, dpr: number, color: string): void {
+function drawHiddenGhost(ctx: CanvasRenderingContext2D, m: Measurement, k: number, dpr: number, color: string, tag = true): void {
   const pts = m.points;
   if (!pts || pts.length === 0) return;
   const P = (p: Point) => ({ x: p.x * k, y: p.y * k });
@@ -871,7 +872,7 @@ function drawHiddenGhost(ctx: CanvasRenderingContext2D, m: Measurement, k: numbe
   ctx.lineWidth = 2 * dpr;
   ctx.setLineDash([6 * dpr, 4 * dpr]);
   ctx.stroke();
-  const name = (m.annotation ?? '').trim();
+  const name = tag ? (m.annotation ?? '').trim() : '';
   if (name) {
     const a = P(pts[0]!);
     ctx.setLineDash([]);
@@ -5296,7 +5297,12 @@ export default function TakeoffViewerModule({
   const [hiddenPeek, setHiddenPeek] = useState(false);
   /** Top-toolbar Mirror menu: open, and whether it makes a copy (default) or flips in place. */
   const [mirrorMenu, setMirrorMenu] = useState(false);
-  const [mirrorCopyTool, setMirrorCopyTool] = useState(true);
+  /** Mirror with a line you pick: two clicks draw the mirror line; ``copy`` keeps the originals. */
+  const [mirrorTool, setMirrorTool] = useState<{ copy: boolean; ids: string[]; p1: Point | null } | null>(null);
+  const mirrorToolRef = useRef(mirrorTool);
+  mirrorToolRef.current = mirrorTool;
+  const [mirrorCursor, setMirrorCursor] = useState<Point | null>(null);
+  const applyMirrorLineRef = useRef<(mt: { copy: boolean; ids: string[] }, a: Point, b: Point) => void>(() => {});
   /** Markups hidden one by one (right-click > Hide) or by type. */
   const hiddenMarkupCount = useMemo(
     () => measurements.reduce((n, m) => n + (hiddenMeasurements.has(m.id) || hiddenTypes.has(m.type) ? 1 : 0), 0),
@@ -5923,9 +5929,10 @@ export default function TakeoffViewerModule({
       } else {
         setLeftTab(key);
         setShowThumbnails(true);
+        if (key === 'bulk') setLeftStripWidth((w) => (w < 330 ? Math.min(340, leftStripMax()) : w));
       }
     },
-    [panelSide, leftTab, showThumbnails, showSidebar, sidebarTab],
+    [panelSide, leftTab, showThumbnails, showSidebar, sidebarTab, setLeftStripWidth],
   );
   /** Open a panel (never toggles it shut) - for menus and commands
    *  (OE-DELIVERY 2026-11-03-fsftm-wrapup). */
@@ -6774,17 +6781,35 @@ export default function TakeoffViewerModule({
    *  across reloads. */
   const [hiddenLedgerColumns, setHiddenLedgerColumns] = useState<ReadonlySet<string>>(() => {
     try {
-      const raw = JSON.parse(localStorage.getItem('takeoff.hiddenLedgerColumns') || '[]');
+      const saved = localStorage.getItem('takeoff.hiddenLedgerColumns.v2');
+      if (saved === null) return defaultHiddenColumns();
+      const raw = JSON.parse(saved);
       return new Set(Array.isArray(raw) ? raw.filter((c): c is string => typeof c === 'string') : []);
     } catch {
-      return new Set();
+      return defaultHiddenColumns();
     }
   });
   useEffect(() => {
     try {
-      localStorage.setItem('takeoff.hiddenLedgerColumns', JSON.stringify([...hiddenLedgerColumns]));
+      localStorage.setItem('takeoff.hiddenLedgerColumns.v2', JSON.stringify([...hiddenLedgerColumns]));
     } catch { /* private window */ }
   }, [hiddenLedgerColumns]);
+  /** The Markups list's column order (set by dragging the headings), kept across reloads. */
+  const [ledgerColumnOrder, setLedgerColumnOrder] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem('takeoff.ledgerColumnOrder.v1') || '[]');
+      return Array.isArray(raw) ? raw.filter((c): c is string => typeof c === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem('takeoff.ledgerColumnOrder.v1', JSON.stringify(ledgerColumnOrder));
+    } catch { /* private window */ }
+  }, [ledgerColumnOrder]);
+  /** What each of the user's own columns holds (text / number / date / check box). */
+  const [customColumnTypes, setCustomColumnTypes] = useState<Record<string, string>>({});
   /** Every key the drawing's columns are kept under. While a drawing loads
    *  its id arrives in steps (file name, then document id), so the columns
    *  are saved under each and read back from all of them: a reload or a
@@ -6833,6 +6858,28 @@ export default function TakeoffViewerModule({
       } catch { /* ignore */ }
     }
   }, [customColumns, columnKeys]);
+  // The columns' kinds are kept the same way (per drawing, read back from every key).
+  const typeKeys = useMemo(() => columnKeys.map((k) => k.replace('takeoff.customColumns.', 'takeoff.customColumnTypes.')), [columnKeys]);
+  const typesLoadedRef = useRef('');
+  useEffect(() => {
+    const found: Record<string, string> = {};
+    for (const key of typeKeys) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(key) || '{}');
+        if (parsed && typeof parsed === 'object') for (const [n, t] of Object.entries(parsed)) if (isColumnType(t) && !(n in found)) found[n] = t;
+      } catch { /* bad entry */ }
+    }
+    typesLoadedRef.current = typeKeys.join('|');
+    setCustomColumnTypes((prev) => ({ ...found, ...prev }));
+  }, [typeKeys]);
+  useEffect(() => {
+    if (typesLoadedRef.current !== typeKeys.join('|')) return;
+    for (const key of typeKeys) {
+      try {
+        localStorage.setItem(key, JSON.stringify(customColumnTypes));
+      } catch { /* ignore */ }
+    }
+  }, [customColumnTypes, typeKeys]);
   // A column that has values on the markups always shows (a drawing opened
   // again from its downloaded PDF, on another PC, or after the browser's
   // storage was cleared).
@@ -6851,11 +6898,16 @@ export default function TakeoffViewerModule({
     });
   }, [measurements]);
 
-  const handleAddCustomColumn = useCallback((name: string) => {
+  const handleAddCustomColumn = useCallback((name: string, type?: string) => {
     setCustomColumns((prev) => (prev.includes(name) ? prev : [...prev, name]));
+    if (isColumnType(type)) setCustomColumnTypes((prev) => ({ ...prev, [name]: type }));
   }, []);
   const handleDeleteCustomColumn = useCallback((name: string) => {
     setCustomColumns((prev) => prev.filter((c) => c !== name));
+    setCustomColumnTypes((prev) => {
+      const { [name]: _gone, ...rest } = prev;
+      return rest;
+    });
     setMeasurements((prev) =>
       prev.map((m) => {
         if (!m.customFields?.[name]) return m;
@@ -10195,6 +10247,43 @@ export default function TakeoffViewerModule({
       ctx.restore();
     }
 
+    // Mirror line pick: the line, and the mirror image as it would land.
+    if (mirrorTool) {
+      const a = mirrorTool.p1;
+      const cur0 = mirrorCursor;
+      if (a && cur0) {
+        const cur = modsRef.current.shift ? orthoSnap(a, cur0) : axisSnap(a, cur0) ?? cur0;
+        const len = Math.hypot(cur.x - a.x, cur.y - a.y);
+        if (len > 1e-6) {
+          ctx.save();
+          ctx.setLineDash([8 * dpr, 5 * dpr]);
+          ctx.strokeStyle = '#2563EB';
+          ctx.lineWidth = 1.5 * dpr;
+          const ux = (cur.x - a.x) / len;
+          const uy = (cur.y - a.y) / len;
+          const L = 6000;
+          ctx.beginPath();
+          ctx.moveTo((a.x - ux * L) * dpr * zoom, (a.y - uy * L) * dpr * zoom);
+          ctx.lineTo((a.x + ux * L) * dpr * zoom, (a.y + uy * L) * dpr * zoom);
+          ctx.stroke();
+          ctx.restore();
+          for (const id of mirrorTool.ids) {
+            const gm = measurements.find((x) => x.id === id);
+            if (gm) drawHiddenGhost(ctx, { ...gm, ...mirrorAcross(gm, a, cur) } as Measurement, dpr * zoom, dpr, '#2563EB', false);
+          }
+        }
+      }
+      if (a || cur0) {
+        const dot = a ?? cur0!;
+        ctx.save();
+        ctx.fillStyle = '#2563EB';
+        ctx.beginPath();
+        ctx.arc(dot.x * dpr * zoom, dot.y * dpr * zoom, 4 * dpr, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
     // A caption being dragged into line with others: the dashed guide.
     if (labelGuides) {
       ctx.save();
@@ -11065,7 +11154,7 @@ export default function TakeoffViewerModule({
       ctx.stroke();
       ctx.restore();
     }
-  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked, hiddenPeek, labelGuides]);
+  }, [addArrowFor, arrowCursor, measurements, orderedMeasurements, activePoints, currentPage, zoom, settingScale, scalePoints, activeTool, hiddenGroups, hiddenMeasurements, scale, pageScales, annotationColor, rectStartPoint, isDraggingRect, selectedMeasurementId, selectedLedgerIds, marqueeRect, boxDragRect, zoomAreaRect, dragPreview, liveCursor, panning, searchMatches, activeMatchIdx, measurementSystem, snapPoint, snapIsContent, snapKind, showLabels, showDimensions, labelTextSize, labelMaterialSize, labelDimSize, labelTextColor, labelNameColor, labelMaterialColor, labelDimColor, labelBgColor, labelShowName, labelShowMaterial, labelShowDimension, renderNonce, groupColorMap, multiplyGhosts, offsetGhost, legendTextColor, legendBgColor, legendBorderStyle, legendStyle, legendPadTop, legendPadBottom, legendPadLeft, legendPadRight, showTextInput, editingTextId, viewportDraft, hiddenTypes, labelStyle, autoHighlightAll, autoShowColumns, labelFontCss, labelFontStyle, displayUnitPref, autoRoleFilter, markupTextPrompt, cloudLeader, labelHoverId, labelDragId, labelRotLive, addPointsFor, toolSL, activeGroup, toolStyles, trackGuides, showStacked, hiddenPeek, labelGuides, mirrorTool, mirrorCursor]);
 
   /* ── Canvas click handler ────────────────────────────────────────── */
 
@@ -11583,6 +11672,22 @@ export default function TakeoffViewerModule({
   const handleCanvasClick = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
       if (textSelArmedRef.current) return; // the Text Select tool owns the clicks
+      // Mirror: two clicks draw the mirror line, the markups mirror across it.
+      if (mirrorToolRef.current) {
+        const mt = mirrorToolRef.current;
+        const mp0 = pointerToPdfRef.current?.(e) ?? lastPointerPdfRef.current;
+        if (!mp0) return;
+        const mp = mt.p1 ? (modsRef.current.shift ? orthoSnap(mt.p1, mp0) : axisSnap(mt.p1, mp0) ?? mp0) : mp0;
+        if (!mt.p1) {
+          setMirrorTool({ ...mt, p1: mp });
+          return;
+        }
+        if (Math.hypot(mp.x - mt.p1.x, mp.y - mt.p1.y) * (zoomRef.current || 1) < 4) return;
+        applyMirrorLineRef.current(mt, mt.p1, mp);
+        setMirrorTool(null);
+        setMirrorCursor(null);
+        return;
+      }
       // Add Arrow: this click adds an arrow to the callout.
       if (addArrowRef.current) {
         const ap = pointerToPdfRef.current?.(e) ?? lastPointerPdfRef.current;
@@ -12836,6 +12941,13 @@ export default function TakeoffViewerModule({
         zoomToRef.current((zoomRef.current || 1) / ZOOM_TOOL_STEP, { x: e.clientX, y: e.clientY });
         return;
       }
+      // Right-click cancels the Mirror line pick.
+      if (mirrorToolRef.current) {
+        e.preventDefault();
+        setMirrorTool(null);
+        setMirrorCursor(null);
+        return;
+      }
       // Right-click ends Add Arrow.
       if (addArrowRef.current) {
         e.preventDefault();
@@ -13287,14 +13399,34 @@ export default function TakeoffViewerModule({
         } else {
           // The committed geometry is the last dragged points (state only
           // holds the pre-drag copy mid-drag), recomputed server-side on PATCH.
-          commitGeometryEdit(drag.measurementId, drag.original, drag.lastPoints);
-          // Markups dragged along: commit each at its moved position.
           if (drag.companions && drag.companions.length > 0) {
+            // Several markups moved together: every one lands by the same step, as ONE undo.
             const dx = drag.lastPoints[0]!.x - drag.origPoints[0]!.x;
             const dy = drag.lastPoints[0]!.y - drag.origPoints[0]!.y;
-            for (const c of drag.companions) {
-              commitGeometryEdit(c.id, c.original, translatePoints(c.original.points, dx, dy));
-            }
+            const items = [
+              { m: drag.original, pts: drag.lastPoints },
+              ...drag.companions.map((c) => ({ m: c.original, pts: translatePoints(c.original.points, dx, dy) })),
+            ];
+            const afters = items.map(({ m, pts }) => {
+              const patch = recomputeMeasurement(m, pts, editScaleFor(m, pts));
+              const holes = carryHoles(m, pts);
+              return {
+                ...m,
+                ...(holes ? { holes } : {}),
+                points: pts,
+                value: patch.value,
+                label: patch.label,
+                unit: patch.unit ?? m.unit,
+                ...(patch.area !== undefined ? { area: patch.area } : {}),
+                ...(patch.width !== undefined ? { width: patch.width } : {}),
+                ...(patch.height !== undefined ? { height: patch.height } : {}),
+              } as Measurement;
+            });
+            pushUndo({ kind: 'bulk_edit', before: items.map(({ m }) => ({ ...m, points: [...m.points] })), after: afters });
+            const byId = new Map(afters.map((a) => [a.id, a] as const));
+            setMeasurements((prev) => prev.map((x) => byId.get(x.id) ?? x));
+          } else {
+            commitGeometryEdit(drag.measurementId, drag.original, drag.lastPoints);
           }
         }
       } else if (!commit) {
@@ -13675,6 +13807,11 @@ export default function TakeoffViewerModule({
    *  design. */
   const handleCanvasMouseDown = useCallback(
     (e: React.MouseEvent<HTMLCanvasElement>) => {
+      // Mirror line pick: the press must not select or move anything (the click picks).
+      if (e.button === 0 && mirrorToolRef.current) {
+        e.preventDefault();
+        return;
+      }
       // Add Arrow: the press must not select or move anything (the click adds).
       if (e.button === 0 && addArrowRef.current) {
         e.preventDefault();
@@ -14233,7 +14370,8 @@ export default function TakeoffViewerModule({
           setMeasurements((prev) =>
             prev.map((x) => {
               const o = byId.get(x.id);
-              return o ? { ...x, points: translatePoints(o.points, dx, dy) } : x;
+              // Cut-out holes travel with their area (they used to jump only at the end).
+              return o ? { ...x, points: translatePoints(o.points, dx, dy), ...(o.holes ? { holes: o.holes.map((h) => translatePoints(h, dx, dy)) } : {}) } : x;
             }),
           );
         }
@@ -14264,6 +14402,7 @@ export default function TakeoffViewerModule({
       modsRef.current = { ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey };
       lastPointerPdfRef.current = pointerToPdfRef.current?.(e) ?? null;
       if (addArrowRef.current) setArrowCursor(lastPointerPdfRef.current);
+      if (mirrorToolRef.current) setMirrorCursor(lastPointerPdfRef.current);
       if (multiplyTrackRef.current && lastPointerPdfRef.current) trackMultiplyRef.current(lastPointerPdfRef.current);
       if (textSelArmedRef.current && textSelStartRef.current && (e.buttons & 1)) {
         const tp = pointerToPdf(e);
@@ -18457,31 +18596,34 @@ export default function TakeoffViewerModule({
     }
   }, [measurements, selectionTargets, commitGeometryEdit]);
 
-  /** Mirror the selected markups (and their groups) left-right or top-bottom:
-   *  flipped in place about the selection's middle, or - with ``makeCopy`` - a
-   *  mirrored copy beside the original, the mirror line at its far edge. */
-  const mirrorSelection = useCallback((axis: MirrorAxis, makeCopy: boolean) => {
+  /** The markups a Mirror works on: the selection and its groups. */
+  const mirrorTargets = useCallback((): Measurement[] | null => {
     const anchorId = selectedMeasurementId ?? [...selectedLedgerIds][0];
     const clicked = anchorId ? measurements.find((m) => m.id === anchorId) : undefined;
-    if (!anchorId || !clicked) return;
+    if (!anchorId || !clicked) {
+      addToast({ type: 'info', title: 'Select markups first', message: 'Click a markup (or select several), then use Mirror.' });
+      return null;
+    }
     const targets = selectionTargets(anchorId).filter(
       (m) => m.page === clicked.page && !NOT_MIRRORABLE.has(m.type) && !m.locked && !m.flattened && m.points.length > 0,
     );
-    const b = mirrorBounds(targets);
-    if (targets.length === 0 || !b) {
+    if (targets.length === 0 || !mirrorBounds(targets)) {
       addToast({ type: 'info', title: 'Nothing to mirror', message: 'Locked and layout-based markups cannot be mirrored.' });
-      return;
+      return null;
     }
+    return targets;
+  }, [measurements, selectedMeasurementId, selectedLedgerIds, selectionTargets, addToast]);
+
+  /** Mirror ``targets`` with ``patchOf``: in place (one undo step) or as copies (one undo step). */
+  const commitMirror = useCallback((targets: Measurement[], patchOf: (m: Measurement) => Partial<Measurement>, makeCopy: boolean) => {
     if (!makeCopy) {
-      const c = axis === 'h' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2;
       const before = targets.map((m) => ({ ...m, points: [...m.points] }));
-      const after = targets.map((m) => ({ ...m, ...mirrorPatch(m, axis, c) }));
+      const after = targets.map((m) => ({ ...m, ...patchOf(m) }));
       pushUndo({ kind: 'bulk_edit', before, after });
       const byId = new Map(after.map((m) => [m.id, m] as const));
       setMeasurements((prev) => prev.map((m) => byId.get(m.id) ?? m));
       return;
     }
-    const c = axis === 'h' ? b.maxX : b.maxY;
     const stamp = Date.now();
     const idMap = new Map<string, string>();
     targets.forEach((m, i) => idMap.set(m.id, `m_${stamp}_${i}_${Math.random().toString(36).slice(2, 6)}`));
@@ -18494,7 +18636,7 @@ export default function TakeoffViewerModule({
       }
       return {
         ...m,
-        ...mirrorPatch(m, axis, c),
+        ...patchOf(m),
         id: idMap.get(m.id)!,
         serverId: undefined,
         suggested: undefined,
@@ -18513,7 +18655,43 @@ export default function TakeoffViewerModule({
     setMeasurements((prev) => [...prev, ...clones]);
     setSelectedLedgerIds(new Set(clones.map((x) => x.id)));
     setSelectedMeasurementId(clones.length === 1 ? clones[0]!.id : null);
-  }, [measurements, selectedMeasurementId, selectedLedgerIds, selectionTargets, pushUndo, addToast]);
+  }, [pushUndo]);
+
+  /** Mirror the selection left-right or top-bottom: flipped in place about its
+   *  middle, or - with ``makeCopy`` - a mirrored copy beside the original, the
+   *  mirror line at its far edge. */
+  const mirrorSelection = useCallback((axis: MirrorAxis, makeCopy: boolean) => {
+    const targets = mirrorTargets();
+    const b = targets ? mirrorBounds(targets) : null;
+    if (!targets || !b) return;
+    const c = makeCopy ? (axis === 'h' ? b.maxX : b.maxY) : axis === 'h' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2;
+    commitMirror(targets, (m) => mirrorPatch(m, axis, c), makeCopy);
+  }, [mirrorTargets, commitMirror]);
+
+  /** Mirror across a line you pick (two clicks), where it is needed. */
+  const startMirrorTool = useCallback((makeCopy: boolean) => {
+    const targets = mirrorTargets();
+    if (!targets) return;
+    setMirrorCursor(null);
+    setMirrorTool({ copy: makeCopy, ids: targets.map((m) => m.id), p1: null });
+    addToast({ type: 'info', title: makeCopy ? 'Mirror Copy' : 'Mirror', message: 'Click two points to draw the mirror line (it snaps level / plumb; hold Shift to force it). Esc cancels.' });
+  }, [mirrorTargets, addToast]);
+  applyMirrorLineRef.current = (mt, a, b) => {
+    const targets = mt.ids.map((id) => measurementsRef.current.find((m) => m.id === id)).filter((m): m is Measurement => !!m && !m.locked && !m.flattened);
+    if (targets.length === 0) return;
+    commitMirror(targets, (m) => mirrorAcross(m, a, b), mt.copy);
+  };
+  /** Esc leaves the Mirror line pick. */
+  useEffect(() => {
+    if (!mirrorTool) return;
+    const esc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setMirrorTool(null);
+      setMirrorCursor(null);
+    };
+    window.addEventListener('keydown', esc, true);
+    return () => window.removeEventListener('keydown', esc, true);
+  }, [mirrorTool]);
 
   /** Group the targets under one shared id (a co-selection unit).
    *  A property change like the Step 3 flags — persists via
@@ -22081,18 +22259,61 @@ export default function TakeoffViewerModule({
   /** The selection as the Properties panel (left rail) shows it. */
   const bulkItems = useMemo<BulkItem[]>(
     () =>
-      propsSelected.map((m) => ({
-        id: m.id,
-        kind: TYPE_LABELS[m.type] ?? m.type,
-        subject: m.customFields?.Subject?.trim() ?? '',
-        label: m.auto ? (m.annotation?.trim() || m.auto.des || '') : (m.annotation ?? ''),
-        material: m.customFields?.Material?.trim() ?? '',
-        layer: m.group ?? '',
-        colour: resolveMeasurementColor(m, groupColorMap),
-        custom: m.customFields ?? {},
-        locked: !!(m.locked || m.flattened),
-      })),
-    [propsSelected, groupColorMap],
+      propsSelected.map((m) => {
+        const col = resolveMeasurementColor(m, groupColorMap);
+        const b = mirrorBounds([m]);
+        return {
+          id: m.id,
+          kind: TYPE_LABELS[m.type] ?? m.type,
+          subject: m.customFields?.Subject?.trim() ?? '',
+          label: m.auto ? (m.annotation?.trim() || m.auto.des || '') : (m.annotation ?? ''),
+          material: m.customFields?.Material?.trim() ?? '',
+          layer: m.group ?? '',
+          colour: col,
+          custom: m.customFields ?? {},
+          locked: !!(m.locked || m.flattened),
+          author: m.author ?? '',
+          modified: m.createdAt ?? '',
+          fillColour: (m.fillAlpha ?? 0) > 0 ? (m.fillColor ?? col) : null,
+          fillAlpha: m.fillAlpha ?? 0,
+          strokeAlpha: m.strokeAlpha ?? 1,
+          strokeWidth: m.strokeWidth ?? 2,
+          lineStyle: m.lineStyle ?? 'solid',
+          lineStart: m.lineStart ?? '',
+          lineEnd: m.lineEnd ?? '',
+          showCaption: !(m.captions && m.captions.length === 0),
+          font: m.labelFont ?? labelFont,
+          fontSize: m.labelTextSize ?? labelTextSize,
+          fontColour: m.labelNameColor ?? col,
+          bold: m.labelBold ?? labelBold,
+          italic: m.labelItalic ?? labelItalic,
+          underline: m.labelUnderline ?? false,
+          box: b ? { x0: b.minX, y0: b.minY, x1: b.maxX, y1: b.maxY } : null,
+          preview: [m.annotation, m.label].filter(Boolean).join('  -  '),
+        };
+      }),
+    [propsSelected, groupColorMap, labelFont, labelTextSize, labelBold, labelItalic],
+  );
+  /** The selection's box moved so its top-left sits at (x, y) PDF units (Properties > Layout). */
+  const moveSelectionTo = useCallback(
+    (x: number | undefined, y: number | undefined) => {
+      const targets = propsSelected.filter((m) => !m.locked && !m.flattened && m.points.length > 0);
+      const b = mirrorBounds(targets);
+      if (!b) return;
+      const dx = x === undefined ? 0 : x - b.minX;
+      const dy = y === undefined ? 0 : y - b.minY;
+      if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return;
+      const before = targets.map((m) => ({ ...m, points: [...m.points] }));
+      const after = targets.map((m) => ({
+        ...m,
+        points: translatePoints(m.points, dx, dy),
+        ...(m.holes ? { holes: m.holes.map((h) => translatePoints(h, dx, dy)) } : {}),
+      }));
+      pushUndo({ kind: 'bulk_edit', before, after });
+      const byId = new Map(after.map((m) => [m.id, m] as const));
+      setMeasurements((prev) => prev.map((m) => byId.get(m.id) ?? m));
+    },
+    [propsSelected, pushUndo],
   );
   const setPropsWallHeight = useCallback(
     (h: number | undefined) => {
@@ -24485,7 +24706,10 @@ export default function TakeoffViewerModule({
                   onMaterial={(v) => setPropsCustom('Material', v)}
                   onCustom={setPropsCustom}
                   onLayer={(g) => setMeasurements((prev) => prev.map((m) => (propsSelectedIds.has(m.id) && !m.locked && !m.flattened ? { ...m, group: g } : m)))}
-                  onColour={(c) => applyPropsPatch({ color: c })}
+                  onPatch={applyPropsPatch}
+                  onLock={(locked) => setMeasurements((prev) => prev.map((m) => (propsSelectedIds.has(m.id) ? { ...m, locked: locked || undefined } : m)))}
+                  onMoveTo={moveSelectionTo}
+                  onAddToChest={() => addSelectionToChest(chestSets.find((x) => !x.recent)?.id ?? 'my-tools')}
                   onSelectIds={(ids) => {
                     setSelectedLedgerIds(new Set(ids));
                     setSelectedMeasurementId(ids.length === 1 ? ids[0]! : null);
@@ -25092,27 +25316,46 @@ export default function TakeoffViewerModule({
                   {mirrorMenu && (
                     <>
                       <div className="fixed inset-0 z-40" onClick={() => setMirrorMenu(false)} />
-                      <div className="absolute left-0 top-full z-50 mt-1 w-56 rounded-md border border-border bg-surface-elevated p-2 shadow-xl" data-testid="mirror-menu">
-                        <button
-                          type="button"
-                          onClick={() => { mirrorSelection('h', mirrorCopyTool); setMirrorMenu(false); }}
-                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary"
-                          data-testid="mirror-menu-h"
-                        >
-                          <FlipHorizontal2 size={14} /><span className="flex-1">Mirror Left-Right</span>
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => { mirrorSelection('v', mirrorCopyTool); setMirrorMenu(false); }}
-                          className="flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary"
-                          data-testid="mirror-menu-v"
-                        >
-                          <FlipVertical2 size={14} /><span className="flex-1">Mirror Top-Bottom</span>
-                        </button>
-                        <label className="mt-1 flex cursor-pointer items-center gap-2 border-t border-border px-2 pt-2 text-[11px] text-content-secondary" title="On: the mirror image is a new copy beside the original. Off: the selection itself is flipped.">
-                          <input type="checkbox" checked={mirrorCopyTool} onChange={(e) => setMirrorCopyTool(e.target.checked)} className="h-3 w-3" data-testid="mirror-menu-copy" />
-                          <span>Make a mirrored copy (keep the original)</span>
-                        </label>
+                      <div className="absolute left-0 top-full z-50 mt-1 w-64 rounded-md border border-border bg-surface-elevated p-2 shadow-xl" data-testid="mirror-menu">
+                        {([
+                          ['Mirror', 'flips the markups themselves', false],
+                          ['Mirror Copy', 'keeps the originals, adds the mirror image', true],
+                        ] as const).map(([title, hint, copy]) => (
+                          <div key={title} className="mb-2 last:mb-0">
+                            <p className="px-1 text-[11px] font-bold text-content-primary">
+                              {title} <span className="font-normal text-content-tertiary">· {hint}</span>
+                            </p>
+                            <div className="mt-1 grid grid-cols-3 gap-1">
+                              <button
+                                type="button"
+                                onClick={() => { mirrorSelection('h', copy); setMirrorMenu(false); }}
+                                className="flex h-7 items-center justify-center gap-1 rounded border border-border bg-surface-primary px-1 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
+                                title="Left-right: about the middle of the selection (a copy goes to its right)"
+                                data-testid={copy ? 'mirror-copy-h' : 'mirror-h'}
+                              >
+                                <FlipHorizontal2 size={12} />L-R
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { mirrorSelection('v', copy); setMirrorMenu(false); }}
+                                className="flex h-7 items-center justify-center gap-1 rounded border border-border bg-surface-primary px-1 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
+                                title="Top-bottom: about the middle of the selection (a copy goes below it)"
+                                data-testid={copy ? 'mirror-copy-v' : 'mirror-v'}
+                              >
+                                <FlipVertical2 size={12} />T-B
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { startMirrorTool(copy); setMirrorMenu(false); }}
+                                className="flex h-7 items-center justify-center rounded border border-oe-blue/50 bg-oe-blue/5 px-1 text-[11px] font-semibold text-oe-blue hover:bg-oe-blue/10"
+                                title="Click two points on the sheet: the mirror line, wherever you need it"
+                                data-testid={copy ? 'mirror-copy-line' : 'mirror-line'}
+                              >
+                                Pick line…
+                              </button>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </>
                   )}
@@ -27458,6 +27701,11 @@ export default function TakeoffViewerModule({
                     onCustomFieldChange={handleCustomFieldChange}
                     onFieldChange={handleLedgerFieldChange}
                     hiddenColumns={hiddenLedgerColumns}
+                    onHiddenColumnsChange={setHiddenLedgerColumns}
+                    columnOrder={ledgerColumnOrder}
+                    onColumnOrderChange={setLedgerColumnOrder}
+                    customColumnTypes={customColumnTypes}
+                    onOpenManageColumns={() => setManageColumnsOpen(true)}
                     pageLabels={displayPageLabels}
                     areaUnit={areaAreaUnit}
                     lengthUnit={displayUnitPref === 'auto' ? areaLengthUnit : displayUnitPref === 'ftin' ? 'ft' : displayUnitPref}
@@ -31050,10 +31298,10 @@ export default function TakeoffViewerModule({
       {/* Manage Columns dialog (Markups List). */}
       {manageColumnsOpen && (
         <ManageColumnsDialog
-          builtInColumns={LEDGER_COLUMNS.map((c) => ({
-            key: c.key,
-            label: c.fallback,
-            visible: !hiddenLedgerColumns.has(c.key),
+          builtInColumns={[...PICKER_ORDER, ...OTHER_KEYS].map((key) => ({
+            key,
+            label: key === 'group' ? 'Layer' : (LEDGER_COLUMNS.find((c) => c.key === key)?.fallback ?? EXTRA_COLUMNS.find((c) => c.key === key)?.fallback ?? key),
+            visible: !hiddenLedgerColumns.has(key),
           }))}
           customColumns={customColumns}
           onBuiltInChange={(cols) =>

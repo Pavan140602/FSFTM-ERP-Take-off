@@ -84,3 +84,47 @@ export function mirrorPatch(m: MirrorInput, axis: MirrorAxis, c: number): { poin
   }
   return out;
 }
+
+/** Reflect ``p`` across the line through ``a`` and ``b``. */
+export function reflectPoint(p: Point, a: Point, b: Point): Point {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const l2 = dx * dx + dy * dy;
+  if (l2 < 1e-12) return p;
+  const t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2;
+  const fx = a.x + dx * t;
+  const fy = a.y + dy * t;
+  return { x: 2 * fx - p.x, y: 2 * fy - p.y };
+}
+
+/** What changes when ``m`` is mirrored across the line through ``a`` and ``b``
+ *  (any angle). A level or plumb line gives exactly the left-right / top-bottom
+ *  result; boxes keep their size and reading direction (a callout's turn
+ *  follows the reflection). */
+export function mirrorAcross(m: MirrorInput, a: Point, b: Point): { points: Point[]; holes?: Point[][]; calloutRot?: number; calloutKnees?: MirrorInput['calloutKnees'] } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9) return { points: m.points };
+  if (Math.abs(dx) < 1e-9) return mirrorPatch(m, 'h', a.x);
+  if (Math.abs(dy) < 1e-9) return mirrorPatch(m, 'v', a.y);
+  const R = (p: Point) => reflectPoint(p, a, b);
+  const w = m.width ?? 0;
+  const h = m.height ?? 0;
+  const points = m.points.map(R);
+  const reBox = (p: Point): Point => {
+    const c = R({ x: p.x + w / 2, y: p.y + h / 2 });
+    return { x: c.x - w / 2, y: c.y - h / 2 };
+  };
+  if (m.type === 'callout' && m.points[1] && w > 0) points[1] = reBox(m.points[1]);
+  else if (BOX_AT_0.has(m.type) && m.points[0] && w > 0) points[0] = reBox(m.points[0]);
+  const out: { points: Point[]; holes?: Point[][]; calloutRot?: number; calloutKnees?: MirrorInput['calloutKnees'] } = { points };
+  if (m.holes) out.holes = m.holes.map((hole) => hole.map(R));
+  if (m.type === 'callout') {
+    const alpha = Math.atan2(dy, dx);
+    // Directions reflect as 2 * alpha - angle; a box looks the same turned by half a turn.
+    const rot = 2 * alpha - (m.calloutRot ?? 0);
+    out.calloutRot = Math.abs(Math.sin(rot)) < 1e-9 && Math.cos(rot) > 0 ? undefined : rot;
+    // Which side a knee sits on is not a simple swap at an angle: they re-fit.
+  }
+  return out;
+}
