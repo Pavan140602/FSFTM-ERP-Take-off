@@ -108,6 +108,8 @@ export interface MeasurementLedgerProps {
   /** Every markup of the drawing (all sheets). When given, CSV / Open in
    *  Excel can export all of them, not only the rows listed. */
   exportAllMeasurements?: Measurement[];
+  /** The sheet open in the viewer, for the CSV's "this page" choice. */
+  currentPage?: number;
   /** Add a user-defined column. */
   onAddCustomColumn?: (name: string, type?: string) => void;
   /** Delete a user-defined column (and its cell values). */
@@ -422,6 +424,7 @@ export function MeasurementLedger({
   onHiddenColumnsChange,
   onOpenManageColumns,
   exportAllMeasurements,
+  currentPage,
   onAddCustomColumn,
   onDeleteCustomColumn,
   onCustomFieldChange,
@@ -541,6 +544,9 @@ export function MeasurementLedger({
   const [csvCols, setCsvCols] = useState<Set<string> | null>(null);
   /** CSV export rows: every markup of the drawing, or just the rows listed. */
   const [csvAllRows, setCsvAllRows] = useState(true);
+  /** Which sheets the CSV covers: all of them, the one open, or a typed list like 1,3-5. */
+  const [csvScope, setCsvScope] = useState<'all' | 'page' | 'pages'>('all');
+  const [csvPages, setCsvPages] = useState('');
   /** Group the list by a column ('none' = one flat list). Remembered. */
   const [groupBy, setGroupByState] = useState<string>(() => {
     try {
@@ -620,13 +626,9 @@ export function MeasurementLedger({
     return { length: formatQuantity(disp.value), unit: disp.unit, area: '' };
   };
 
-  /** The Comments cell: the user's comment, else the measured value. */
-  const commentAuto = (m: Measurement): string => {
-    if (ANNOTATION_KINDS.has(m.type)) return '';
-    const q = quantityCells(m);
-    return `${q.length} ${q.unit}`.trim();
-  };
-  const commentText = (m: Measurement): string => m.customFields?.Comments || commentAuto(m);
+  /** The Comments cell: only what the user wrote. */
+  const commentAuto = (): string => '';
+  const commentText = (m: Measurement): string => m.customFields?.Comments ?? '';
 
   /** The text of one cell, as listed (used by the text filter and the CSV). */
   const cellText = (m: Measurement, key: string, ordinal?: number): string => {
@@ -699,12 +701,16 @@ orderedKeys.length + (hasActionColumn ? 1 : 0) + (multiSelect ? 1 : 0);
   const allFilteredSelected =
 multiSelect && rows.length > 0 && rows.every((r) => selectedIds?.has(r.measurement.id));
 
+  // Sorted by a text column with no grouping chosen: the list is cut into
+  // runs of the same value, each closed by a heavy line and its totals.
+  const DIVIDE_BY = ['type', 'subject', 'label', 'material', 'group', 'page', 'author', 'date', 'comments', 'unit'];
+  const effGroupBy = groupBy !== 'none' ? groupBy : (DIVIDE_BY.includes(String(sortCol)) || String(sortCol).startsWith('custom:') ? String(sortCol) : 'none');
   // Build a grouped structure so we can slot subtotal rows between groups.
   const groupKeyOf = (m: Measurement): string => {
-    if (groupBy === 'none') return '';
-    if (groupBy === 'group') return m.group || 'General';
-    if (groupBy === 'type') return m.type;
-    return cellText(m, groupBy).trim() || '(blank)';
+    if (effGroupBy === 'none') return '';
+    if (effGroupBy === 'group') return m.group || 'General';
+    if (effGroupBy === 'type') return m.type;
+    return cellText(m, effGroupBy).trim() || '(blank)';
   };
   const rowsByGroup = useMemo(() => {
 const map = new Map<string, typeof rows>();
@@ -716,7 +722,7 @@ for (const row of rows) {
 return Array.from(map.entries());
     // groupKeyOf reads groupBy and the cell formatters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rows, groupBy, pageLabels, formatQuantityCell, measurementSystem]);
+  }, [rows, effGroupBy, pageLabels, formatQuantityCell, measurementSystem]);
 
   /** Ctrl+A in the list: select every listed row. */
   const onListKeyDown = (e: React.KeyboardEvent) => {
@@ -736,7 +742,7 @@ for (const [g, gr] of rowsByGroup) {
 }
 return map;
   }, [rowsByGroup]);
-  const groupByLabel = groupBy === 'none' ? '' : groupBy === 'group' ? 'Group' : (listColumns.find((c) => c.key === groupBy)?.label ?? COLUMNS.find((c) => c.key === groupBy)?.fallback ?? groupBy);
+  const groupByLabel = effGroupBy === 'none' ? '' : effGroupBy === 'group' ? 'Group' : (listColumns.find((c) => c.key === effGroupBy)?.label ?? COLUMNS.find((c) => c.key === effGroupBy)?.fallback ?? effGroupBy);
 
   /* ── Scroll the selected row into view + brief flash ──────────────────
    * Triggered when ``selectedMeasurementId`` changes from outside (e.g.
@@ -780,7 +786,22 @@ if (sortCol === col) {
       return /[",\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
     };
     const lines = [cols.map((c) => esc(c.label)).join(',')];
-    const outRows = csvAllRows && exportAllMeasurements ? withOrdinals(sortMeasurements(exportAllMeasurements, sortCol, sortDir)) : rows;
+    let outRows = csvAllRows && exportAllMeasurements ? withOrdinals(sortMeasurements(exportAllMeasurements, sortCol, sortDir)) : rows;
+    if (csvAllRows && exportAllMeasurements && csvScope !== 'all') {
+      const want = new Set<number>();
+      if (csvScope === 'page') {
+        if (currentPage) want.add(currentPage);
+      } else {
+        for (const part of csvPages.split(/[,;\s]+/).filter(Boolean)) {
+          const mm = /^(\d+)(?:-(\d+))?$/.exec(part);
+          if (!mm) continue;
+          const a = Number(mm[1]);
+          const b = mm[2] ? Number(mm[2]) : a;
+          for (let p = Math.min(a, b); p <= Math.max(a, b) && p - Math.min(a, b) < 2000; p++) want.add(p);
+        }
+      }
+      outRows = withOrdinals(sortMeasurements(exportAllMeasurements.filter((m) => want.has(m.page)), sortCol, sortDir));
+    }
     outRows.forEach(({ ordinal, measurement }) => {
       lines.push(cols.map((c) => esc(cellText(measurement, c.key, ordinal))).join(','));
     });
@@ -916,11 +937,11 @@ if (sortCol === col) {
         <select
           value={textFilterCol}
           onChange={(e) => setTextFilterCol(e.target.value)}
-          className="h-full max-w-[96px] border-l border-border bg-transparent px-1 text-[11px] text-content-secondary focus:outline-none"
-          title="Column to filter on"
+          className="h-full max-w-[110px] border-l border-border bg-transparent px-1 text-[11px] text-content-secondary focus:outline-none"
+          title="Search in: all columns, or just one"
           data-testid="ledger-text-filter-column"
         >
-          <option value="all">All columns</option>
+          <option value="all">Search all columns</option>
           {listColumns.filter((c) => c.key !== 'ordinal').map((c) => (
             <option key={c.key} value={c.key}>{c.label}</option>
           ))}
@@ -1102,8 +1123,33 @@ if (sortCol === col) {
           <div className="mb-2 mt-1 space-y-0.5 text-[11px] text-content-primary" role="radiogroup" aria-label="Rows to export">
             <label className="flex cursor-pointer items-center gap-2">
               <input type="radio" name="ledger-csv-rows" checked={csvAllRows} onChange={() => setCsvAllRows(true)} className="accent-oe-blue" data-testid="ledger-csv-rows-all" />
-              All markups in the drawing ({exportAllMeasurements.length})
+              {csvScope === 'all' ? 'All sheets' : csvScope === 'page' ? 'This sheet' : 'Chosen sheets'} ({exportAllMeasurements.length} markups in the drawing)
             </label>
+            {csvAllRows && (
+              <div className="ml-6 space-y-0.5 pb-0.5">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="ledger-csv-scope" checked={csvScope === 'all'} onChange={() => setCsvScope('all')} className="accent-oe-blue" data-testid="ledger-csv-scope-all" />
+                  All sheets
+                </label>
+                {currentPage ? (
+                  <label className="flex cursor-pointer items-center gap-2">
+                    <input type="radio" name="ledger-csv-scope" checked={csvScope === 'page'} onChange={() => setCsvScope('page')} className="accent-oe-blue" data-testid="ledger-csv-scope-page" />
+                    This sheet (page {currentPage})
+                  </label>
+                ) : null}
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input type="radio" name="ledger-csv-scope" checked={csvScope === 'pages'} onChange={() => setCsvScope('pages')} className="accent-oe-blue" data-testid="ledger-csv-scope-pages" />
+                  Chosen sheets
+                  <input
+                    value={csvPages}
+                    onChange={(e) => { setCsvPages(e.target.value); setCsvScope('pages'); }}
+                    placeholder="e.g. 1, 3-5"
+                    className="h-5 w-24 rounded border border-border bg-surface-primary px-1 text-[11px] focus:border-oe-blue focus:outline-none"
+                    data-testid="ledger-csv-pages-input"
+                  />
+                </label>
+              </div>
+            )}
             <label className="flex cursor-pointer items-center gap-2">
               <input type="radio" name="ledger-csv-rows" checked={!csvAllRows} onChange={() => setCsvAllRows(false)} className="accent-oe-blue" data-testid="ledger-csv-rows-listed" />
               Only the rows listed ({rows.length})
@@ -1173,7 +1219,7 @@ if (sortCol === col) {
       })}
     </p>
   ) : (
-    <div ref={scrollContainerRef} className="max-h-[500px] overflow-auto" onKeyDown={onListKeyDown}>
+    <div ref={scrollContainerRef} className={bare ? 'overflow-auto' : 'max-h-[500px] overflow-auto'} onKeyDown={onListKeyDown}>
       <table
         className="w-full text-[11px] tabular-nums"
         data-testid="ledger-table"
@@ -1222,8 +1268,8 @@ if (sortCol === col) {
             const color = groupColorMap[group] ?? '#3B82F6';
             const sub = subtotalByGroup.get(group);
             const folded = collapsedGroups.has(group);
-            const showHead = groupBy !== 'none' && groupBy !== 'group';
-            const shownName = groupBy === 'group' ? displayGroupName(group) : group;
+            const showHead = effGroupBy !== 'none' && effGroupBy !== 'group';
+            const shownName = effGroupBy === 'group' ? displayGroupName(group) : group;
             return (
               <Fragment key={group || 'all'}>
               {showHead && (
@@ -1250,12 +1296,12 @@ if (sortCol === col) {
                 </tr>
               )}
               <GroupRows
-                group={groupBy === 'none' ? 'All' : group}
+                group={effGroupBy === 'none' ? 'All' : group}
                 groupRows={folded ? [] : groupRows}
                 color={color}
                 colorOf={(g) => groupColorMap[g] ?? '#3B82F6'}
                 commentAuto={commentAuto}
-                subtotal={showTotals && groupBy !== 'none' ? sub : undefined}
+                subtotal={showTotals && effGroupBy !== 'none' ? sub : undefined}
                 selectedId={selectedMeasurementId ?? null}
                 selectedIds={selectedIds}
                 onToggleSelect={checkboxes ? onToggleSelect : undefined}
@@ -1864,13 +1910,14 @@ function GroupRows({
   })}
   {subtotal && Object.keys(subtotal.totals).length > 0 && (
     <>
-      {Object.entries(subtotal.totals).map(([unit, total]) => {
+      {Object.entries(subtotal.totals).map(([unit, total], ui, all) => {
         const disp = convertQuantity(total, unit, measurementSystem);
+        const qtySum = groupRows.reduce((n, r) => n + (r.measurement.multiplier ?? 1), 0);
         const isCount = subtotal.countOnly[unit] === true;
         return (
         <tr
           key={`${group}-subtotal-${unit}`}
-          className="bg-surface-secondary/40 border-b border-border-light italic"
+          className={clsx('bg-surface-secondary/40 italic', ui === all.length - 1 ? 'border-b-2 border-content-tertiary/60' : 'border-b border-border-light')}
           data-testid="ledger-subtotal"
           data-group={group}
           data-unit={disp.unit}
@@ -1890,6 +1937,7 @@ function GroupRows({
                   k === 'type' && 'text-content-tertiary',
                   k === 'subject' && 'text-content-secondary',
                   k === 'length' && 'text-right font-semibold text-content-primary',
+                  k === 'qty' && 'text-right font-semibold text-content-primary',
                   k === 'unit' && 'text-content-secondary',
                   !anchored && i === 0 && 'whitespace-nowrap text-content-secondary',
                 )}
@@ -1897,6 +1945,7 @@ function GroupRows({
                 {k === 'type' ? subText
                   : k === 'subject' ? (orderedKeys.includes('type') || orderedKeys.includes('length') ? groupText : `${subText} · ${groupText} · ${valueText} ${unitText}`)
                   : k === 'length' ? valueText
+                  : k === 'qty' ? (ui === 0 ? String(qtySum) : '')
                   : k === 'unit' ? unitText
                   : !anchored && i === 0 ? `${subText} · ${groupText} · ${valueText} ${unitText}`
                   : ''}

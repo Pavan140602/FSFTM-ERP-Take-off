@@ -2128,7 +2128,7 @@ const RIGHT_PANEL_KEY = 'takeoff.rightPanelWidth';
 // (OE-DELIVERY 2026-11-04-takeoff-workarea).
 const LEDGER_DEFAULT = 170;
 const LEDGER_MIN = 120;
-const ledgerMax = (): number => Math.max(LEDGER_MIN + 40, (typeof window !== 'undefined' ? window.innerHeight : 1000) - 400);
+const ledgerMax = (): number => Math.max(LEDGER_MIN + 40, (typeof window !== 'undefined' ? window.innerHeight : 1000) - 110);
 const LEDGER_COLLAPSE_THRESHOLD = 40;
 const LEDGER_HEIGHT_KEY = 'takeoff.ledgerHeight';
 const LEDGER_SHOW_KEY = 'takeoff.showLedger';
@@ -27628,6 +27628,7 @@ export default function TakeoffViewerModule({
                     onCreateRfi={openRfiForMeasurement}
                     customColumns={customColumns}
                     exportAllMeasurements={allLedgerMeasurements as BaseMeasurement[]}
+                    currentPage={currentPage}
                     onAddCustomColumn={handleAddCustomColumn}
                     onDeleteCustomColumn={handleDeleteCustomColumn}
                     onCustomFieldChange={handleCustomFieldChange}
