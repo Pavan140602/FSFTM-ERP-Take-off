@@ -13,7 +13,7 @@ import CountShapePicker from './CountShapePicker';
 import { COUNT_MARK_R, COUNT_SIZE_MIN, COUNT_SIZE_MAX, type CountShape } from '../data/count-shapes';
 import { tidyName, blockExtraSpace } from '../data/text-box';
 import clsx from 'clsx';
-import { Bold, Briefcase, ChevronDown, Circle, Italic, Scissors, Underline } from 'lucide-react';
+import { Bold, Briefcase, ChevronDown, Circle, Italic, Scissors, Underline, FlipHorizontal2, FlipVertical2 } from 'lucide-react';
 import {
   AREA_DISP_UNITS,
   CAPTION_LABELS,
@@ -113,6 +113,8 @@ interface Props {
   totals?: string;
   /** Extra controls for the Units group (area / volume: units, depth, slope). */
   extra?: React.ReactNode;
+  /** Mirror the selection left-right (``h``) or top-bottom (``v``): in place, or a mirrored copy. */
+  onMirror?: (axis: 'h' | 'v', makeCopy: boolean) => void;
   /** Fallbacks shown when the markup has no override. */
   defaults: { color: string; font: string; size: number; textColor: string; bold: boolean; italic: boolean };
 }
@@ -268,9 +270,10 @@ function CaptionPicker({
   );
 }
 
-export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubject, label, onLabel, onWallHeight, onPatch, totals, defaults, onAddToChest, onLayoutFraming, onCutout, popover, extra }: Props) {
+export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubject, label, onLabel, onWallHeight, onPatch, totals, defaults, onAddToChest, onLayoutFraming, onCutout, popover, extra, onMirror }: Props) {
   const [popOpen, setPopOpen] = useState(false);
   const [chestOpen, setChestOpen] = useState(false);
+  const [mirrorCopy, setMirrorCopy] = useState(true);
   const off = mode === 'none';
   const areal = AREAL.has(type) && type !== 'count';
   /** A highlighter has only its colour and opacity. */
@@ -666,6 +669,32 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         >
           Lay out framing
         </button>
+      )}
+      {onMirror && mode === 'selection' && (
+        <Group title="Mirror">
+          <button
+            type="button"
+            onClick={() => onMirror('h', mirrorCopy)}
+            className="flex h-6 items-center gap-1 rounded border border-border bg-surface-primary px-1.5 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
+            title={mirrorCopy ? 'Mirror a copy to the right of the selection (left-right)' : 'Flip the selection left-right in place'}
+            data-testid="props-mirror-h"
+          >
+            <FlipHorizontal2 size={12} />Left-Right
+          </button>
+          <button
+            type="button"
+            onClick={() => onMirror('v', mirrorCopy)}
+            className="flex h-6 items-center gap-1 rounded border border-border bg-surface-primary px-1.5 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
+            title={mirrorCopy ? 'Mirror a copy below the selection (top-bottom)' : 'Flip the selection top-bottom in place'}
+            data-testid="props-mirror-v"
+          >
+            <FlipVertical2 size={12} />Top-Bottom
+          </button>
+          <label className="flex shrink-0 cursor-pointer items-center gap-1" title="On: the mirror image is a new copy beside the original. Off: the selection itself is flipped.">
+            <input type="checkbox" checked={mirrorCopy} onChange={(e) => setMirrorCopy(e.target.checked)} className="h-3 w-3 accent-[#1f6fd1]" data-testid="props-mirror-copy" />
+            <span className={lab}>Copy</span>
+          </label>
+        </Group>
       )}
       {onAddToChest && mode === 'selection' && (
         <button

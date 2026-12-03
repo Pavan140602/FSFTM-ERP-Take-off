@@ -68,6 +68,7 @@ import { wordsFromItems, wordsInRect, wordsBetween, markerBand, wordChunks, grou
 import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDialog, type ExtractOptions } from './components/PageToolsDialogs';
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import { polylineMiddle } from './data/label-anchor';
+import { mirrorPatch, mirrorBounds, NOT_MIRRORABLE, type MirrorAxis } from './data/mirror';
 import ThumbMarkups, { type ThumbItem } from './components/ThumbMarkups';
 import * as pdfPages from './data/pdf-pages';
 import { parseLengthInches, formatFtIn } from './data/length-input';
@@ -1920,6 +1921,8 @@ type UndoOperation =
   | { kind: 'delete_measurement'; measurement: Measurement }
   // Several markups deleted by one action: one undo brings them all back.
   | { kind: 'bulk_delete'; measurements: Measurement[] }
+  // Several markups edited by one action (Mirror): one undo restores them all.
+  | { kind: 'bulk_edit'; before: Measurement[]; after: Measurement[] }
   | { kind: 'change_annotation'; measurementId: string; previousAnnotation: string }
   // Bulk add (Multiply / Offset): a set of measurements created by one user
   // action, so a single undo removes them all together.
@@ -18422,6 +18425,64 @@ export default function TakeoffViewerModule({
     }
   }, [measurements, selectionTargets, commitGeometryEdit]);
 
+  /** Mirror the selected markups (and their groups) left-right or top-bottom:
+   *  flipped in place about the selection's middle, or - with ``makeCopy`` - a
+   *  mirrored copy beside the original, the mirror line at its far edge. */
+  const mirrorSelection = useCallback((axis: MirrorAxis, makeCopy: boolean) => {
+    const anchorId = selectedMeasurementId ?? [...selectedLedgerIds][0];
+    const clicked = anchorId ? measurements.find((m) => m.id === anchorId) : undefined;
+    if (!anchorId || !clicked) return;
+    const targets = selectionTargets(anchorId).filter(
+      (m) => m.page === clicked.page && !NOT_MIRRORABLE.has(m.type) && !m.locked && !m.flattened && m.points.length > 0,
+    );
+    const b = mirrorBounds(targets);
+    if (targets.length === 0 || !b) {
+      addToast({ type: 'info', title: 'Nothing to mirror', message: 'Locked and layout-based markups cannot be mirrored.' });
+      return;
+    }
+    if (!makeCopy) {
+      const c = axis === 'h' ? (b.minX + b.maxX) / 2 : (b.minY + b.maxY) / 2;
+      const before = targets.map((m) => ({ ...m, points: [...m.points] }));
+      const after = targets.map((m) => ({ ...m, ...mirrorPatch(m, axis, c) }));
+      pushUndo({ kind: 'bulk_edit', before, after });
+      const byId = new Map(after.map((m) => [m.id, m] as const));
+      setMeasurements((prev) => prev.map((m) => byId.get(m.id) ?? m));
+      return;
+    }
+    const c = axis === 'h' ? b.maxX : b.maxY;
+    const stamp = Date.now();
+    const idMap = new Map<string, string>();
+    targets.forEach((m, i) => idMap.set(m.id, `m_${stamp}_${i}_${Math.random().toString(36).slice(2, 6)}`));
+    const groupMap = new Map<string, string>();
+    const clones: Measurement[] = targets.map((m) => {
+      let gid: string | undefined;
+      if (m.markupGroupId) {
+        if (!groupMap.has(m.markupGroupId)) groupMap.set(m.markupGroupId, `${m.markupGroupId}_mirror${stamp}`);
+        gid = groupMap.get(m.markupGroupId);
+      }
+      return {
+        ...m,
+        ...mirrorPatch(m, axis, c),
+        id: idMap.get(m.id)!,
+        serverId: undefined,
+        suggested: undefined,
+        linkedPositionId: undefined,
+        linkedPositionOrdinal: undefined,
+        linkedBoqId: undefined,
+        linkedPositionLabel: undefined,
+        locked: undefined,
+        status: undefined,
+        flattened: undefined,
+        markupGroupId: gid,
+        cutoutOf: m.cutoutOf ? idMap.get(m.cutoutOf) : undefined,
+      };
+    });
+    pushUndo({ kind: 'bulk_add', measurements: clones });
+    setMeasurements((prev) => [...prev, ...clones]);
+    setSelectedLedgerIds(new Set(clones.map((x) => x.id)));
+    setSelectedMeasurementId(clones.length === 1 ? clones[0]!.id : null);
+  }, [measurements, selectedMeasurementId, selectedLedgerIds, selectionTargets, pushUndo, addToast]);
+
   /** Group the targets under one shared id (a co-selection unit).
    *  A property change like the Step 3 flags — persists via
    *  metadata, not undoable. */
@@ -21300,6 +21361,12 @@ export default function TakeoffViewerModule({
         setMeasurements((prev) => [...prev, op.measurement]);
         break;
 
+      case 'bulk_edit': {
+        const back = new Map(op.before.map((m) => [m.id, m] as const));
+        setMeasurements((prev) => prev.map((m) => { const b = back.get(m.id); return b ? { ...b, points: [...b.points] } : m; }));
+        break;
+      }
+
       case 'bulk_delete':
         // Every markup deleted together comes back together.
         setMeasurements((prev) => {
@@ -21455,6 +21522,12 @@ export default function TakeoffViewerModule({
           );
         }
         break;
+
+      case 'bulk_edit': {
+        const fwd = new Map(op.after.map((m) => [m.id, m] as const));
+        setMeasurements((prev) => prev.map((m) => { const a = fwd.get(m.id); return a ? { ...a, points: [...a.points] } : m; }));
+        break;
+      }
 
       case 'bulk_delete': {
         const gone = new Set(op.measurements.map((m) => m.id));
@@ -25199,6 +25272,7 @@ export default function TakeoffViewerModule({
                 }
                 defaults={propsBar.defaults}
                 onAddToChest={() => addSelectionToChest(chestSets.find((x) => !x.recent)?.id ?? 'my-tools')}
+                onMirror={mirrorSelection}
                 onLayoutFraming={() => setShowFraming(true)}
                 onCutout={(shape) => {
                   selectTool(shape === 'ellipse' ? 'ellipseCutout' : 'polygonCutout');
