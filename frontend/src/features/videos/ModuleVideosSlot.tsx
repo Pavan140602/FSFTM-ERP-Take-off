@@ -33,7 +33,8 @@ export function ModuleVideosSlot() {
   const route = videoRouteFor(pathname);
   const hidden = useVideoHintsStore((s) => (route ? s.off || s.hidden.includes(route) : true));
   const compactTakeoff = useTakeoffCompact(pathname);
-  if (!route || hidden || compactTakeoff) return null;
+  // PDF Measurements keeps that row for the workspace (user request 2026-12-04).
+  if (!route || hidden || compactTakeoff || pathname.startsWith('/takeoff')) return null;
   return (
     <Suspense fallback={null}>
       <ModuleVideosPanel key={route} route={route} />

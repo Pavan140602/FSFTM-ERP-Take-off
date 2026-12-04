@@ -1728,13 +1728,6 @@ export function TakeoffPage() {
   };
   /** Compact header: the page header, info card and tabs shrink to one slim
    *  bar so the drawing gets the room. */
-  const [compactHeader, setCompactHeader] = useState<boolean>(() => {
-    try { return localStorage.getItem('takeoff.compactHeader.v2') !== '0'; } catch { return true; }
-  });
-  useEffect(() => {
-    try { localStorage.setItem('takeoff.compactHeader.v2', compactHeader ? '1' : '0'); } catch { /* ignore */ }
-    window.dispatchEvent(new Event('takeoff-compact-change'));
-  }, [compactHeader]);
 
   useEffect(() => {
     if (viewerDoc) return; // already open
@@ -2664,8 +2657,8 @@ export function TakeoffPage() {
       {/* Header zone — full-bleed viewer keeps its own SVG chrome on the root,
           so the canonical breadcrumb > header > info > tabs block carries its
           own space-y-5 rhythm here (style guide §1 viewer exception). */}
-      <div className={clsx('shrink-0', compactHeader && activeTab === 'measurements' ? 'space-y-1' : 'space-y-5')}>
-      {!(compactHeader && activeTab === 'measurements') && (<>
+      <div className={clsx('shrink-0', activeTab === 'measurements' ? 'space-y-1' : 'space-y-5')}>
+      {!(activeTab === 'measurements') && (<>
       {/* Breadcrumb and the "How it works" guide button share one row so the
           guide action sits level with the project / page trail and the blocks
           below move up (founder layout request). The module name + icon still
@@ -2717,7 +2710,7 @@ export function TakeoffPage() {
           either tab without stealing the tablist's full width. */}
       <div className="flex items-stretch gap-2">
       <div
-        className={clsx('flex flex-1 gap-1 rounded-md border border-border-light/80 bg-surface-secondary/40', compactHeader && activeTab === 'measurements' ? 'p-0.5' : 'p-1')}
+        className={clsx('flex flex-1 gap-1 rounded-md border border-border-light/80 bg-surface-secondary/40', activeTab === 'measurements' ? 'p-0.5' : 'p-1')}
         role="tablist"
         aria-label={t('takeoff.tabs_aria', { defaultValue: 'Takeoff sections' })}
       >
@@ -2736,7 +2729,7 @@ export function TakeoffPage() {
           }}
           className={clsx(
             'flex flex-1 items-center justify-center gap-2 rounded-sm px-4 font-semibold transition-colors',
-            compactHeader && activeTab === 'measurements' ? 'py-0.5 text-xs' : 'py-2 text-sm',
+            activeTab === 'measurements' ? 'py-0.5 text-xs' : 'py-2 text-sm',
             'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40',
             activeTab === 'measurements'
               ? 'bg-surface-primary text-oe-blue shadow-sm'
@@ -2761,7 +2754,7 @@ export function TakeoffPage() {
           }}
           className={clsx(
             'flex flex-1 items-center justify-center gap-2 rounded-sm px-4 font-semibold transition-colors',
-            compactHeader && activeTab === 'measurements' ? 'py-0.5 text-xs' : 'py-2 text-sm',
+            activeTab === 'measurements' ? 'py-0.5 text-xs' : 'py-2 text-sm',
             'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40',
             activeTab === 'documents'
               ? 'bg-surface-primary text-oe-blue shadow-sm'
@@ -2777,6 +2770,7 @@ export function TakeoffPage() {
           )}
         </button>
       </div>
+      {activeTab !== 'measurements' && (
       <button
         type="button"
         onClick={() => setShowCompare(true)}
@@ -2797,17 +2791,6 @@ export function TakeoffPage() {
           {t('takeoff_compare.compare_short', { defaultValue: 'Compare' })}
         </span>
       </button>
-      {activeTab === 'measurements' && (
-        <button
-          type="button"
-          onClick={() => setCompactHeader((v) => !v)}
-          className="inline-flex items-center rounded-md border border-border-light/80 bg-surface-secondary/40 px-2 text-content-secondary hover:bg-surface-primary/60 hover:text-oe-blue"
-          title={compactHeader ? t('takeoff.expand_header', { defaultValue: 'Show the page header' }) : t('takeoff.compact_header', { defaultValue: 'Minimise the header - more room for the drawing' })}
-          aria-pressed={compactHeader}
-          data-testid="takeoff-compact-toggle"
-        >
-          <ChevronDown size={14} className={clsx('transition-transform', compactHeader ? '' : 'rotate-180')} />
-        </button>
       )}
       </div>
       </div>
@@ -3025,7 +3008,7 @@ export function TakeoffPage() {
         // viewer fills and scrolls internally, and the Documents filmstrip is a
         // shrink-0 footer pinned in view, no hardcoded viewport math (#341).
         <div
-          className={clsx('flex flex-1 min-h-0 flex-col overflow-x-hidden', compactHeader ? 'mt-1.5' : 'mt-5')}
+          className={clsx('flex flex-1 min-h-0 flex-col overflow-x-hidden', 'mt-1.5')}
           role="tabpanel"
           id="takeoff-tabpanel-measurements"
           aria-labelledby="takeoff-tab-measurements"
