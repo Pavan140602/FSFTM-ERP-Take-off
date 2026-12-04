@@ -990,6 +990,10 @@ interface UseMeasurementPersistenceOptions {
   /** Display-only filename. Used for the legacy-key migration on load and
    *  for the unsaved-changes UX; NEVER used as a storage or server key. */
   fileName: string | null;
+  /** What the dropped file's bytes look like (a hash and its page count). Two different
+   *  drawings with the same file name get different local keys, so one never loads the
+   *  other's markups or scale. Null for a server document. */
+  localFingerprint?: string | null;
   /** Stable document UUID (issue #238). Measurement identity is
    *  ``projectId`` + this id. ``null`` when no server document exists yet
    *  (a freshly dropped local file) - in that state we persist locally only
@@ -1051,6 +1055,7 @@ interface UseMeasurementPersistenceResult {
 
 export function useMeasurementPersistence({
   fileName,
+  localFingerprint,
   documentId,
   measurements,
   setMeasurements,
@@ -1079,12 +1084,12 @@ export function useMeasurementPersistence({
     projectId && documentId
       ? compositeKey(projectId, documentId)
       : fileName
-        ? `${STORAGE_PREFIX}local__${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`
+        ? `${STORAGE_PREFIX}local__${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}${localFingerprint ? `__${localFingerprint}` : ''}`
         : null;
   // Identity used to detect when a *different* document is opened (so the
   // load effect re-runs). Filename is included so two unsynced local drops
   // with different names don't share a load.
-  const identity = `${projectId ?? ''}|${documentId ?? ''}|${fileName ?? ''}`;
+  const identity = `${projectId ?? ''}|${documentId ?? ''}|${fileName ?? ''}|${localFingerprint ?? ''}`;
 
   const hasPersistedRef = useRef(false);
   const lastIdentityRef = useRef<string | null>(null);
@@ -1334,7 +1339,7 @@ export function useMeasurementPersistence({
         // session: carry those markups over; the sync then saves them to the
         // server for everyone (OE-DELIVERY 2026-11-27-fsftm-pdf).
         if (!data && projectId && documentId && fileName) {
-          const loose = readKey(`${STORAGE_PREFIX}local__${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`);
+          const loose = readKey(`${STORAGE_PREFIX}local__${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}${localFingerprint ? `__${localFingerprint}` : ''}`);
           if (loose && loose.measurements?.length) {
             data = loose;
             saveToStorage(projectId, documentId, loose);

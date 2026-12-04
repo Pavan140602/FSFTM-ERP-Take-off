@@ -70,6 +70,7 @@ import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import { polylineMiddle } from './data/label-anchor';
 import BulkPropertiesPanel, { type BulkItem } from './components/BulkPropertiesPanel';
 import { mirrorPatch, mirrorAcross, mirrorBounds, NOT_MIRRORABLE, type MirrorAxis } from './data/mirror';
+import { fingerprintBytes } from './data/file-fingerprint';
 import ThumbMarkups, { type ThumbItem } from './components/ThumbMarkups';
 import * as pdfPages from './data/pdf-pages';
 import { parseLengthInches, formatFtIn } from './data/length-input';
@@ -5767,6 +5768,9 @@ export default function TakeoffViewerModule({
   // this id. Resolved below from the explicit prop or the download URL; null
   // for a freshly dropped local file (which then persists locally only).
   const [documentId, setDocumentId] = useState<string | null>(initialDocumentId ?? null);
+  /** A look at the dropped file's bytes (hash + pages): keeps two different drawings that
+   *  share a file name from sharing markups and scale. */
+  const [localFingerprint, setLocalFingerprint] = useState<string | null>(null);
   const focusKey = instanceKey ?? documentId;
   /* ONE set of controls (OE-DELIVERY 2026-11-26-fsftm-pdf): the menu bar,
    * rails, panels, tool strip, toolbar, page bar and ledger sit where the main
@@ -7039,6 +7043,7 @@ export default function TakeoffViewerModule({
     liveSyncMs: hidden || mirror ? 0 : inStudio ? 3000 : othersHere > 0 ? 4000 : 30000,
     // A mirror never loads or saves: the drawing's first editor does.
     fileName: mirror ? null : fileName,
+    localFingerprint: documentId ? null : localFingerprint,
     // Stable document UUID drives both the localStorage key and server sync
     // (issue #238); a null id (fresh local drop) keeps everything local.
     documentId: mirror ? null : documentId,
@@ -7423,11 +7428,13 @@ export default function TakeoffViewerModule({
       const sent = await dropToProjectRef.current(file);
       if (sent === 'ok') return;
       const arrayBuffer = await file.arrayBuffer();
+      const fingerprint = `${fingerprintBytes(new Uint8Array(arrayBuffer))}`;
       const doc = await openPdf(arrayBuffer, { fastImages: true }).promise;
       await hideEmbeddedMarkupLayer(doc);
       setPdfDoc(doc);
       setTotalPages(doc.numPages);
       setCurrentPage(1);
+      setLocalFingerprint(`${fingerprint}p${doc.numPages}`);
       setFileName(file.name); // Triggers persistence hook to load saved measurements
       refreshPageLabels(doc);
       // A freshly dropped local file has no server document UUID yet (issue
@@ -7576,6 +7583,7 @@ export default function TakeoffViewerModule({
         } else {
           setCurrentPage(1);
         }
+        setLocalFingerprint(null);
         setFileName(initialPdfName || 'Document.pdf');
         setActivePoints([]);
         undoStackRef.current = [];
@@ -7979,7 +7987,7 @@ export default function TakeoffViewerModule({
    * to it (tabs, compare, reopening) shows it exactly as it was left instead of
    * jumping (OE-DELIVERY 2026-11-26-fsftm-pdf). Not re-applied after an
    * in-place page edit, which keeps the view as it is. */
-  const viewKey = documentId ? `takeoff.view.${documentId}` : fileName ? `takeoff.view.local.${fileName}` : null;
+  const viewKey = documentId ? `takeoff.view.${documentId}` : fileName ? `takeoff.view.local.${fileName}${localFingerprint ? `.${localFingerprint}` : ''}` : null;
   /** The drawing had a saved view when it opened (it returns to that view). */
   const hadSavedViewRef = useRef(false);
   const restoreViewRef = useRef<{ zoom: number; sl: number; st: number; zoomed: boolean; fx?: number; fy?: number } | null>(null);
