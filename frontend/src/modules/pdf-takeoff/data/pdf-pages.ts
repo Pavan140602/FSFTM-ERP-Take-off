@@ -262,9 +262,13 @@ function ellipseOps(cx: number, cy: number, rx: number, ry: number): string {
   ].join('\n');
 }
 
-/** Scalloped (cloud) outline through a closed ring, bumps outward-ish. */
-function cloudOps(pts: Pt[], r: number): string {
+/** Scalloped (cloud) outline through a closed ring, drawn as the sheet shows
+ *  it: a bump about every 18 units along each side, 6 high, always bulging
+ *  OUT of the shape whichever way the corners were clicked. */
+export function cloudOps(pts: Pt[]): string {
   const ring = [...pts, pts[0]!];
+  const cx = pts.reduce((s, q) => s + q.x, 0) / pts.length;
+  const cy = pts.reduce((s, q) => s + q.y, 0) / pts.length;
   const out: string[] = [];
   let first = true;
   for (let i = 0; i + 1 < ring.length; i++) {
@@ -272,19 +276,22 @@ function cloudOps(pts: Pt[], r: number): string {
     const b = ring[i + 1]!;
     const L = Math.hypot(b.x - a.x, b.y - a.y);
     if (L < 0.5) continue;
-    const nB = Math.max(1, Math.round(L / (2 * r)));
+    const nB = Math.max(2, Math.round(L / 18));
     const ux = (b.x - a.x) / L;
     const uy = (b.y - a.y) / L;
-    // Normal (PDF y-up, ring drawn in screen order -> pick the left normal).
-    const nx = -uy;
-    const ny = ux;
+    // A normal to this side, turned to point away from the middle of the shape.
+    let nx = -uy;
+    let ny = ux;
+    if (nx * ((a.x + b.x) / 2 - cx) + ny * ((a.y + b.y) / 2 - cy) < 0) { nx = -nx; ny = -ny; }
     const seg = L / nB;
     for (let k = 0; k < nB; k++) {
       const p0 = { x: a.x + ux * seg * k, y: a.y + uy * seg * k };
       const p1 = { x: a.x + ux * seg * (k + 1), y: a.y + uy * seg * (k + 1) };
-      const h = seg * 0.65;
       if (first) { out.push(`${n2(p0.x)} ${n2(p0.y)} m`); first = false; }
-      out.push(`${n2(p0.x + nx * h)} ${n2(p0.y + ny * h)} ${n2(p1.x + nx * h)} ${n2(p1.y + ny * h)} ${n2(p1.x)} ${n2(p1.y)} c`);
+      // A quadratic bump of height 6 as a cubic: controls a third and two thirds along, 4 out.
+      const c1 = { x: p0.x + (p1.x - p0.x) / 3 + nx * 4, y: p0.y + (p1.y - p0.y) / 3 + ny * 4 };
+      const c2 = { x: p0.x + ((p1.x - p0.x) * 2) / 3 + nx * 4, y: p0.y + ((p1.y - p0.y) * 2) / 3 + ny * 4 };
+      out.push(`${n2(c1.x)} ${n2(c1.y)} ${n2(c2.x)} ${n2(c2.y)} ${n2(p1.x)} ${n2(p1.y)} c`);
     }
   }
   return out.join('\n');
@@ -486,7 +493,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
       // The fill colour of its own when set (Properties: Fill).
       const F = m.isDeduction ? [0.94, 0.27, 0.27] : m.type === 'polygon' ? C : m.fillColor ? rgb(m.fillColor) : C;
       const ops = m.type === 'cloud'
-        ? `${strokeHead}${cloudOps(pts, 7)}\nS`
+        ? `${strokeHead}${cloudOps(pts)}\nS`
         : filled
           ? `q /GSF gs ${F.map(n2).join(' ')} rg ${pathOps(pts, true)} f Q\n${strokeHead}${pathOps(pts, true)}\nS`
           : `${strokeHead}${pathOps(pts, true)}\nS`;

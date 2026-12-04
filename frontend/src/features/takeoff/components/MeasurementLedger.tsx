@@ -230,6 +230,8 @@ export const COLUMNS: {
   { key: 'comments', i18nKey: 'takeoff_viewer.col_comments', fallback: 'Comments', align: 'left' },
 ];
 
+/** A number with its unit; feet-inches already carry theirs in the text (15'-0"), so no "ft-in" after it. */
+const joinQty = (num: string, unit: string): string => (!unit || unit === 'ft-in' ? num : `${num} ${unit}`);
 /** mm/dd/yy, the US way. */
 const usDate = (iso?: string): string => {
   if (!iso) return '';
@@ -642,7 +644,7 @@ export function MeasurementLedger({
       const trueArea = (m.value || 0) * quantityFactor(m);
       if (m.type === 'area' || m.type === 'rectangle') {
         const a = fmt('area', signed < 0 ? -trueArea : trueArea);
-        return { length: a.num, unit: a.unit, area: `${a.num} ${a.unit}` };
+        return { length: a.num, unit: a.unit, area: joinQty(a.num, a.unit) };
       }
       if (m.type === 'volume') {
         const v = fmt('volume', signed);
@@ -651,7 +653,7 @@ export function MeasurementLedger({
       if (isWallMeasurement(m)) {
         const l = fmt('length', m.value || 0);
         const a = fmt('area', signed);
-        return { length: l.num, unit: l.unit, area: `${a.num} ${a.unit}` };
+        return { length: l.num, unit: l.unit, area: joinQty(a.num, a.unit) };
       }
       const l = fmt('length', signed);
       return { length: l.num, unit: l.unit, area: '' };
@@ -687,7 +689,7 @@ export function MeasurementLedger({
       case 'group': return displayGroupName(m.group || 'General');
       case 'comments': return commentText(m);
       case 'wallarea': return isWallMeasurement(m) ? quantityCells(m).area : '';
-      case 'volume': return m.type === 'volume' ? `${quantityCells(m).length} ${quantityCells(m).unit}`.trim() : '';
+      case 'volume': return m.type === 'volume' ? joinQty(quantityCells(m).length, quantityCells(m).unit).trim() : '';
       default: return extraValue(m, key, ordinal);
     }
   };
@@ -1751,8 +1753,8 @@ function GroupRows({
       }
       const ex = EXTRA_COLUMNS.find((c) => c.key === k);
       const text =
-        k === 'wallarea' ? (isWall && sheet?.area ? `${sheet.area.num} ${sheet.area.unit}` : '')
-        : k === 'volume' ? (measurement.type === 'volume' && sheet ? `${sheet.primary.num} ${sheet.primary.unit}` : '')
+        k === 'wallarea' ? (isWall && sheet?.area ? joinQty(sheet.area.num, sheet.area.unit) : '')
+        : k === 'volume' ? (measurement.type === 'volume' && sheet ? joinQty(sheet.primary.num, sheet.primary.unit) : '')
         : extraValue(measurement, k, ordinal);
       if (k === 'checkmark') {
         cells[k] = (

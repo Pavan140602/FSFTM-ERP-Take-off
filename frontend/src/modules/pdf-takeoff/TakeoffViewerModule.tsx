@@ -2121,6 +2121,8 @@ const leftStripMax = (): number => Math.max(LEFT_STRIP_MIN + 40, (typeof window 
 const RIGHT_PANEL_DEFAULT = 288;
 const RIGHT_PANEL_MIN = 240;
 const rightPanelMax = (): number => Math.max(RIGHT_PANEL_MIN + 40, (typeof window !== 'undefined' ? window.innerWidth : 1600) - 320);
+/** A phone-size screen: the side panels and the bottom list start closed so the drawing gets the room. */
+const isNarrowScreen = (): boolean => typeof window !== 'undefined' && window.innerWidth < 820;
 const LEFT_STRIP_KEY = 'takeoff.leftStripWidth';
 const RIGHT_PANEL_KEY = 'takeoff.rightPanelWidth';
 /** Bottom ledger bar: vertically resizable like the side panels. Dragging
@@ -3373,9 +3375,9 @@ export default function TakeoffViewerModule({
     };
   }, [workspaceOn, pdfDoc]);
   const [leftStripWidth, setLeftStripWidth] = useSharedState<number>('ui.leftStripWidth', () =>
-    readPanelWidth(LEFT_STRIP_KEY, LEFT_STRIP_DEFAULT, LEFT_STRIP_MIN, leftStripMax()));
+    readPanelWidth(LEFT_STRIP_KEY, isNarrowScreen() ? 0 : LEFT_STRIP_DEFAULT, LEFT_STRIP_MIN, leftStripMax()));
   const [rightPanelWidth, setRightPanelWidth] = useSharedState<number>('ui.rightPanelWidth', () =>
-    readPanelWidth(RIGHT_PANEL_KEY, RIGHT_PANEL_DEFAULT, RIGHT_PANEL_MIN, rightPanelMax()));
+    readPanelWidth(RIGHT_PANEL_KEY, isNarrowScreen() ? 0 : RIGHT_PANEL_DEFAULT, RIGHT_PANEL_MIN, rightPanelMax()));
   /** Live mirrors so the pointer handlers always read fresh widths without
    *  re-subscribing (same pattern as showSidebarRef above). */
   const leftStripWidthRef = useRef(leftStripWidth);
@@ -3544,7 +3546,10 @@ export default function TakeoffViewerModule({
 
   /* ── Bottom ledger bar: vertical resize, mirroring the side panels ─── */
   const [showLedger, setShowLedger] = useSharedState<boolean>('ui.showLedger', () => {
-    try { return localStorage.getItem(LEDGER_SHOW_KEY) !== '0'; } catch { return true; }
+    try {
+      const saved = localStorage.getItem(LEDGER_SHOW_KEY);
+      return saved === null ? !isNarrowScreen() : saved !== '0';
+    } catch { return true; }
   });
   const [ledgerHeight, setLedgerHeight] = useSharedState<number>('ui.ledgerHeight', () =>
     readPanelWidth(LEDGER_HEIGHT_KEY, LEDGER_DEFAULT, LEDGER_MIN, ledgerMax()));
@@ -4687,9 +4692,10 @@ export default function TakeoffViewerModule({
   /** Ortho lock toggle (toolbar). When on - or while Shift is held - a new
    *  segment is constrained to 0 / 45 / 90 degrees from its anchor. The
    *  draw + render paths read `orthoLock || shiftHeldRef.current`. */
-  // On by default (FSFTM-style straight lines), remembered (update 15).
+  // Off until the user turns it on (Shift still gives a straight line); the
+  // button on the bar remembers the choice (update 15).
   const [orthoLock, setOrthoLock] = useState<boolean>(() => {
-    try { return localStorage.getItem('oe-ortho-lock') !== '0'; } catch { return true; }
+    try { return localStorage.getItem('oe-ortho-lock') === '1'; } catch { return false; }
   });
   useEffect(() => {
     try { localStorage.setItem('oe-ortho-lock', orthoLock ? '1' : '0'); } catch { /* ignore */ }
@@ -9076,6 +9082,21 @@ export default function TakeoffViewerModule({
           w: Math.max(24 * dpr, longest * fsHit * 0.62 + 10 * dpr),
           h: Math.max(14 * dpr, linesHit * fsHit * 1.35 + 6 * dpr),
         };
+        // Two captions on one spot (an Area and its Perimeter on the same
+        // rectangle) would print over each other: the later one steps down
+        // below the earlier one. A label the user moved or turned stays put.
+        if (!(off && (off.dx !== 0 || off.dy !== 0)) && typeof m.labelRotation !== 'number') {
+          for (let guard = 0; guard < 6; guard++) {
+            let hit: { x: number; y: number; w: number; h: number } | null = null;
+            for (const [oid, ob] of labelHitRef.current) {
+              if (oid === m.id) continue;
+              if (Math.abs(ob.x - lbox.x) < (ob.w + lbox.w) / 2 - 1 && Math.abs(ob.y - lbox.y) < (ob.h + lbox.h) / 2 - 1) { hit = ob; break; }
+            }
+            if (!hit) break;
+            lbox.y = hit.y + hit.h / 2 + lbox.h / 2 + 2 * dpr;
+            cy = lbox.y;
+          }
+        }
         labelHitRef.current.set(m.id, lbox);
       }
       // Auto Takeoff lines (beams, joists, walls ...): profile above the line,
@@ -11661,6 +11682,22 @@ export default function TakeoffViewerModule({
   const activePointsLenRef = useRef(0);
   activePointsLenRef.current = activePoints.length;
 
+  /** Keys typed after dragging out a text box but before its editor has opened
+   *  (the box opens on the click that follows the drag): kept, then put in the box. */
+  const typeAheadRef = useRef('');
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!pendingTextBoxRef.current) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Backspace') { typeAheadRef.current = typeAheadRef.current.slice(0, -1); e.preventDefault(); return; }
+      if (e.key.length !== 1) return;
+      typeAheadRef.current += e.key;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+
   /** Open the in-place text editor: on an existing text annotation to
    *  edit it (its box width is reused; legacy pins get a content-hugging
    *  box), or empty at a click point for a new one. Plain function — it
@@ -11688,7 +11725,8 @@ export default function TakeoffViewerModule({
       textDrawnRef.current = !!drawn;
       setEditingTextId(null);
       setTextInputPos(drawn ? { x: drawn.x, y: drawn.y } : point);
-      setTextInputValue('');
+      setTextInputValue(typeAheadRef.current);
+      typeAheadRef.current = '';
       setTextInputWidth(drawn ? Math.max(TEXT_BOX_MIN_W, drawn.w) : TEXT_BOX_DEFAULT_W);
       setTextInputMinH(drawn ? drawn.h : 0);
       setTextInputStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle });
@@ -14924,6 +14962,7 @@ export default function TakeoffViewerModule({
       setTextDragRect(null);
       if (d.moved && tp) {
         // The click that follows opens the editor on this drawn box.
+        typeAheadRef.current = '';
         pendingTextBoxRef.current = {
           x: Math.min(d.start.x, tp.x),
           y: Math.min(d.start.y, tp.y),
@@ -26784,6 +26823,7 @@ export default function TakeoffViewerModule({
                         textSaveAtRef.current = Date.now();
                         handleTextConfirm();
                       }}
+                      onFocus={(e) => { const n = e.currentTarget.value.length; e.currentTarget.setSelectionRange(n, n); }}
                       autoFocus
                       rows={1}
                       placeholder="Type text…"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, degrees } from 'pdf-lib';
-import { editPages, extractPages, planPageMap, makeSnapshot, saveVectorPdf, rotatePoint, type AnnotInput } from './pdf-pages';
+import { cloudOps, editPages, extractPages, planPageMap, makeSnapshot, saveVectorPdf, rotatePoint, type AnnotInput } from './pdf-pages';
 import type { Measurement } from '../../../features/takeoff/lib/takeoff-types';
 
 async function threePages(): Promise<Uint8Array> {
@@ -195,5 +195,27 @@ describe('multi-point lines in the saved PDF', () => {
     const r = await one(mk('angle', [{ x: 10, y: 10 }, { x: 100, y: 100 }, { x: 190, y: 20 }]));
     expect(r.subtype).toBe('/PolyLine');
     expect(r.vertices).toBe(6);
+  });
+});
+
+describe('cloud outline in the saved PDF', () => {
+  const square = [{ x: 100, y: 100 }, { x: 200, y: 100 }, { x: 200, y: 200 }, { x: 100, y: 200 }];
+  /** Farthest any bump control point sits from the middle, minus the half-side: > 0 means it bulges out. */
+  const bulge = (ring: { x: number; y: number }[]) => {
+    const nums = cloudOps(ring).split('\n').filter((l) => l.endsWith(' c')).flatMap((l) => l.split(' ').slice(0, 4).map(Number));
+    let worst = Infinity;
+    for (let i = 0; i < nums.length; i += 2) {
+      const d = Math.max(Math.abs(nums[i]! - 150), Math.abs(nums[i + 1]! - 150));
+      worst = Math.min(worst, d);
+    }
+    return worst;
+  };
+  it('bumps outward whichever way the corners were clicked', () => {
+    expect(bulge(square)).toBeGreaterThanOrEqual(50);
+    expect(bulge([...square].reverse())).toBeGreaterThanOrEqual(50);
+  });
+  it('puts about one bump every 18 units', () => {
+    const bumps = cloudOps(square).split('\n').filter((l) => l.endsWith(' c')).length;
+    expect(bumps).toBe(4 * Math.round(100 / 18));
   });
 });
