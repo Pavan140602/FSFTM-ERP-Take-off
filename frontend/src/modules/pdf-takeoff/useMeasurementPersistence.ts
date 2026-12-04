@@ -1345,6 +1345,32 @@ export function useMeasurementPersistence({
             saveToStorage(projectId, documentId, loose);
           }
         }
+        // Work saved on this computer BEFORE drawings were told apart by their
+        // contents lives under the file name alone. If this drawing could be that
+        // one (its sheets cover every page the old markups sit on), ask once and
+        // bring them in; the old copy is left where it is.
+        if (!data && !(projectId && documentId) && fileName && localFingerprint && localKey) {
+          const oldKey = `${STORAGE_PREFIX}local__${fileName.replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+          const askedKey = `${localKey}__legacy_asked`;
+          const old = readKey(oldKey);
+          const pagesHere = Number(/p(\d+)$/.exec(localFingerprint)?.[1] ?? 0);
+          const maxPage = old?.measurements ? Math.max(0, ...old.measurements.map((m) => m.page || 0)) : 0;
+          let asked = false;
+          try { asked = localStorage.getItem(askedKey) === '1'; } catch { /* ignore */ }
+          if (old && old.measurements?.length && !asked && pagesHere > 0 && maxPage <= pagesHere) {
+            let yes = false;
+            try {
+              yes = window.confirm(
+                `Markups saved earlier on this computer under the file name "${fileName}" were found (${old.measurements.length} markup${old.measurements.length === 1 ? '' : 's'}, saved ${new Date(old.savedAt).toLocaleDateString('en-US')}).
+
+Are they for this drawing?
+OK = bring them in.  Cancel = start with none.`,
+              );
+            } catch { /* no dialogs: leave them */ }
+            try { localStorage.setItem(askedKey, '1'); } catch { /* ignore */ }
+            if (yes) data = old;
+          }
+        }
         if (data) {
           hasPersistedRef.current = true;
           // Even with no server rows, honour a pending delete: a row deleted
