@@ -2575,15 +2575,17 @@ export function TakeoffPage() {
   return (
     <div
       className={clsx(
-        'relative flex min-h-0 w-full flex-col overflow-x-hidden animate-fade-in',
+        // Full-bleed (user request 2026-12-04): the page's own padding is
+        // taken back so the workspace gets the whole area under the header.
+        'relative -mx-4 -mt-6 -mb-4 flex min-h-0 flex-col overflow-x-hidden animate-fade-in sm:-mx-7',
         // Definite-height column so each tab panel fills the space with flex
         // instead of a hardcoded height (#341). Budget = viewport minus the
         // sticky app header (--oe-header-height) and the <main> vertical
         // padding (pt-6 + pb-4 = 2.5rem). In the desktop (Tauri) shell a 36px
         // DesktopToolbar (h-9) sits above the header, so subtract it there too.
         isTauri
-          ? 'h-[calc(100vh-2.25rem-var(--oe-header-height,52px)-2.5rem)]'
-          : 'h-[calc(100vh-var(--oe-header-height,52px)-2.5rem)]',
+          ? 'h-[calc(100vh-2.25rem-var(--oe-header-height,52px))]'
+          : 'h-[calc(100vh-var(--oe-header-height,52px))]',
       )}
     >
       {/* Barely-visible field-surveyor geometry — rectangles, irregular
@@ -3008,7 +3010,7 @@ export function TakeoffPage() {
         // viewer fills and scrolls internally, and the Documents filmstrip is a
         // shrink-0 footer pinned in view, no hardcoded viewport math (#341).
         <div
-          className={clsx('flex flex-1 min-h-0 flex-col overflow-x-hidden', 'mt-1.5')}
+          className={clsx('flex flex-1 min-h-0 flex-col overflow-x-hidden', 'mt-0')}
           role="tabpanel"
           id="takeoff-tabpanel-measurements"
           aria-labelledby="takeoff-tab-measurements"

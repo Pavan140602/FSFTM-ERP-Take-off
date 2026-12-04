@@ -87,6 +87,7 @@ export type DockMode = 'push' | 'overlay';
  */
 export const FLOATING_CHAT_HIDDEN_PREFIXES = [
   '/chat', // full-page chat - don't duplicate
+  '/takeoff', // PDF Measurements: the workspace keeps the whole screen (user request 2026-12-04)
   '/login',
   '/onboarding',
   '/license-request',

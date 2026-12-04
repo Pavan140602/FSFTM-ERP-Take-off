@@ -118,7 +118,7 @@ export function CustomBranding({ iconified }: CustomBrandingProps) {
       );
     }
     return (
-      <span className="block w-11 overflow-hidden rounded bg-white p-0.5" title={COMPANY_NAME}>
+      <span className="block w-14 overflow-hidden rounded bg-white p-0.5" title={COMPANY_NAME}>
         <img
           src={COMPANY_LOGO_URL}
           alt={COMPANY_NAME}
