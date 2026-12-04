@@ -22890,11 +22890,14 @@ export default function TakeoffViewerModule({
 
       // Ctrl/Cmd+A: select all markups on the current page. Gated on the
       // focus guard so it never hijacks text selection inside inputs.
+      // In the Markups list, Ctrl+A is the list's own (every row, every sheet,
+      // like a spreadsheet): it has already handled the key.
       if (
         (e.ctrlKey || e.metaKey) &&
         !e.shiftKey &&
         !e.altKey &&
         e.key.toLowerCase() === 'a' &&
+        !e.defaultPrevented &&
         shouldHandleShortcut(e.target)
       ) {
         e.preventDefault();
@@ -27781,7 +27784,7 @@ export default function TakeoffViewerModule({
                   onDoubleClick={resetLedgerHeight}
                   onKeyDown={onLedgerHandleKeyDown}
                 />
-                <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden px-2 pb-2">
                   <MeasurementLedger
                     measurements={filteredLedgerMeasurements as BaseMeasurement[]}
                     title={t('takeoff_viewer.markups_list_title', { defaultValue: 'Markups list' })}

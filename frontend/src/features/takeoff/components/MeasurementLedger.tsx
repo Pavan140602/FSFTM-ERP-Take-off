@@ -942,7 +942,7 @@ if (sortCol === col) {
 
   return (
 <div
-  className={bare ? '' : 'rounded-md border border-border/80 bg-surface-primary/80 backdrop-blur-sm p-3 shadow-sm'}
+  className={bare ? 'flex min-h-0 flex-1 flex-col' : 'rounded-md border border-border/80 bg-surface-primary/80 backdrop-blur-sm p-3 shadow-sm'}
   data-testid="measurement-ledger"
 >
   {/* One header row: title and count, the panel's own controls, then
@@ -1210,12 +1210,13 @@ if (sortCol === col) {
       })}
     </p>
   ) : (
-    <div ref={scrollContainerRef} className={bare ? 'overflow-auto' : 'max-h-[500px] overflow-auto'} onKeyDown={onListKeyDown}>
+    <div ref={scrollContainerRef} className={bare ? 'min-h-0 flex-1 overflow-auto' : 'max-h-[500px] overflow-auto'} onKeyDown={onListKeyDown}>
       <table
         className="w-full text-[11px] tabular-nums"
         data-testid="ledger-table"
       >
-        <thead className="sticky top-0 bg-surface-primary/95 backdrop-blur-sm z-10">
+        {/* The column headers stay put while the rows scroll under them. */}
+        <thead className="sticky top-0 z-10 bg-surface-primary shadow-[0_1px_0_0_var(--oe-border,rgba(128,128,128,0.35))]">
           <tr className="border-b border-border">
             {multiSelect && (
               <th scope="col" className="w-7 px-1 py-1 text-center" data-testid="ledger-header-select">
@@ -1797,7 +1798,8 @@ function GroupRows({
     return (
       <tr
         key={measurement.id}
-        onMouseDown={(e) => { if (e.shiftKey || onRowDragStart?.(e, measurement)) e.preventDefault(); }}
+        // Pressing a row keeps the focus in the list (so Ctrl+A, arrows and Delete act on the list).
+        onMouseDown={(e) => { if (e.shiftKey || onRowDragStart?.(e, measurement)) { e.preventDefault(); (e.currentTarget as HTMLElement).focus({ preventScroll: true }); } }}
         onClick={(e) => (onRowClickEvent ? onRowClickEvent(e, measurement) : onRowClick?.(measurement))}
         onContextMenu={onRowContextMenu ? (e) => { e.preventDefault(); onRowContextMenu(e, measurement); } : undefined}
         onKeyDown={(e) => {

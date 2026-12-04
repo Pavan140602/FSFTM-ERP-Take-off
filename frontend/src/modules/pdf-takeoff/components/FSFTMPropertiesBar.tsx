@@ -162,10 +162,12 @@ const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 7
 const sel = 'h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none disabled:opacity-40';
 const lab = 'select-none text-[11px] font-semibold text-content-secondary';
 
+/** Captions the control itself makes clear (a colour swatch, "Solid", a filled-in name): read by screen readers only. */
+const QUIET_CAPTIONS = new Set(['Colour', 'Style', 'Subject', 'Label', 'Caption', 'Label Font', 'Label Size']);
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex shrink-0 items-center gap-1">
-      <span className={lab}>{label}</span>
+    <label className="flex shrink-0 items-center gap-0.5" title={QUIET_CAPTIONS.has(label) ? label : undefined}>
+      <span className={QUIET_CAPTIONS.has(label) ? 'sr-only' : lab}>{label}</span>
       {children}
     </label>
   );
@@ -178,9 +180,42 @@ function Sep() {
 /** A titled group of related controls, so the bar reads in meaningful parts. */
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex shrink-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 rounded border border-border bg-surface-primary px-1.5 py-0.5" data-testid={`props-group-${title.toLowerCase()}`}>
-      <span className="select-none text-[10px] font-bold uppercase tracking-wide text-content-secondary">{title}</span>
+    <div className="flex shrink-0 items-center gap-x-1 border-l border-border pl-1.5" title={title} data-testid={`props-group-${title.toLowerCase()}`}>
+      {/* The group's name is a tooltip and read aloud; the divider shows where it starts. */}
+      <span className="sr-only">{title}</span>
       {children}
+    </div>
+  );
+}
+
+/** "Label" button on the bar: the caption / font / size / colour / B I U controls open under it,
+ *  so the whole bar fits on one row. Closes on an outside click. */
+function LabelPopover({ children }: { children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('mousedown', away);
+    return () => document.removeEventListener('mousedown', away);
+  }, [open]);
+  return (
+    <div ref={ref} className="relative shrink-0 border-l border-border pl-1.5" data-testid="props-group-label">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        className={clsx('flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold', open ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border bg-surface-primary text-content-primary hover:bg-surface-secondary')}
+        title="Label: caption, font, size, colour, bold / italic / underline"
+        data-testid="props-label-button"
+      >
+        Label <ChevronDown size={11} />
+      </button>
+      {open && (
+        <div className="absolute left-0 top-full z-50 mt-1 flex w-[380px] flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-border bg-surface-elevated p-2 shadow-xl" data-testid="props-label-popover">
+          {children}
+        </div>
+      )}
     </div>
   );
 }
@@ -304,7 +339,8 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
   return (
     <div
       className={clsx(
-        'flex min-h-[30px] flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-border bg-surface-secondary/60 px-2 py-0.5',
+        // One compact row (wraps only when the window is too narrow for it).
+        'flex min-h-[30px] flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-border bg-surface-secondary/60 px-1.5 py-0.5',
         off && 'opacity-70',
       )}
       role="toolbar"
@@ -383,12 +419,12 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         <Group title="Name">
       {!hl && subject !== undefined && (
         <Field label="Subject">
-          <TextField value={subject} onCommit={(v) => onSubject?.(v)} placeholder="Subject" width="w-24" testId="props-subject" />
+          <TextField value={subject} onCommit={(v) => onSubject?.(v)} placeholder="Subject" width="w-20" testId="props-subject" />
         </Field>
       )}
       {!hl && label !== undefined && (
         <Field label="Label">
-          <TextField value={label} onCommit={(v) => onLabel?.(v)} placeholder="Label" width="w-28" testId="props-label" />
+          <TextField value={label} onCommit={(v) => onLabel?.(v)} placeholder="Label" width="w-20" testId="props-label" />
         </Field>
       )}
         </Group>
@@ -570,7 +606,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         </Group>
       )}
       {(measure || textCtl) && (
-        <Group title="Label">
+        <LabelPopover>
       {measure && (
       <Field label="Caption">
         <CaptionPicker disabled={off} options={captionOptionsFor(type)} value={value.captions} labelMode={value.labelMode} onChange={(c) => onPatch({ captions: c })} />
@@ -629,7 +665,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
         })}
       </div>
       </>)}
-        </Group>
+        </LabelPopover>
       )}
       {totals && !hl && (
         <>
@@ -717,7 +753,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
             title={mirrorCopy ? 'Mirror a copy to the right of the selection (left-right)' : 'Flip the selection left-right in place'}
             data-testid="props-mirror-h"
           >
-            <FlipHorizontal2 size={12} />Left-Right
+            <FlipHorizontal2 size={13} /><span className="sr-only">Left-Right</span>
           </button>
           <button
             type="button"
@@ -726,7 +762,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
             title={mirrorCopy ? 'Mirror a copy below the selection (top-bottom)' : 'Flip the selection top-bottom in place'}
             data-testid="props-mirror-v"
           >
-            <FlipVertical2 size={12} />Top-Bottom
+            <FlipVertical2 size={13} /><span className="sr-only">Top-Bottom</span>
           </button>
           <label className="flex shrink-0 cursor-pointer items-center gap-1" title="On: the mirror image is a new copy beside the original. Off: the selection itself is flipped.">
             <input type="checkbox" checked={mirrorCopy} onChange={(e) => setMirrorCopy(e.target.checked)} className="h-3 w-3 accent-[#1f6fd1]" data-testid="props-mirror-copy" />
@@ -742,7 +778,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           title="Add the selected markups to the Tool Chest"
           data-testid="props-add-to-chest"
         >
-          <Briefcase size={11} /> Add to Tool Chest
+          <Briefcase size={12} /><span className="sr-only">Add to Tool Chest</span>
         </button>
       )}
       {off && <span className="ml-1 shrink-0 text-[11px] text-content-secondary">Select a markup or pick a tool to change its properties</span>}
