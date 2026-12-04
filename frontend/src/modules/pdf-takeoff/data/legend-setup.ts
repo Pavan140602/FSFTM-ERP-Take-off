@@ -25,6 +25,8 @@ export interface LegendSetup {
   /** Rows follow the sheet: markups drawn later with the same Subject and
    *  look as the picked ones are counted too. */
   live?: boolean;
+  /** Made from every measuring markup on its sheet, so it follows the whole sheet. */
+  allOnPage?: boolean;
   /** The markups the legend was made from. */
   ids?: string[];
   /** Markups taken out with Legend ▸ None. */
@@ -118,6 +120,7 @@ export function cleanLegendSetup(v: unknown): LegendSetup | undefined {
   if (Array.isArray(o.columns)) out.columns = o.columns.filter((c): c is string => typeof c === 'string').slice(0, 40);
   if (typeof o.border === 'string' && LEGEND_BORDERS.some((b) => b.key === o.border)) out.border = o.border as LegendBorder;
   if (typeof o.live === 'boolean') out.live = o.live;
+  if (o.allOnPage === true) out.allOnPage = true;
   if (Array.isArray(o.ids)) out.ids = o.ids.filter((c): c is string => typeof c === 'string').slice(0, 5000);
   if (Array.isArray(o.excludeIds)) out.excludeIds = o.excludeIds.filter((c): c is string => typeof c === 'string').slice(0, 5000);
   if (o.emptied === true) out.emptied = true;

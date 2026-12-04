@@ -338,7 +338,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
                   <TextField value={popover.subject} onCommit={popover.onSubject} placeholder={`e.g. ${title} Measurement`} width="w-full" testId="pop-subject" />
                 </>
               )}
-              {!hl && label !== undefined && (
+              {!hl && (label !== undefined || mode === 'tool') && (
                 <>
                   <span className="text-right text-content-secondary">Label:</span>
                   <TextField value={popover.label} onCommit={popover.onLabel} placeholder="e.g. W12x26" width="w-full" testId="pop-label" />

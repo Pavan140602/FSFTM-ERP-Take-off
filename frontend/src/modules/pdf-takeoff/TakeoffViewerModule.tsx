@@ -4610,6 +4610,17 @@ export default function TakeoffViewerModule({
    *  so the 3-line PDF label shows Subject / Material / Dimension cleanly.
    *  Also stamps author (profile full_name) + createdAt on every markup for
    *  the ledger's Author/Date columns. */
+  /** Counting with a Tool Chest tool (a material such as 600S162-54 JAMB): the clicks
+   *  belong to a count of THAT material. Pick another material and the next click
+   *  starts its own count instead of joining the first. With no material or subject
+   *  armed, any count with the same label matches, as before. */
+  const countKindMatches = (m: Measurement): boolean => {
+    const subject = (toolSubjectRef.current || '').trim();
+    const material = (toolLabelRef.current || '').trim();
+    if (!subject && !material) return true;
+    const wantSubject = subject ? (buildToolTypeDescriptor() || subject) : '';
+    return (m.customFields?.Material ?? '').trim() === material && (m.customFields?.Subject ?? '') === wantSubject;
+  };
   const toolFieldSpread = (): Partial<Measurement> => {
     const subject = toolSubjectRef.current;
     const material = toolLabelRef.current;
@@ -12401,7 +12412,7 @@ export default function TakeoffViewerModule({
         // Group by label — find existing or create new
         setMeasurements((prev) => {
           const resumed = resumeCountIdRef.current ? prev.find((m) => m.id === resumeCountIdRef.current && m.type === 'count' && m.page === currentPage) : undefined;
-          const existing = resumed ?? prev.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage);
+          const existing = resumed ?? prev.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage && countKindMatches(m));
           if (existing) {
             pushUndo({ kind: 'add_count_point', measurementId: existing.id, point, wasNew: false, previousMeasurement: { ...existing, points: [...existing.points] } });
             return prev.map((m) => {
@@ -16189,7 +16200,8 @@ export default function TakeoffViewerModule({
         // FSFTM: a markup's Subject, else its tool ("Length", "Area") - never
         // the running label ("Length 1", "Length 2").
         const subj = (m.customFields?.Subject?.trim() || legendTypeLabel(m.type)).toLowerCase();
-        const key = `${m.type}||${subj}||${resolveMeasurementColor(m, groupColorMap).toLowerCase()}||${(m.unit || '').toLowerCase()}`;
+        // A different material (600S162-54 vs 600S200-68 of the same Subject) is its own row.
+        const key = `${m.type}||${subj}||${resolveMeasurementColor(m, groupColorMap).toLowerCase()}||${(m.unit || '').toLowerCase()}||${(m.customFields?.Material || '').trim().toLowerCase()}`;
         const arr = bySubject.get(key) ?? [];
         arr.push(m);
         bySubject.set(key, arr);
@@ -16390,15 +16402,21 @@ export default function TakeoffViewerModule({
         const idSet = new Set(pickedIds);
         const excluded = new Set(legend.legendSetup?.excludeIds ?? []);
         let selected = measurements.filter((m) => idSet.has(m.id) && !excluded.has(m.id));
-        // Live legend (FSFTM): every markup on the page with the same Subject
-        // and look as a picked one counts, so new ones join it.
-        if (legend.legendSetup?.live) {
-          const lookKey = (m: Measurement) =>
-            `${m.type}||${(m.customFields?.Subject?.trim() || legendTypeLabel(m.type)).toLowerCase()}||${resolveMeasurementColor(m, groupColorMap).toLowerCase()}`;
-          const keys = new Set(selected.map(lookKey));
-          selected = measurements.filter(
-            (m) => m.page === legend.page && m.type !== 'legend' && !isAnnotationType(m.type) && !excluded.has(m.id) && (idSet.has(m.id) || keys.has(lookKey(m))),
-          );
+        // Live legend (FSFTM; on unless it was switched off): a legend made from
+        // the whole sheet follows the whole sheet - every markup drawn or revised
+        // later is listed, no new legend needed. One made from a few picked
+        // markups takes those plus any with the same Subject and look.
+        if (legend.legendSetup?.live !== false) {
+          if (legend.legendSetup?.allOnPage) {
+            selected = measurements.filter((m) => m.page === legend.page && m.type !== 'legend' && !isAnnotationType(m.type) && !excluded.has(m.id));
+          } else {
+            const lookKey = (m: Measurement) =>
+              `${m.type}||${(m.customFields?.Subject?.trim() || legendTypeLabel(m.type)).toLowerCase()}||${resolveMeasurementColor(m, groupColorMap).toLowerCase()}`;
+            const keys = new Set(selected.map(lookKey));
+            selected = measurements.filter(
+              (m) => m.page === legend.page && m.type !== 'legend' && !isAnnotationType(m.type) && !excluded.has(m.id) && (idSet.has(m.id) || keys.has(lookKey(m))),
+            );
+          }
         }
         const groups = groupLegendRows(selected);
         const uniqJoin = (vals: string[]): string => {
@@ -16962,7 +16980,9 @@ export default function TakeoffViewerModule({
     if (pageIds.length === 0) return false;
     setSelectedLedgerIds(new Set(pageIds));
     setSelectedMeasurementId(pageIds[0] ?? null);
-    pendingLegendSetupRef.current = { live: true, columns: [...LEGEND_DEFAULT_COLUMNS], title: 'Legend', showTitle: true, border: 'grid', ids: pageIds };
+    // Made from every measuring markup on the sheet: it then follows the sheet.
+    const everyOnPage = measurements.filter((x) => x.page === currentPage && x.type !== 'legend' && !isAnnotationType(x.type)).length;
+    pendingLegendSetupRef.current = { live: true, columns: [...LEGEND_DEFAULT_COLUMNS], title: 'Legend', showTitle: true, border: 'grid', ids: pageIds, ...(pageIds.length >= everyOnPage ? { allOnPage: true } : {}) };
     setLegendPlacing(true);
     setLegendPropsOpen(true);
     addToast({
@@ -22205,8 +22225,10 @@ export default function TakeoffViewerModule({
   const activeCountM = useMemo(() => {
     if (activeTool !== 'count') return undefined;
     const resumed = resumeCountIdRef.current ? measurements.find((m) => m.id === resumeCountIdRef.current && m.type === 'count' && m.page === currentPage) : undefined;
-    return resumed ?? measurements.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage);
-  }, [activeTool, measurements, countLabel, currentPage]);
+    return resumed ?? measurements.find((m) => m.type === 'count' && m.label === countLabel && m.page === currentPage && countKindMatches(m));
+    // countKindMatches reads the armed tool's subject / material (toolSL mirrors them).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTool, measurements, countLabel, currentPage, toolSL]);
   const propsBar = useMemo(() => {
     const first = propsSelected[0];
     const defaults = {
