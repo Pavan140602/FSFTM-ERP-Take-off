@@ -16313,7 +16313,8 @@ export default function TakeoffViewerModule({
           for (const col of legendColumnDefs) {
             switch (col.key) {
               case 'count':
-                cells[col.key] = String(ms.length);
+                // A count row: the quantity goes in the Count column (the number of items), Length stays empty.
+                cells[col.key] = first.type === 'count' ? formatCountQuantity(ms.reduce((n, m) => n + (m.value || 0), 0)) : String(ms.length);
                 break;
               case 'subject':
                 cells[col.key] = uniqJoin(ms.map((m) => (m.customFields?.Subject || (legendStyle === 'fsftm' ? legendTypeLabel(m.type) : '') || '') as string));
@@ -16334,7 +16335,7 @@ export default function TakeoffViewerModule({
                 }
                 const total = ms.reduce((s, m) => s + (m.value || 0), 0);
                 if (first.type === 'count') {
-                  cells[col.key] = formatCountQuantity(total);
+                  cells[col.key] = '';
                 } else {
                   cells[col.key] = total > 0 ? legendQtyRef.current(first, total).num : '—';
                 }
@@ -16442,7 +16443,8 @@ export default function TakeoffViewerModule({
             for (const col of legendColumnDefs) {
               switch (col.key) {
                 case 'count':
-                  cells[col.key] = String(ms.length);
+                  // A count row: the quantity goes in the Count column (the number of items), Length stays empty.
+                cells[col.key] = first.type === 'count' ? formatCountQuantity(ms.reduce((n, m) => n + (m.value || 0), 0)) : String(ms.length);
                   break;
                 case 'subject':
                   cells[col.key] = uniqJoin(ms.map((m) => (m.customFields?.Subject || (legendStyle === 'fsftm' ? legendTypeLabel(m.type) : '') || '') as string));
@@ -16463,7 +16465,7 @@ export default function TakeoffViewerModule({
                   }
                   const total = ms.reduce((s, m) => s + (m.value || 0), 0);
                   if (first.type === 'count') {
-                    cells[col.key] = formatCountQuantity(total);
+                    cells[col.key] = '';
                   } else {
                     cells[col.key] = total > 0 ? legendQtyRef.current(first, total).num : '—';
                   }
