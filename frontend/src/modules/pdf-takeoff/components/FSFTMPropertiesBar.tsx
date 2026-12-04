@@ -25,7 +25,6 @@ import {
   type CaptionKey,
   type DispUnit,
 } from '../../../features/takeoff/lib/takeoff-fsftm-props';
-import { FT_TO_M, formatFeetInches, parseFeetInches } from '../data/auto-takeoff';
 import { LINE_ENDING_TYPES, type LineEnding } from '../data/line-endings';
 import LineEndingPicker from './LineEndingPicker';
 import NumberCombo from './NumberCombo';
@@ -160,28 +159,24 @@ const OPACITIES = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 const SIZES = [6, 7, 8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 40, 48, 64, 72];
 
 const sel = 'h-6 rounded border border-border bg-surface-primary px-1 text-[11px] text-content-primary focus:border-oe-blue focus:outline-none disabled:opacity-40';
-const lab = 'select-none text-[11px] font-semibold text-content-secondary';
+const lab = 'select-none text-[10px] font-medium uppercase tracking-wide text-content-tertiary';
 
 /** Captions the control itself makes clear (a colour swatch, "Solid", a filled-in name): read by screen readers only. */
 const QUIET_CAPTIONS = new Set(['Colour', 'Style', 'Subject', 'Label', 'Caption', 'Label Font', 'Label Size']);
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <label className="flex shrink-0 items-center gap-0.5" title={QUIET_CAPTIONS.has(label) ? label : undefined}>
+    <label className="flex shrink-0 items-center gap-1" title={QUIET_CAPTIONS.has(label) ? label : undefined}>
       <span className={QUIET_CAPTIONS.has(label) ? 'sr-only' : lab}>{label}</span>
       {children}
     </label>
   );
 }
 
-function Sep() {
-  return <span className="mx-0.5 h-5 w-px shrink-0 bg-border" aria-hidden="true" />;
-}
-
 /** A titled group of related controls, so the bar reads in meaningful parts. */
 function Group({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div className="flex shrink-0 items-center gap-x-1 border-l border-border pl-1.5" title={title} data-testid={`props-group-${title.toLowerCase()}`}>
-      {/* The group's name is a tooltip and read aloud; the divider shows where it starts. */}
+    <div className="flex h-8 shrink-0 items-center gap-x-2 rounded-md border border-border bg-surface-primary px-2" title={title} data-testid={`props-group-${title.toLowerCase()}`}>
+      {/* The group's name is a tooltip and read aloud; each group is its own tidy card. */}
       <span className="sr-only">{title}</span>
       {children}
     </div>
@@ -200,12 +195,12 @@ function LabelPopover({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener('mousedown', away);
   }, [open]);
   return (
-    <div ref={ref} className="relative shrink-0 border-l border-border pl-1.5" data-testid="props-group-label">
+    <div ref={ref} className="relative shrink-0" data-testid="props-group-label">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
-        className={clsx('flex h-6 items-center gap-1 rounded border px-1.5 text-[11px] font-semibold', open ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border bg-surface-primary text-content-primary hover:bg-surface-secondary')}
+        className={clsx('flex h-8 items-center gap-1 rounded-md border px-2.5 text-[12px] font-semibold', open ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border bg-surface-primary text-content-primary hover:bg-surface-secondary')}
         title="Label: caption, font, size, colour, bold / italic / underline"
         data-testid="props-label-button"
       >
@@ -319,29 +314,11 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
   const textCtl = !NO_TEXT.has(type);
   const opacity = Math.round(((areal ? value.fillAlpha : value.strokeAlpha) ?? (hl ? 0.4 : areal ? 0.3 : 1)) * 100);
   const toggle = (k: 'labelBold' | 'labelItalic' | 'labelUnderline', fallback: boolean) => onPatch({ [k]: !(value[k] ?? fallback) });
-  const metricHeight = value.dispUnit === 'mm' || value.dispUnit === 'cm' || value.dispUnit === 'm' || value.dispUnit === 'km';
-  const heightText = value.wallHeight
-    ? metricHeight
-      ? `${+(value.wallHeight).toFixed(3)} m`
-      : formatFeetInches(value.wallHeight / FT_TO_M)
-    : '';
-  const commitHeight = (txt: string) => {
-    const t = txt.trim();
-    if (!t) return onWallHeight?.(undefined);
-    const metric = t.match(/^(\d+(?:\.\d+)?)\s*(mm|cm|m)$/i);
-    if (metric) {
-      const v = Number(metric[1]) * ({ mm: 0.001, cm: 0.01, m: 1 } as Record<string, number>)[metric[2]!.toLowerCase()]!;
-      if (v > 0) onWallHeight?.(v);
-      return;
-    }
-    const ft = parseFeetInches(/['"]/.test(t) || !metricHeight ? t : `${t}'`);
-    if (ft && ft > 0) onWallHeight?.(ft * FT_TO_M);
-  };
   return (
     <div
       className={clsx(
         // One compact row (wraps only when the window is too narrow for it).
-        'flex min-h-[30px] flex-wrap items-center gap-x-1 gap-y-0.5 rounded-md border border-border bg-surface-secondary/60 px-1.5 py-0.5',
+        'flex min-h-[44px] flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-border bg-surface-secondary/70 px-2 py-1.5',
         off && 'opacity-70',
       )}
       role="toolbar"
@@ -351,12 +328,12 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
     >
       {/* FSFTM tool button: icon + name; the arrow opens Subject / Label /
           Layer / Set as Default / Add to Tool Chest (update 15). */}
-      <div className="relative -my-0.5 shrink-0">
+      <div className="relative shrink-0">
         <button
           type="button"
           disabled={off || !popover}
           onClick={() => { setPopOpen((v) => !v); setChestOpen(false); }}
-          className="flex select-none items-center gap-1 rounded-t-md border-b-2 border-oe-blue bg-surface-primary px-2 pt-1 pb-0.5 text-[11px] font-bold text-oe-blue disabled:cursor-default"
+          className="flex h-8 select-none items-center gap-1.5 rounded-md border border-oe-blue/40 bg-oe-blue/10 px-2.5 text-[12px] font-bold text-oe-blue disabled:cursor-default"
           title={popover ? `${title} - Subject, Label, Layer, Set as Default, Add to Tool Chest` : title}
           data-testid="props-tab"
           aria-expanded={popOpen}
@@ -590,11 +567,6 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
           </select>
         </Field>
       )}
-      {WALLABLE.has(type) && onWallHeight && (
-        <Field label="Height">
-          <TextField value={heightText} onCommit={commitHeight} placeholder={metricHeight ? '2.7 m' : "9'-0\""} width="w-20" testId="props-height" />
-        </Field>
-      )}
       {extra}
         </Group>
       )}
@@ -661,13 +633,10 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
         </LabelPopover>
       )}
       {totals && !hl && (
-        <>
-          <Sep />
-          <span className="shrink-0 select-none whitespace-nowrap text-[12px] font-bold tabular-nums text-content-primary" data-testid="props-totals">
-            {type !== 'count' && <span className={lab}>Totals </span>}
-            {totals}
-          </span>
-        </>
+        <span className="flex h-8 shrink-0 select-none items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface-primary px-2.5 text-[12px] font-bold tabular-nums text-content-primary" data-testid="props-totals">
+          {type !== 'count' && <span className={lab}>Totals</span>}
+          {totals}
+        </span>
       )}
       {onCutout && mode === 'selection' && (type === 'area' || type === 'volume') && (
         <span className="flex shrink-0 items-center gap-1" data-testid="props-cutout">
@@ -745,7 +714,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
         <button
           type="button"
           onClick={onAddToChest}
-          className="ml-auto flex h-6 shrink-0 items-center gap-1 rounded border border-border bg-surface-primary px-2 text-[11px] font-semibold text-content-secondary hover:border-oe-blue hover:text-oe-blue"
+          className="ml-auto flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-surface-primary text-content-secondary hover:border-oe-blue hover:text-oe-blue"
           title="Add the selected markups to the Tool Chest"
           data-testid="props-add-to-chest"
         >
