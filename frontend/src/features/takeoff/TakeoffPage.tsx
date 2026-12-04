@@ -2712,7 +2712,7 @@ export function TakeoffPage() {
           either tab without stealing the tablist's full width. */}
       <div className="flex items-stretch gap-2">
       <div
-        className={clsx('flex flex-1 gap-1 rounded-md border border-border-light/80 bg-surface-secondary/40', activeTab === 'measurements' ? 'p-0.5' : 'p-1')}
+        className={clsx('flex flex-1 gap-1 rounded-md border border-border-light/80 bg-surface-secondary/40 p-1')}
         role="tablist"
         aria-label={t('takeoff.tabs_aria', { defaultValue: 'Takeoff sections' })}
       >
@@ -2731,7 +2731,7 @@ export function TakeoffPage() {
           }}
           className={clsx(
             'flex flex-1 items-center justify-center gap-2 rounded-sm px-4 font-semibold transition-colors',
-            activeTab === 'measurements' ? 'py-0.5 text-xs' : 'py-2 text-sm',
+            'py-2 text-sm',
             'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40',
             activeTab === 'measurements'
               ? 'bg-surface-primary text-oe-blue shadow-sm'
@@ -2756,7 +2756,7 @@ export function TakeoffPage() {
           }}
           className={clsx(
             'flex flex-1 items-center justify-center gap-2 rounded-sm px-4 font-semibold transition-colors',
-            activeTab === 'measurements' ? 'py-0.5 text-xs' : 'py-2 text-sm',
+            'py-2 text-sm',
             'focus:outline-none focus-visible:ring-2 focus-visible:ring-oe-blue/40',
             activeTab === 'documents'
               ? 'bg-surface-primary text-oe-blue shadow-sm'
