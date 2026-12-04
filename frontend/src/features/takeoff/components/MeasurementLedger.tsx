@@ -840,6 +840,60 @@ return map;
       return { start, hd, n, len: hd + n + sub };
     });
   })();
+  /** Props every group of rows takes (the same for a real group and for the hidden width rows). */
+  const rowProps = {
+    colorOf: (g: string) => groupColorMap[g] ?? '#3B82F6',
+    commentAuto,
+    selectedId: selectedMeasurementId ?? null,
+    selectedIds,
+    onToggleSelect: checkboxes ? onToggleSelect : undefined,
+    onRowClick,
+    onRowClickEvent: handleRowClickEvent,
+    onRowDragStart: handleRowDragStart,
+    onRowContextMenu,
+    onAddToBoq,
+    onCreateRfi,
+    measurementSystem,
+    onCustomFieldChange,
+    onFieldChange,
+    orderedKeys,
+    customColumnTypes,
+    pageLabels,
+    areaUnit,
+    lengthUnit,
+    formatQuantityCell,
+  };
+  /** The row with the widest text in each column. They are kept in the table, hidden, so the
+   *  columns keep the same widths whichever rows happen to be drawn (otherwise they jump
+   *  while you scroll or select). */
+  const sizerRows = useMemo(() => {
+    if (!windowed) return [];
+    const widest = (m: Measurement, key: string): number => {
+      if (key.startsWith('custom:')) return (m.customFields?.[key.slice(7)] ?? '').length;
+      switch (key) {
+        case 'subject': return (m.customFields?.Subject ?? '').length;
+        case 'label': return (m.annotation ?? '').length;
+        case 'material': return (m.customFields?.Material ?? '').length;
+        case 'comments': return (m.customFields?.Comments ?? '').length;
+        case 'author': return (m.author ?? '').length;
+        case 'group': return (m.group ?? '').length;
+        case 'length':
+        case 'area':
+        case 'value':
+        case 'qty': return String(Math.round(Math.abs(Number(m.value) || 0) * 1000)).length;
+        default: return 0;
+      }
+    };
+    const best = new Map<string, { len: number; row: (typeof rows)[number] }>();
+    for (const r of rows) {
+      for (const key of orderedKeys) {
+        const len = widest(r.measurement, key);
+        const cur = best.get(key);
+        if (!cur || len > cur.len) best.set(key, { len, row: r });
+      }
+    }
+    return [...new Set([...best.values()].map((b) => b.row))];
+  }, [windowed, rows, orderedKeys]);
   /** Where a row sits in the drawn sequence (to scroll to a row that is not drawn). */
   const indexOfRow = (id: string): number => {
     for (let gi = 0; gi < rowsByGroup.length; gi++) {
@@ -852,6 +906,10 @@ return map;
 if (!selectedMeasurementId) return;
 const container = scrollContainerRef.current;
 if (!container) return;
+// The selection came from a click in this list: the row is under the mouse, so the list
+// must not slide it away (re-centring on every click made the list jump). Only a selection
+// made elsewhere - a click on the drawing, a deep link - scrolls the list to its row.
+if (container.contains(document.activeElement)) return;
 const row = container.querySelector<HTMLTableRowElement>(
   `tr[data-measurement-id="${CSS.escape(selectedMeasurementId)}"]`,
 );
@@ -1372,32 +1430,18 @@ if (sortCol === col) {
                 spaceAfter={windowed && !folded ? Math.max(0, mt.n - Math.max(rowLo, rowHi)) * rowH : 0}
                 spanCols={columnCount}
                 color={color}
-                colorOf={(g) => groupColorMap[g] ?? '#3B82F6'}
-                commentAuto={commentAuto}
                 subtotal={showTotals && effGroupBy !== 'none' ? sub : undefined}
-                selectedId={selectedMeasurementId ?? null}
-                selectedIds={selectedIds}
-                onToggleSelect={checkboxes ? onToggleSelect : undefined}
-                onRowClick={onRowClick}
-                onRowClickEvent={handleRowClickEvent}
-                onRowDragStart={handleRowDragStart}
-                onRowContextMenu={onRowContextMenu}
-                onAddToBoq={onAddToBoq}
-                onCreateRfi={onCreateRfi}
-                measurementSystem={measurementSystem}
-                onCustomFieldChange={onCustomFieldChange}
-                onFieldChange={onFieldChange}
-                orderedKeys={orderedKeys}
-                customColumnTypes={customColumnTypes}
-                pageLabels={pageLabels}
-                areaUnit={areaUnit}
-                lengthUnit={lengthUnit}
-                formatQuantityCell={formatQuantityCell}
+                {...rowProps}
               />
               </Fragment>
             );
           })}
         </tbody>
+        {sizerRows.length > 0 && (
+          <tbody aria-hidden="true" style={{ visibility: 'collapse' }} data-testid="ledger-width-rows">
+            <GroupRows sizer group="All" groupRows={sizerRows} color="#3B82F6" spanCols={columnCount} {...rowProps} />
+          </tbody>
+        )}
         {showTotals && footers.length > 0 && (
           <tfoot className="border-t-2 border-border bg-surface-secondary/40">
             {footers.map((gt) => {
@@ -1450,6 +1494,7 @@ if (sortCol === col) {
 
 /** Rows for a single group, followed by subtotal rows (one per unit). */
 function GroupRows({
+  sizer,
   qtyTotal,
   spaceBefore,
   spaceAfter,
@@ -1487,6 +1532,8 @@ function GroupRows({
   /** The measured value the Comments cell shows when nothing is typed. */
   commentAuto?: (m: Measurement) => string;
   subtotal?: GroupSubtotal;
+  /** A hidden width row: no ids, not focusable. */
+  sizer?: boolean;
   /** Windowed list: the multiplier total of the whole group, and blank space for the rows not drawn. */
   qtyTotal?: number;
   spaceBefore?: number;
@@ -1899,7 +1946,7 @@ function GroupRows({
             onRowClick?.(measurement);
           }
         }}
-        tabIndex={0}
+        tabIndex={sizer ? -1 : 0}
         role="row"
         aria-selected={selected}
         className={clsx(
@@ -1911,8 +1958,8 @@ function GroupRows({
             ? 'bg-[#1f5f99] text-white hover:bg-[#1f5f99] [&_*]:!text-white'
             : 'hover:bg-surface-secondary/60',
         )}
-        data-testid="ledger-row"
-        data-measurement-id={measurement.id}
+        data-testid={sizer ? undefined : 'ledger-row'}
+        data-measurement-id={sizer ? undefined : measurement.id}
         data-selected={selected}
       >
         {onToggleSelect && (

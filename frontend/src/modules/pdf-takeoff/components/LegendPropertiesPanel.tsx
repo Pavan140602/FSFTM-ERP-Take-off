@@ -223,12 +223,14 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
   );
 
   if (layout === 'bar') {
+    /** Each control sits in its own rounded card, like the other top bars. */
+    const card = 'flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-primary px-2';
     const drop = (c: Child, label: string, value: string, testId: string) => (
       <span className="relative" data-testid={testId}>
         <button
           type="button"
           onClick={() => open(c)}
-          className={`flex h-6 max-w-[170px] items-center gap-1 rounded border px-1.5 ${child === c ? 'border-oe-blue bg-oe-blue/10' : 'border-border hover:bg-surface-secondary'}`}
+          className={`flex h-8 max-w-[190px] items-center gap-1.5 rounded-md border px-2.5 ${child === c ? 'border-oe-blue bg-oe-blue/10' : 'border-border bg-surface-primary hover:bg-surface-secondary'}`}
           aria-expanded={child === c}
           data-testid={`${testId}-button`}
         >
@@ -243,35 +245,35 @@ export function LegendPropertiesPanel({ setup, defaults, columnDefs, onChange, o
         )}
       </span>
     );
-    const lab = (t: string) => <span className="text-content-secondary">{t}</span>;
+    const lab = (t: string) => <span className="select-none text-[10px] font-medium uppercase tracking-wide text-content-tertiary">{t}</span>;
     return (
       <div
-        className="flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg border border-border bg-surface-primary px-2.5 py-1.5 text-[11px] shadow-xs"
+        className="flex min-h-[44px] flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-border bg-surface-secondary/70 px-2 py-1.5 text-[11px] shadow-xs"
         data-testid="legend-props"
         data-layout="bar"
         onMouseDown={(e) => e.stopPropagation()}
       >
-        <span className="border-b-2 border-oe-blue pb-0.5 font-semibold text-oe-blue">Legend</span>
-        <span className="flex items-center gap-1">{lab('Font')}
+        <span className="flex h-8 shrink-0 items-center rounded-md border border-oe-blue/40 bg-oe-blue/10 px-2.5 text-[12px] font-bold text-oe-blue">Legend</span>
+        <span className={card}>{lab('Font')}
           <select value={look.font} onChange={(e) => onChange({ font: e.target.value })} className="h-6 rounded border border-border bg-surface-primary px-1" data-testid="legend-props-font-select">
             {LEGEND_FONTS.map((f) => <option key={f} value={f}>{f}</option>)}
           </select>
         </span>
-        <span className="flex items-center gap-1">{lab('Colour')}<ColorPicklist value={look.textColor} onChange={(x) => x && onChange({ textColor: x })} title="Text colour" testId="legend-props-text-colour" size={20} /></span>
+        <span className={card}>{lab('Colour')}<ColorPicklist value={look.textColor} onChange={(x) => x && onChange({ textColor: x })} title="Text colour" testId="legend-props-text-colour" size={20} /></span>
         {drop('title', 'Title', setup?.showTitle === false ? 'hidden' : setup?.title || 'Legend', 'legend-props-title')}
         {drop('columns', 'Columns', String(cols.length), 'legend-props-columns')}
         {drop('cells', 'Cells', `${look.cell.size} pt`, 'legend-props-cells')}
-        <span className="flex items-center gap-1">{lab('Opacity')}
+        <span className={card}>{lab('Opacity')}
           <NumberCombo value={Math.round(look.opacity * 100)} onChange={(v) => onChange({ opacity: v / 100 })} presets={PCTS.filter((p) => p >= 10)} unit="%" min={10} max={100} step={5} title="Opacity" testId="legend-props-opacity-value" inputClass="w-9" />
         </span>
-        <span className="flex items-center gap-1">{lab('Line')}<ColorPicklist value={look.lineColor} onChange={(x) => x && onChange({ lineColor: x })} title="Line colour" testId="legend-props-line-colour-pick" size={20} /></span>
+        <span className={card}>{lab('Line')}<ColorPicklist value={look.lineColor} onChange={(x) => x && onChange({ lineColor: x })} title="Line colour" testId="legend-props-line-colour-pick" size={20} /></span>
         {drop('style', 'Style', LEGEND_BORDERS.find((bd) => bd.key === look.border)?.label ?? '', 'legend-props-style')}
-        <span className="flex items-center gap-1">{lab('Width')}<Stepper value={look.lineWidth} min={0} max={8} step={0.5} onChange={(v) => onChange({ lineWidth: v })} testId="legend-props-line-width-step" suffix=" pt" /></span>
-        <span className="flex items-center gap-1">{lab('Fill')}<ColorPicklist value={look.fill} allowNone onChange={(x) => onChange({ fill: x })} title="Fill" testId="legend-props-fill-pick" size={20} /></span>
-        <span className="flex items-center gap-1">{lab('Fill opacity')}
+        <span className={card}>{lab('Width')}<Stepper value={look.lineWidth} min={0} max={8} step={0.5} onChange={(v) => onChange({ lineWidth: v })} testId="legend-props-line-width-step" suffix=" pt" /></span>
+        <span className={card}>{lab('Fill')}<ColorPicklist value={look.fill} allowNone onChange={(x) => onChange({ fill: x })} title="Fill" testId="legend-props-fill-pick" size={20} /></span>
+        <span className={card}>{lab('Fill opacity')}
           <NumberCombo value={Math.round(look.fillOpacity * 100)} onChange={(v) => onChange({ fillOpacity: v / 100 })} presets={PCTS} unit="%" min={0} max={100} step={5} title="Fill opacity" testId="legend-props-fill-opacity-value" inputClass="w-9" />
         </span>
-        <label className="flex items-center gap-1 text-content-secondary">
+        <label className={`${card} text-content-secondary`}>
           <input type="checkbox" checked={setup?.live !== false} onChange={(e) => onChange({ live: e.target.checked })} data-testid="legend-props-live" />
           Live
         </label>

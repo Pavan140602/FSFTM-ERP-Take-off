@@ -40,7 +40,11 @@ export interface TextFormatBarProps {
 
 const keep = (e: React.MouseEvent) => e.preventDefault();
 /** Every control has a name in front of it, so it is clear what it changes. */
-const NAME = 'select-none text-[11px] font-semibold text-content-secondary';
+const NAME = 'select-none text-[10px] font-medium uppercase tracking-wide text-content-tertiary';
+/** One group of related controls in its own rounded card. */
+function Card({ children }: { children: React.ReactNode }) {
+  return <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-primary px-2">{children}</div>;
+}
 const PCTS = [0, 10, 20, 25, 30, 40, 50, 60, 70, 75, 80, 90, 100];
 
 function Toggle({ on, title, onClick, children, testId }: { on: boolean; title: string; onClick: () => void; children: React.ReactNode; testId: string }) {
@@ -95,18 +99,17 @@ export function NativeSwatch({ value, title, onPick, testId, none }: { value: st
 export default function TextFormatBar({ style, markupColour, onChange, caption, onSetDefault, onResetDefault, arrow, onAddArrow, addingArrow, noun = 'text boxes' }: TextFormatBarProps) {
   const textColour = style.color || markupColour;
   const border = style.border === undefined ? textColour : style.border;
-  const sep = <span className="mx-0.5 h-5 w-px bg-border" />;
   return (
     <div
-      className="flex flex-wrap items-center gap-1 rounded-md border border-border bg-surface-elevated px-1.5 py-1 text-[11px] text-content-primary shadow-lg"
+      className="flex min-h-[44px] flex-wrap items-center gap-x-2 gap-y-1.5 rounded-lg border border-border bg-surface-secondary/90 px-2 py-1.5 text-[11px] text-content-primary shadow-lg"
       data-testid="text-format-bar"
       data-text-format-bar=""
       onMouseDown={(e) => e.stopPropagation()}
       onClick={(e) => e.stopPropagation()}
     >
-      {caption && <span className="pr-1 font-bold text-content-primary">{caption}</span>}
+      {caption && <span className="flex h-8 shrink-0 items-center rounded-md border border-oe-blue/40 bg-oe-blue/10 px-2.5 text-[12px] font-bold text-oe-blue">{caption}</span>}
       {arrow && (
-        <>
+        <Card>
           <span className={NAME}>Arrow</span>
           <Swatch value={arrow.colour} title="Arrow colour (the arrows and their lines)" onPick={(v) => v && arrow.onColour(v)} testId="callout-arrow-colour" />
           <NumberCombo value={arrow.width} onChange={arrow.onWidth} presets={[0.5, 1, 1.5, 2, 3, 4, 6]} unit="px" min={0.25} max={20} step={0.5} sliderMax={10} title="Arrow line width" testId="callout-arrow-width" inputClass="w-9" />
@@ -123,9 +126,9 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
               {addingArrow ? 'Click where it points (Esc)' : '+ Add Arrow'}
             </button>
           )}
-          {sep}
-        </>
+        </Card>
       )}
+      <Card>
       <span className={NAME}>Font</span>
       <select
         value={TEXT_FONTS.includes(style.font as (typeof TEXT_FONTS)[number]) ? style.font : 'Arial'}
@@ -143,7 +146,8 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       </select>
       <span className={NAME}>Size</span>
       <NumberCombo value={style.size} onChange={(v) => onChange({ size: v })} presets={TEXT_SIZES} unit="pt" min={2} max={400} step={1} sliderMax={72} title="Font size" testId="text-size" />
-      {sep}
+      </Card>
+      <Card>
       <Toggle on={style.bold} title="Bold (Ctrl+B)" onClick={() => onChange({ bold: !style.bold })} testId="text-bold">
         <Bold size={13} />
       </Toggle>
@@ -156,13 +160,15 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       <Toggle on={style.strike} title="Strike-through" onClick={() => onChange({ strike: !style.strike })} testId="text-strike">
         <Strikethrough size={13} />
       </Toggle>
-      {sep}
+      </Card>
+      <Card>
       {(['left', 'center', 'right'] as TextAlign[]).map((a) => (
         <Toggle key={a} on={style.align === a} title={`Align ${a}`} onClick={() => onChange({ align: a })} testId={`text-align-${a}`}>
           {a === 'left' ? <AlignLeft size={13} /> : a === 'center' ? <AlignCenter size={13} /> : <AlignRight size={13} />}
         </Toggle>
       ))}
-      {sep}
+      </Card>
+      <Card>
       <span className={NAME}>Text</span>
       <Swatch value={textColour} title="Text colour" onPick={(v) => onChange({ color: v ?? undefined })} testId="text-colour" />
       <span className={NAME}>Fill</span>
@@ -190,7 +196,8 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
         </>
       )}
 
-      {sep}
+      </Card>
+      <Card>
       <button
         type="button"
         onMouseDown={keep}
@@ -206,7 +213,6 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
       >
         Auto size
       </button>
-      {(onSetDefault || onResetDefault) && sep}
       {onSetDefault && (
         <button type="button" onMouseDown={keep} onClick={onSetDefault} className="h-6 rounded border border-border bg-surface-primary px-2 hover:bg-surface-secondary" title={`New ${noun} in this project start with this look`} data-testid="text-set-default">
           Set as Default
@@ -217,6 +223,7 @@ export default function TextFormatBar({ style, markupColour, onChange, caption, 
           Reset
         </button>
       )}
+      </Card>
     </div>
   );
 }

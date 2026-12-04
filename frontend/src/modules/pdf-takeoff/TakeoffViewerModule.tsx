@@ -159,7 +159,6 @@ import {
   ClipboardList,
   ChevronDown,
   ChevronUp,
-  Square,
   RectangleHorizontal,
   Loader2,
   Link2,
@@ -1472,101 +1471,6 @@ const LEGEND_CORNER_TOL_CSS = 8;
  *  type string for future types. */
 const legendTypeLabel = (type: string): string =>
   (TOOL_LABELS as Record<string, string>)[type] ?? type;
-
-/** Icon for legend row line-type (user identification). */
-const LegendTypeIcon = ({ type, size = 12 }: { type: string; size?: number }) => {
-  const props = { size, className: 'shrink-0 text-content-secondary' };
-  switch (type) {
-    case 'distance':
-      return <Minus {...props} />;
-    case 'polyline':
-      return <Route {...props} />;
-    case 'area':
-      return <Square {...props} />;
-    case 'rectangle':
-      return <RectangleHorizontal {...props} />;
-    case 'count':
-      return <Hash {...props} />;
-    case 'volume':
-      return <Box {...props} />;
-    case 'diameter':
-      return <Circle {...props} />;
-    case 'angle':
-      return <Triangle {...props} />;
-    default:
-      return <Minus {...props} />;
-  }
-};
-
-/** Canvas twin of LegendTypeIcon for the placed PDF legend box: strokes
- *  the tool symbol (24-unit grid) into the box whose top-left is (x, y)
- *  at the given device-px size. The legend Kind column shows this symbol
- *  instead of the type name text. Glyphs mirror the lucide icons above. */
-const drawLegendTypeSymbol = (
-  ctx: CanvasRenderingContext2D,
-  type: string,
-  x: number,
-  y: number,
-  size: number,
-  color: string,
-): void => {
-  const s = size / 24;
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(s, s);
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2;
-  ctx.lineCap = 'round';
-  ctx.lineJoin = 'round';
-  const stroke = (build: () => void) => {
-    ctx.beginPath();
-    build();
-    ctx.stroke();
-  };
-  switch (type) {
-    case 'polyline':
-      stroke(() => { ctx.arc(6, 19, 3, 0, Math.PI * 2); });
-      stroke(() => { ctx.arc(18, 5, 3, 0, Math.PI * 2); });
-      ctx.stroke(new Path2D('M12 19h4.5a3.5 3.5 0 0 0 0-7h-7a3.5 3.5 0 0 1 0-7H12'));
-      break;
-    case 'area':
-      stroke(() => { ctx.roundRect(3, 3, 18, 18, 2); });
-      break;
-    case 'rectangle':
-      stroke(() => { ctx.roundRect(2, 6, 20, 12, 2); });
-      break;
-    case 'count':
-      stroke(() => {
-        ctx.moveTo(4, 9); ctx.lineTo(20, 9);
-        ctx.moveTo(4, 15); ctx.lineTo(20, 15);
-        ctx.moveTo(10, 3); ctx.lineTo(8, 21);
-        ctx.moveTo(16, 3); ctx.lineTo(14, 21);
-      });
-      break;
-    case 'volume':
-      stroke(() => {
-        ctx.moveTo(12, 2.7); ctx.lineTo(21, 7.5); ctx.lineTo(21, 16.5);
-        ctx.lineTo(12, 21.3); ctx.lineTo(3, 16.5); ctx.lineTo(3, 7.5);
-        ctx.closePath();
-        ctx.moveTo(3, 7.5); ctx.lineTo(12, 12.3); ctx.lineTo(21, 7.5);
-        ctx.moveTo(12, 12.3); ctx.lineTo(12, 21.3);
-      });
-      break;
-    case 'diameter':
-      stroke(() => { ctx.arc(12, 12, 10, 0, Math.PI * 2); });
-      break;
-    case 'angle':
-      stroke(() => {
-        ctx.moveTo(12, 3); ctx.lineTo(22, 20); ctx.lineTo(2, 20);
-        ctx.closePath();
-      });
-      break;
-    default:
-      stroke(() => { ctx.moveTo(5, 12); ctx.lineTo(19, 12); });
-      break;
-  }
-  ctx.restore();
-};
 
 /** Hit-test for placed text annotations. The text is drawn at a constant
  *  14 CSS px (bold) starting at its anchor point, so the hit box is the
@@ -16604,7 +16508,8 @@ export default function TakeoffViewerModule({
     const showTitle = lSetup?.showTitle !== false;
     const met = legendMetrics(lSetup, legendPadTop + legendPadBottom);
     // Column widths at scale 1 (PDF units): header and every value.
-    const typeColW = (24 + 24 * met.cf) + legendPadLeft + legendPadRight;
+    // The first column holds only the markup's colour swatch (no tool-type symbol).
+    const typeColW = (20 + 12 * met.cf) + legendPadLeft + legendPadRight;
     const colWidths: number[] = cols.map((col) => {
       ctx.font = legendFont({ ...look.cell, bold: true }, (look.cell.size - 1) * k, look.font);
       let w = ctx.measureText(col.label).width / k;
@@ -16710,7 +16615,6 @@ export default function TakeoffViewerModule({
       ctx.strokeStyle = '#9ca3af';
       ctx.lineWidth = 1 * dpr;
       ctx.strokeRect(lx + (10 + legendPadLeft) * S, ry + (rowH - sw) / 2, sw, sw);
-      drawLegendTypeSymbol(ctx, row.type, lx + (10 + 18 * met.cf + legendPadLeft) * S, ry + (rowH - sw) / 2, sw, look.cell.color);
       ctx.font = legendFont(look.cell, cpx, look.font);
       cols.forEach((col, idx) => {
         ctx.fillStyle = look.cell.color;
@@ -28593,7 +28497,6 @@ export default function TakeoffViewerModule({
                                       style={{ backgroundColor: row.color }}
                                       title={t('takeoff_viewer.legend_color_hint', { defaultValue: 'Markup color' })}
                                     />
-                                    <LegendTypeIcon type={row.type} />
                                   </span>
                                 </td>
                                 {legendVisibleColumns.map((col) => {
