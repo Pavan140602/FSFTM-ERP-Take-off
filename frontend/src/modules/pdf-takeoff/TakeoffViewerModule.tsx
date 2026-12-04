@@ -22279,7 +22279,8 @@ export default function TakeoffViewerModule({
     if (first) {
       const tot = selectionTotals(propsSelected);
       const sc = scaleForMeasurement(pageScales, first.page, first.points);
-      const parts: string[] = [`${tot.n} markup${tot.n === 1 ? '' : 's'}`];
+      // The totals read the measured amounts only (length, area, ...); how many markups is in the tool name.
+      const parts: string[] = [];
       if (tot.length) parts.push(formatInUnits(tot.length, 'm', sc, measurementSystem, first.dispUnit));
       if (tot.area) parts.push(formatInUnits(tot.area, 'm²', sc, measurementSystem, first.dispUnit, first.dispAreaUnit));
       if (tot.volume) parts.push(formatInUnits(tot.volume, 'm³', sc, measurementSystem, first.dispUnit));

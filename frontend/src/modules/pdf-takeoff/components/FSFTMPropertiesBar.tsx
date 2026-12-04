@@ -660,7 +660,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
       </>)}
         </LabelPopover>
       )}
-      {totals && type === 'count' && (
+      {totals && !hl && (
         <>
           <Sep />
           <span className="shrink-0 select-none whitespace-nowrap text-[12px] font-bold tabular-nums text-content-primary" data-testid="props-totals">
