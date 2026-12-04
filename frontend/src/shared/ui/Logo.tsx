@@ -9,6 +9,8 @@ import clsx from 'clsx';
 export const COMPANY_NAME = 'Florida Steel Frame & Truss Manufacturing LLC';
 /** Company logo (600×150 wordmark, transparent background). */
 export const COMPANY_LOGO_URL = '/brand/company-logo.png';
+/** Square company mark, for the icon-only sidebar where the wide wordmark is too small to read. */
+export const COMPANY_MARK_URL = '/brand/favicon.png';
 /** Brand colours (from the company colour swatch). */
 export const BRAND_MAROON = '#990033';
 export const BRAND_GREY = '#616364';

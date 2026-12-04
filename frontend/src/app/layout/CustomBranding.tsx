@@ -32,7 +32,7 @@ import clsx from 'clsx';
 import { Pencil, Upload, Trash2, X, Building2, FileText } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 
-import { COMPANY_LOGO_URL, COMPANY_NAME, CompanyName } from '@/shared/ui/Logo';
+import { COMPANY_LOGO_URL, COMPANY_MARK_URL, COMPANY_NAME, CompanyName } from '@/shared/ui/Logo';
 import { useToastStore } from '@/stores/useToastStore';
 import { useAuthStore } from '@/stores/useAuthStore';
 import {
@@ -111,18 +111,18 @@ export function CustomBranding({ iconified }: CustomBrandingProps) {
           <img
             src={logoDataUrl}
             alt={companyName || 'Custom logo'}
-            className="h-7 w-7 object-contain rounded"
+            className="h-10 w-10 object-contain rounded"
             draggable={false}
           />
         </button>
       );
     }
     return (
-      <span className="block w-14 overflow-hidden rounded bg-white p-0.5" title={COMPANY_NAME}>
+      <span className="block h-10 w-10 overflow-hidden rounded-md" title={COMPANY_NAME}>
         <img
-          src={COMPANY_LOGO_URL}
+          src={COMPANY_MARK_URL}
           alt={COMPANY_NAME}
-          className="h-auto w-full object-contain"
+          className="h-full w-full object-contain"
           draggable={false}
         />
       </span>
