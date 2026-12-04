@@ -7364,7 +7364,7 @@ export default function TakeoffViewerModule({
       title: 'Saved',
       message: storageInfo.server
         ? `Markups and scales saved to project "${activeProjectName || 'this project'}" on the server, with a backup in this browser. File > Where is my work saved? shows the details.`
-        : 'Saved in this browser only (this PDF is not in a project yet). File > Where is my work saved? shows the details.',
+        : 'Saved on this computer only: this drawing is not in a project, so teammates cannot see it and it is lost if browser data is cleared. Use "Upload to project" next to Save to keep it.',
     });
   };
   /** FSFTM "Where is my work saved?" window (OE-DELIVERY 2026-11-25-fsftm-pdf). */
@@ -7408,11 +7408,20 @@ export default function TakeoffViewerModule({
 
   /* ── Load PDF ────────────────────────────────────────────────────── */
 
+  /** Put a dropped / picked PDF in the open project's drawings and open that
+   *  copy. 'ok' = done (the page opens it), 'failed' = the upload did not
+   *  work, 'noproject' = nothing to upload to. Set below, where uploadPdf is. */
+  const dropToProjectRef = useRef<(file: File) => Promise<'ok' | 'failed' | 'noproject'>>(async () => 'noproject');
   const handleFileUpload = useCallback(async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
     setIsLoading(true);
     try {
+      // Like the Upload document button: into the project, shared, in Recent
+      // drawings, saved on the server. Only when that cannot be done does the
+      // drawing open on this computer alone - and it says so.
+      const sent = await dropToProjectRef.current(file);
+      if (sent === 'ok') return;
       const arrayBuffer = await file.arrayBuffer();
       const doc = await openPdf(arrayBuffer, { fastImages: true }).promise;
       await hideEmbeddedMarkupLayer(doc);
@@ -7437,6 +7446,13 @@ export default function TakeoffViewerModule({
       setShowTextInput(false);
       setRectStartPoint(null);
       setIsDraggingRect(false);
+      addToast({
+        type: 'warning',
+        title: sent === 'failed' ? 'Could not add it to the project' : 'Opened on this computer only',
+        message: sent === 'failed'
+          ? 'The drawing is open here, but it is not saved in the project: teammates cannot see it. Use "Upload to project" next to Save to try again.'
+          : 'No project is open, so the drawing is not saved on the server. Open a project and use "Upload to project" to keep it.',
+      });
     } catch (err) {
       console.error('Failed to load PDF:', err);
       addToast({
@@ -17607,6 +17623,34 @@ export default function TakeoffViewerModule({
     if (!res.ok) throw new Error(`Upload failed (${res.status})`);
     return (await res.json()) as { id: string; filename: string };
   };
+  dropToProjectRef.current = async (file: File) => {
+    if (!(selectedProjectId || activeProjectId) || !onOpenUploadedDocument) return 'noproject';
+    try {
+      const saved = await uploadPdf(new Uint8Array(await file.arrayBuffer()), file.name);
+      if (!saved) return 'noproject';
+      addToast({ type: 'success', title: 'Added to the project', message: `${saved.filename} is in the project's drawings and open.` });
+      onOpenUploadedDocument(saved);
+      return 'ok';
+    } catch {
+      return 'failed';
+    }
+  };
+  /** Upload the drawing that is open on this computer only (the tag next to Save). */
+  const uploadOpenDrawing = async () => {
+    if (!pdfDoc || !onOpenUploadedDocument) return;
+    try {
+      const saved = await uploadPdf(await pdfDoc.getData(), fileName || 'drawing.pdf');
+      if (!saved) {
+        addToast({ type: 'warning', title: 'No project is open', message: 'Open a project first, then upload the drawing.' });
+        return;
+      }
+      try { saveNow(); } catch { /* ignore */ }
+      addToast({ type: 'success', title: 'Added to the project', message: `${saved.filename} is in the project's drawings.` });
+      onOpenUploadedDocument(saved);
+    } catch (err) {
+      addToast({ type: 'error', title: 'Upload failed', message: err instanceof Error ? err.message : String(err) });
+    }
+  };
   const runExtract = async (o: ExtractOptions) => {
     setPageDlg(null);
     if (!pdfDoc || o.pages.length === 0) return;
@@ -25438,6 +25482,20 @@ export default function TakeoffViewerModule({
                   <CombineIcon size={14} />
                   <span className="takeoff-toolbar-label">Combine</span>
                 </button>
+                {/* A drawing open on this computer only says so, and can be uploaded. */}
+                {pdfDoc && !documentId && (
+                  <button
+                    type="button"
+                    onClick={() => { void uploadOpenDrawing(); }}
+                    disabled={!(selectedProjectId || activeProjectId) || !onOpenUploadedDocument}
+                    className="inline-flex h-7 items-center gap-1.5 rounded-md border border-amber-500/50 bg-amber-500/10 px-2 text-[11px] font-semibold text-amber-600 hover:bg-amber-500/20 disabled:cursor-default disabled:opacity-80 dark:text-amber-400"
+                    title="This drawing is saved on this computer only: teammates cannot see it and it is lost if browser data is cleared. Click to upload it to the project."
+                    data-testid="toolbar-local-only"
+                  >
+                    <Upload size={12} />
+                    <span className="takeoff-toolbar-label">Saved on this computer only{(selectedProjectId || activeProjectId) && onOpenUploadedDocument ? ' - Upload to project' : ''}</span>
+                  </button>
+                )}
                 {/* Save the work (update 15). */}
                 <button
                   onClick={() => saveWorkRef.current()}
