@@ -185,7 +185,7 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 
 /** "Label" button on the bar: the caption / font / size / colour / B I U controls open under it,
  *  so the whole bar fits on one row. Closes on an outside click. */
-function LabelPopover({ children }: { children: React.ReactNode }) {
+function LabelPopover({ children }: { children: (close: () => void) => React.ReactNode }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -201,14 +201,14 @@ function LabelPopover({ children }: { children: React.ReactNode }) {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         className={clsx('flex h-8 items-center gap-1 rounded-md border px-2.5 text-[12px] font-semibold', open ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border bg-surface-primary text-content-primary hover:bg-surface-secondary')}
-        title="Label: caption, font, size, colour, bold / italic / underline"
+        title="Label: pick what the caption shows"
         data-testid="props-label-button"
       >
         Label <ChevronDown size={11} />
       </button>
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 flex w-[380px] flex-wrap items-center gap-x-2 gap-y-1.5 rounded-md border border-border bg-surface-elevated p-2 shadow-xl" data-testid="props-label-popover">
-          {children}
+        <div className="absolute left-0 top-full z-50 mt-1 w-44 rounded-md border border-border bg-surface-elevated shadow-xl" data-testid="props-label-popover">
+          {children(() => setOpen(false))}
         </div>
       )}
     </div>
@@ -222,17 +222,22 @@ function CaptionPicker({
   labelMode,
   onChange,
   disabled,
+  inline,
+  onClose,
 }: {
+  inline?: boolean;
+  onClose?: () => void;
   options: CaptionKey[];
   value: CaptionKey[] | undefined;
   labelMode?: 'all' | 'value' | 'name' | 'none';
   onChange: (v: CaptionKey[] | undefined) => void;
   disabled?: boolean;
 }) {
-  const [open, setOpen] = useState(false);
+  const [openState, setOpen] = useState(false);
+  const open = inline || openState;
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (!open) return;
+    if (!openState || inline) return;
     const close = (e: MouseEvent) => {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     };
@@ -245,7 +250,7 @@ function CaptionPicker({
       window.removeEventListener('mousedown', close);
       window.removeEventListener('keydown', esc);
     };
-  }, [open]);
+  }, [openState, inline]);
   // With no pick list yet, tick what the markup shows today.
   const primary = options.filter((o) => o !== 'label' && o !== 'subject').slice(0, 1);
   const current =
@@ -254,7 +259,7 @@ function CaptionPicker({
   const summary = value ? (value.length ? value.map((c) => CAPTION_LABELS[c]).join(', ') : 'None') : 'Default';
   return (
     <div className="relative shrink-0" ref={ref}>
-      <button
+      {!inline && <button
         type="button"
         disabled={disabled}
         onClick={() => setOpen((o) => !o)}
@@ -266,9 +271,9 @@ function CaptionPicker({
       >
         <span className="truncate">{summary}</span>
         <ChevronDown size={11} className="shrink-0" />
-      </button>
+      </button>}
       {open && (
-        <div className="absolute left-0 top-full z-50 mt-1 w-44 rounded-md border border-border bg-surface-elevated p-1 shadow-lg" role="listbox" data-testid="props-caption-list">
+        <div className={inline ? 'p-1' : 'absolute left-0 top-full z-50 mt-1 w-44 rounded-md border border-border bg-surface-elevated p-1 shadow-lg'} role="listbox" data-testid="props-caption-list">
           {options.map((c) => {
             const on = current.includes(c);
             return (
@@ -287,10 +292,10 @@ function CaptionPicker({
             );
           })}
           <div className="mt-1 flex justify-between border-t border-border px-1 pt-1">
-            <button type="button" className="text-[10px] text-content-tertiary underline hover:text-content-primary" onClick={() => { onChange(undefined); setOpen(false); }}>
+            <button type="button" className="text-[10px] text-content-tertiary underline hover:text-content-primary" onClick={() => { onChange(undefined); setOpen(false); onClose?.(); }}>
               Default
             </button>
-            <button type="button" className="rounded bg-oe-blue px-2 py-0.5 text-[10px] font-semibold text-white" onClick={() => setOpen(false)} data-testid="props-caption-close">
+            <button type="button" className="rounded bg-oe-blue px-2 py-0.5 text-[10px] font-semibold text-white" onClick={() => { setOpen(false); onClose?.(); }} data-testid="props-caption-close">
               Close
             </button>
           </div>
@@ -570,14 +575,15 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
       {extra}
         </Group>
       )}
-      {(measure || textCtl) && (
-        <LabelPopover>
       {measure && (
-      <Field label="Caption">
-        <CaptionPicker disabled={off} options={captionOptionsFor(type)} value={value.captions} labelMode={value.labelMode} onChange={(c) => onPatch({ captions: c })} />
-      </Field>
+        <LabelPopover>
+          {(close) => (
+            <CaptionPicker inline onClose={close} disabled={off} options={captionOptionsFor(type)} value={value.captions} labelMode={value.labelMode} onChange={(c) => onPatch({ captions: c })} />
+          )}
+        </LabelPopover>
       )}
-      {textCtl && (<>
+      {textCtl && (
+        <div className="flex h-8 shrink-0 items-center gap-1.5 rounded-md border border-border bg-surface-primary px-2" data-testid="props-group-text">
       <Field label="Label Font">
         <select disabled={off} value={value.labelFont ?? defaults.font} onChange={(e) => onPatch({ labelFont: e.target.value })} className={clsx(sel, 'w-24')} data-testid="props-font">
           {Array.from(new Set([...FONTS, value.labelFont ?? defaults.font])).map((f) => (
@@ -629,8 +635,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeig
           );
         })}
       </div>
-      </>)}
-        </LabelPopover>
+        </div>
       )}
       {totals && !hl && (
         <span className="flex h-8 shrink-0 select-none items-center gap-1.5 whitespace-nowrap rounded-md border border-border bg-surface-primary px-2.5 text-[12px] font-bold tabular-nums text-content-primary" data-testid="props-totals">
