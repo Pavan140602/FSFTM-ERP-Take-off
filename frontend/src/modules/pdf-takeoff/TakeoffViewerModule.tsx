@@ -2149,6 +2149,17 @@ const LEDGER_SHOW_KEY = 'takeoff.showLedger';
  *  from the toolbar restores the pre-collapse width. */
 const COLLAPSE_THRESHOLD = 48;
 
+/** The grid cells a label box (centre x, y, size w, h) touches. */
+function labelCells(b: { x: number; y: number; w: number; h: number }, cell: number): string[] {
+  const out: string[] = [];
+  const x0 = Math.floor((b.x - b.w / 2) / cell);
+  const x1 = Math.floor((b.x + b.w / 2) / cell);
+  const y0 = Math.floor((b.y - b.h / 2) / cell);
+  const y1 = Math.floor((b.y + b.h / 2) / cell);
+  for (let gx = x0; gx <= x1; gx++) for (let gy = y0; gy <= y1; gy++) out.push(`${gx},${gy}`);
+  return out;
+}
+
 function readPanelWidth(key: string, fallback: number, min: number, max: number): number {
   try {
     const v = Number(localStorage.getItem(key));
@@ -7197,6 +7208,8 @@ export default function TakeoffViewerModule({
    *  the label being dragged. */
   /** Each caption's grab area: centre, size and turn (radians), in canvas px. */
   const labelHitRef = useRef<Map<string, { x: number; y: number; w: number; h: number; a?: number }>>(new Map());
+  /** The same label boxes by grid cell, so two captions on one spot are found without comparing every pair. */
+  const labelGridRef = useRef<Map<string, { id: string; x: number; y: number; w: number; h: number }[]>>(new Map());
   const labelDragRef = useRef<{ id: string; startX: number; startY: number; dx0: number; dy0: number; before: Measurement } | null>(null);
   /** Label under the pointer / being moved: drawn with a move box + grip. */
   const [labelHoverId, setLabelHoverId] = useState<string | null>(null);
@@ -8861,6 +8874,7 @@ export default function TakeoffViewerModule({
     ctx.font = `${12 * dpr}px sans-serif`;
     // Label boxes are re-recorded on every paint (movable labels).
     labelHitRef.current.clear();
+    labelGridRef.current.clear();
     labelKnobRef.current.clear();
 
     /** Draw an annotation label with a semi-transparent background at (lx, ly).
@@ -9106,16 +9120,25 @@ export default function TakeoffViewerModule({
         // rectangle) would print over each other: the later one steps down
         // below the earlier one. A label the user moved or turned stays put.
         if (!(off && (off.dx !== 0 || off.dy !== 0)) && typeof m.labelRotation !== 'number') {
+          const cell = 96 * dpr;
           for (let guard = 0; guard < 6; guard++) {
             let hit: { x: number; y: number; w: number; h: number } | null = null;
-            for (const [oid, ob] of labelHitRef.current) {
-              if (oid === m.id) continue;
-              if (Math.abs(ob.x - lbox.x) < (ob.w + lbox.w) / 2 - 1 && Math.abs(ob.y - lbox.y) < (ob.h + lbox.h) / 2 - 1) { hit = ob; break; }
+            search: for (const key of labelCells(lbox, cell)) {
+              for (const ob of labelGridRef.current.get(key) ?? []) {
+                if (ob.id === m.id) continue;
+                if (Math.abs(ob.x - lbox.x) < (ob.w + lbox.w) / 2 - 1 && Math.abs(ob.y - lbox.y) < (ob.h + lbox.h) / 2 - 1) { hit = ob; break search; }
+              }
             }
             if (!hit) break;
             lbox.y = hit.y + hit.h / 2 + lbox.h / 2 + 2 * dpr;
             cy = lbox.y;
           }
+        }
+        for (const key of labelCells(lbox, 96 * dpr)) {
+          const bucket = labelGridRef.current.get(key);
+          const entry = { id: m.id, x: lbox.x, y: lbox.y, w: lbox.w, h: lbox.h };
+          if (bucket) bucket.push(entry);
+          else labelGridRef.current.set(key, [entry]);
         }
         labelHitRef.current.set(m.id, lbox);
       }
@@ -21522,6 +21545,12 @@ export default function TakeoffViewerModule({
    *  selection becomes the selection; a row inside keeps the whole
    *  selection, and the markup menu acts on all of it
    *  (OE-DELIVERY 2026-11-12-fsftm-ui). */
+  /** Excel-style list selection: exactly these rows. Stable, so the list can skip redrawing. */
+  const onLedgerSetSelection = useCallback((ids: string[]) => {
+    setSelectedLedgerIds(new Set(ids));
+    if (ids.length > 0) setSelectedMeasurementId(ids[ids.length - 1]!);
+  }, []);
+  const openLedgerManageColumns = useCallback(() => setManageColumnsOpen(true), []);
   const openListContextMenu = useCallback((e: React.MouseEvent, m: Measurement) => {
     const selNow = selectedLedgerIdsRef.current;
     const menuIds = selNow.has(m.id) ? [...selNow] : [m.id];
@@ -27800,11 +27829,7 @@ export default function TakeoffViewerModule({
                     onToggleSelectAll={toggleLedgerSelectAll}
                     checkboxes={false}
                     showTotals={false}
-                    onSetSelection={(ids) => {
-                      // Excel-style list selection: exactly these rows.
-                      setSelectedLedgerIds(new Set(ids));
-                      if (ids.length > 0) setSelectedMeasurementId(ids[ids.length - 1]!);
-                    }}
+                    onSetSelection={onLedgerSetSelection}
                     onAddToBoq={handleLedgerAddToBoq}
                     onCreateRfi={openRfiForMeasurement}
                     customColumns={customColumns}
@@ -27819,7 +27844,7 @@ export default function TakeoffViewerModule({
                     columnOrder={ledgerColumnOrder}
                     onColumnOrderChange={setLedgerColumnOrder}
                     customColumnTypes={customColumnTypes}
-                    onOpenManageColumns={() => setManageColumnsOpen(true)}
+                    onOpenManageColumns={openLedgerManageColumns}
                     pageLabels={displayPageLabels}
                     areaUnit={areaAreaUnit}
                     lengthUnit={displayUnitPref === 'auto' ? areaLengthUnit : displayUnitPref === 'ftin' ? 'ft' : displayUnitPref}

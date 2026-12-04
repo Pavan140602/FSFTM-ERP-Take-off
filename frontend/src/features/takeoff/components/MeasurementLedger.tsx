@@ -9,7 +9,7 @@
  * math so the component itself stays purely presentational.
  */
 
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, memo, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import clsx from 'clsx';
 import {
@@ -405,7 +405,7 @@ return (
   );
 }
 
-export function MeasurementLedger({
+function MeasurementLedgerBase({
   measurements,
   title,
   bare = false,
@@ -787,6 +787,67 @@ return map;
    * canvas). The flash class is removed after the CSS animation has had
    * time to play so a subsequent re-select on the same row re-runs it. */
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+
+  /* ── Only the rows in view are drawn ──────────────────────────────────
+   * With hundreds of markups the browser spent seconds laying out every row each
+   * time one was added. A long list now draws the rows on screen (plus a few above
+   * and below) and keeps the rest as blank space of the right height, so the
+   * scroll bar, Ctrl+A, sorting and export still cover every row. A short list,
+   * or one not measured yet, is drawn whole. */
+  const WINDOW_MIN_ROWS = 120;
+  const OVERSCAN = 14;
+  const [rowH, setRowH] = useState(28);
+  const [view, setView] = useState({ top: 0, h: 0 });
+  const listEmpty = rows.length === 0;
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    let raf = 0;
+    const read = () => {
+      raf = 0;
+      setView((v) => (v.top === el.scrollTop && v.h === el.clientHeight ? v : { top: el.scrollTop, h: el.clientHeight }));
+    };
+    const queue = () => { if (!raf) raf = requestAnimationFrame(read); };
+    read();
+    el.addEventListener('scroll', queue, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(queue) : null;
+    ro?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', queue);
+      ro?.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, [listEmpty]);
+  useEffect(() => {
+    if (rows.length <= WINDOW_MIN_ROWS) return;
+    const tr = scrollContainerRef.current?.querySelector<HTMLElement>('tr[data-measurement-id]');
+    const h = tr ? Math.round(tr.getBoundingClientRect().height) : 0;
+    if (h >= 16 && h !== rowH) setRowH(h);
+  }, [rows.length, view.h, rowH]);
+  const windowed = rows.length > WINDOW_MIN_ROWS && view.h > 0;
+  const winFirst = Math.max(0, Math.floor(Math.max(0, view.top - 32) / rowH) - OVERSCAN);
+  const winLast = Math.ceil((view.top + view.h) / rowH) + OVERSCAN;
+  /** Each group's place in the drawn sequence: header, rows (unless folded), subtotal rows. */
+  const groupMeta = (() => {
+    let cur = 0;
+    return rowsByGroup.map(([group, groupRows]) => {
+      const folded = collapsedGroups.has(group);
+      const hd = effGroupBy !== 'none' && effGroupBy !== 'group' ? 1 : 0;
+      const n = folded ? 0 : groupRows.length;
+      const sub = showTotals && effGroupBy !== 'none' ? Object.keys(subtotalByGroup.get(group)?.totals ?? {}).length : 0;
+      const start = cur;
+      cur += hd + n + sub;
+      return { start, hd, n, len: hd + n + sub };
+    });
+  })();
+  /** Where a row sits in the drawn sequence (to scroll to a row that is not drawn). */
+  const indexOfRow = (id: string): number => {
+    for (let gi = 0; gi < rowsByGroup.length; gi++) {
+      const at = rowsByGroup[gi]![1].findIndex((r) => r.measurement.id === id);
+      if (at >= 0) return groupMeta[gi]!.start + groupMeta[gi]!.hd + at;
+    }
+    return -1;
+  };
   useEffect(() => {
 if (!selectedMeasurementId) return;
 const container = scrollContainerRef.current;
@@ -794,7 +855,12 @@ if (!container) return;
 const row = container.querySelector<HTMLTableRowElement>(
   `tr[data-measurement-id="${CSS.escape(selectedMeasurementId)}"]`,
 );
-if (!row) return;
+if (!row) {
+  // Not drawn (outside the window): scroll to where it is, and it is drawn.
+  const at = indexOfRow(selectedMeasurementId);
+  if (at >= 0 && windowed) container.scrollTop = Math.max(0, at * rowH - container.clientHeight / 2);
+  return;
+}
 row.scrollIntoView({ behavior: 'smooth', block: 'center' });
 row.classList.add('ledger-row-flash');
 const timer = window.setTimeout(() => {
@@ -1256,7 +1322,18 @@ if (sortCol === col) {
               </td>
             </tr>
           )}
-          {rowsByGroup.map(([group, groupRows]) => {
+          {rowsByGroup.map(([group, groupRows], gi) => {
+            const mt = groupMeta[gi]!;
+            // A group wholly above or below the window is blank space of its height.
+            if (windowed && (mt.start + mt.len < winFirst || mt.start > winLast)) {
+              return (
+                <tr key={group || 'all'} aria-hidden="true" style={{ height: mt.len * rowH }}>
+                  <td colSpan={columnCount} className="p-0" />
+                </tr>
+              );
+            }
+            const rowLo = windowed ? Math.max(0, winFirst - (mt.start + mt.hd)) : 0;
+            const rowHi = windowed ? Math.min(mt.n, winLast - (mt.start + mt.hd) + 1) : mt.n;
             const color = groupColorMap[group] ?? '#3B82F6';
             const sub = subtotalByGroup.get(group);
             const folded = collapsedGroups.has(group);
@@ -1289,7 +1366,11 @@ if (sortCol === col) {
               )}
               <GroupRows
                 group={effGroupBy === 'none' ? 'All' : group}
-                groupRows={folded ? [] : groupRows}
+                groupRows={folded ? [] : windowed ? groupRows.slice(rowLo, Math.max(rowLo, rowHi)) : groupRows}
+                qtyTotal={groupRows.reduce((n, r) => n + (r.measurement.multiplier ?? 1), 0)}
+                spaceBefore={windowed && !folded ? rowLo * rowH : 0}
+                spaceAfter={windowed && !folded ? Math.max(0, mt.n - Math.max(rowLo, rowHi)) * rowH : 0}
+                spanCols={columnCount}
                 color={color}
                 colorOf={(g) => groupColorMap[g] ?? '#3B82F6'}
                 commentAuto={commentAuto}
@@ -1369,6 +1450,10 @@ if (sortCol === col) {
 
 /** Rows for a single group, followed by subtotal rows (one per unit). */
 function GroupRows({
+  qtyTotal,
+  spaceBefore,
+  spaceAfter,
+  spanCols,
   group,
   groupRows,
   color: _bucketColor,
@@ -1402,6 +1487,11 @@ function GroupRows({
   /** The measured value the Comments cell shows when nothing is typed. */
   commentAuto?: (m: Measurement) => string;
   subtotal?: GroupSubtotal;
+  /** Windowed list: the multiplier total of the whole group, and blank space for the rows not drawn. */
+  qtyTotal?: number;
+  spaceBefore?: number;
+  spaceAfter?: number;
+  spanCols?: number;
   selectedId: string | null;
   selectedIds?: ReadonlySet<string>;
   onToggleSelect?: (id: string) => void;
@@ -1430,6 +1520,7 @@ function GroupRows({
   const hasRowActions = Boolean(onAddToBoq) || Boolean(onCreateRfi);
   return (
 <>
+  {spaceBefore ? <tr aria-hidden="true" style={{ height: spaceBefore }}><td colSpan={spanCols} className="p-0" /></tr> : null}
   {groupRows.map(({ ordinal, measurement }) => {
     const selected = selectedId === measurement.id || Boolean(selectedIds?.has(measurement.id));
     // The markup's own group (the list may be grouped by another column).
@@ -1902,11 +1993,12 @@ function GroupRows({
       </tr>
     );
   })}
+  {spaceAfter ? <tr aria-hidden="true" style={{ height: spaceAfter }}><td colSpan={spanCols} className="p-0" /></tr> : null}
   {subtotal && Object.keys(subtotal.totals).length > 0 && (
     <>
       {Object.entries(subtotal.totals).map(([unit, total], ui, all) => {
         const disp = convertQuantity(total, unit, measurementSystem);
-        const qtySum = groupRows.reduce((n, r) => n + (r.measurement.multiplier ?? 1), 0);
+        const qtySum = qtyTotal ?? groupRows.reduce((n, r) => n + (r.measurement.multiplier ?? 1), 0);
         const isCount = subtotal.countOnly[unit] === true;
         return (
         <tr
@@ -1955,5 +2047,10 @@ function GroupRows({
 </>
   );
 }
+
+/** Memoised: the viewer re-renders on every mouse move while a markup is drawn, and with
+ *  hundreds of markups redrawing every row of the list each time froze the page. The list
+ *  now redraws only when its own data or settings change. */
+export const MeasurementLedger = memo(MeasurementLedgerBase);
 
 export default MeasurementLedger;

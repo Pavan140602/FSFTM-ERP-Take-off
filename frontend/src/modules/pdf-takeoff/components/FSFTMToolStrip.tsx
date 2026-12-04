@@ -119,9 +119,18 @@ export function FSFTMToolStrip({ tools, active, onSelect, areaRef, locked, onLoc
     setCanUp(el.scrollTop > 2);
     setCanDown(el.scrollTop + el.clientHeight < el.scrollHeight - 2);
   };
+  // Measured when the list is shown, resized or scrolled - NOT after every render: reading the
+  // scroll size forces the browser to lay the whole page out again, which took seconds once the
+  // Markups list held hundreds of rows.
   useEffect(() => {
     syncArrows();
-  });
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => syncArrows());
+    ro.observe(el);
+    return () => ro.disconnect();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, moreOpen]);
   const scrollBy = (dy: number) => listRef.current?.scrollBy({ top: dy, behavior: 'smooth' });
   void rows;
   void moreOpen;
