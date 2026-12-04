@@ -305,10 +305,11 @@ function CaptionPicker({
   );
 }
 
-export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubject, label, onLabel, onWallHeight, onPatch, totals, defaults, onAddToChest, onLayoutFraming, onCutout, popover, extra, onMirror }: Props) {
+export function FSFTMPropertiesBar({ mode, type, title, value, label, onWallHeight, onPatch, totals, defaults, onAddToChest, onLayoutFraming, onCutout, popover, extra, onMirror }: Props) {
   const [popOpen, setPopOpen] = useState(false);
   const [chestOpen, setChestOpen] = useState(false);
-  const [mirrorCopy, setMirrorCopy] = useState(true);
+  /** Mirror makes a copy beside the original; Shift+click flips the selection in place instead. */
+  const mirrorCopy = true;
   const off = mode === 'none';
   const areal = AREAL.has(type) && type !== 'count';
   /** A highlighter has only its colour and opacity. */
@@ -412,23 +413,15 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
                 )}
               </div>
             </div>
+            {popover.onResetDefault && (
+              <button type="button" onClick={() => { popover.onResetDefault?.(); setPopOpen(false); }} className="mt-1.5 h-6 w-full rounded text-[11px] font-medium text-content-secondary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="pop-reset-default">
+                Reset to the plain look
+              </button>
+            )}
           </div>
         )}
       </div>
-      {!hl && (subject !== undefined || label !== undefined) && (
-        <Group title="Name">
-      {!hl && subject !== undefined && (
-        <Field label="Subject">
-          <TextField value={subject} onCommit={(v) => onSubject?.(v)} placeholder="Subject" width="w-20" testId="props-subject" />
-        </Field>
-      )}
-      {!hl && label !== undefined && (
-        <Field label="Label">
-          <TextField value={label} onCommit={(v) => onLabel?.(v)} placeholder="Label" width="w-20" testId="props-label" />
-        </Field>
-      )}
-        </Group>
-      )}
+      {/* Subject / Label / Layer are edited in the dropdown under the tool name (one place, not two). */}
       <Group title={type === 'count' ? 'Marker' : hl ? 'Highlight' : 'Line'}>
       <Field label="Colour">
         {off ? (
@@ -667,7 +660,7 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
       </>)}
         </LabelPopover>
       )}
-      {totals && !hl && (
+      {totals && type === 'count' && (
         <>
           <Sep />
           <span className="shrink-0 select-none whitespace-nowrap text-[12px] font-bold tabular-nums text-content-primary" data-testid="props-totals">
@@ -726,48 +719,26 @@ export function FSFTMPropertiesBar({ mode, type, title, value, subject, onSubjec
           Lay out framing
         </button>
       )}
-      {popover && !off && (
-        <span className="flex shrink-0 items-center gap-0.5">
-          <button
-            type="button"
-            onClick={popover.onSetDefault}
-            className="h-6 rounded border border-border bg-surface-primary px-2 text-[11px] hover:bg-surface-secondary"
-            title={mode === 'selection' ? 'New markups of this kind start with this look (this project)' : 'This tool starts with this look every time (this project)'}
-            data-testid="props-set-default"
-          >
-            Set as Default
-          </button>
-          {popover.onResetDefault && (
-            <button type="button" onClick={popover.onResetDefault} className="h-6 rounded px-1.5 text-[11px] font-medium text-content-secondary hover:bg-surface-secondary hover:text-content-primary" title="Back to the plain look (black line, no fill)" data-testid="props-reset-default">
-              Reset
-            </button>
-          )}
-        </span>
-      )}
       {onMirror && mode === 'selection' && (
         <Group title="Mirror">
           <button
             type="button"
-            onClick={() => onMirror('h', mirrorCopy)}
+            onClick={(e) => onMirror('h', e.shiftKey ? !mirrorCopy : mirrorCopy)}
             className="flex h-6 items-center gap-1 rounded border border-border bg-surface-primary px-1.5 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
-            title={mirrorCopy ? 'Mirror a copy to the right of the selection (left-right)' : 'Flip the selection left-right in place'}
+            title="Mirror a copy to the right of the selection (left-right). Shift+click: flip the selection itself in place."
             data-testid="props-mirror-h"
           >
             <FlipHorizontal2 size={13} /><span className="sr-only">Left-Right</span>
           </button>
           <button
             type="button"
-            onClick={() => onMirror('v', mirrorCopy)}
+            onClick={(e) => onMirror('v', e.shiftKey ? !mirrorCopy : mirrorCopy)}
             className="flex h-6 items-center gap-1 rounded border border-border bg-surface-primary px-1.5 text-[11px] font-semibold text-content-primary hover:border-oe-blue/60 hover:bg-oe-blue/5"
-            title={mirrorCopy ? 'Mirror a copy below the selection (top-bottom)' : 'Flip the selection top-bottom in place'}
+            title="Mirror a copy below the selection (top-bottom). Shift+click: flip the selection itself in place."
             data-testid="props-mirror-v"
           >
             <FlipVertical2 size={13} /><span className="sr-only">Top-Bottom</span>
           </button>
-          <label className="flex shrink-0 cursor-pointer items-center gap-1" title="On: the mirror image is a new copy beside the original. Off: the selection itself is flipped.">
-            <input type="checkbox" checked={mirrorCopy} onChange={(e) => setMirrorCopy(e.target.checked)} className="h-3 w-3 accent-[#1f6fd1]" data-testid="props-mirror-copy" />
-            <span className={lab}>Copy</span>
-          </label>
         </Group>
       )}
       {onAddToChest && mode === 'selection' && (
