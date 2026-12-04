@@ -134,6 +134,18 @@ describe('pdf-pages', () => {
     expect(String(dicts[1]!.get(PDFName.of('RT')))).toBe('/Group');
     expect(String(dicts[1]!.get(PDFName.of('IRT')))).toBe(String(annots.get(0)));
   });
+  it('writes no dimension text when the caption is switched off (an empty caption), but still does with no caption', async () => {
+    const m = { id: 'p2', type: 'polyline', page: 1, points: [{ x: 10, y: 10 }, { x: 100, y: 50 }], value: 3, unit: 'm', label: '', annotation: '', group: 'General' } as unknown as Measurement;
+    const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
+    const count = async (caption: AnnotInput['caption']) => {
+      const byPage = new Map<number, AnnotInput[]>([[1, [{ m, color: '#ff0000', toPdf, text: '', dim: '3 m', caption }]]]);
+      const r = await saveVectorPdf(await threePages(), byPage, makeSnapshot([m], { 1: 1 }, { 1: { w: 600, h: 400 } }));
+      const d = await PDFDocument.load(r.bytes);
+      return d.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray).size();
+    };
+    expect(await count(undefined)).toBe(2);
+    expect(await count({ center: { x: 50, y: 300 }, angle: 0, lines: [] })).toBe(1);
+  });
   it('puts a styled text box on the sheet as its on-screen picture, with its text kept', async () => {
     const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='), (ch) => ch.charCodeAt(0));
     const tb = { id: 'T1', type: 'text', page: 1, points: [{ x: 20, y: 30 }], width: 120, height: 40, text: 'Hello', textStyle: { font: 'Calibri' }, value: 0, unit: '', label: '', annotation: 'Text 1', group: 'General' } as unknown as Measurement;

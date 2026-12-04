@@ -17976,7 +17976,7 @@ export default function TakeoffViewerModule({
         const v = measurementLabel(m, scaleForMeasurement(pageScales, m.page, m.points), measurementSystem, areaAreaUnitRef.current);
         if (v) lines.push({ text: v, size: 12, color: markupColor, ...lf, y: 0, align: 'left' });
       }
-      return lines.length ? { center: c, angle: 0, lines } : undefined;
+      return { center: c, angle: 0, lines };
     }
     // Anchor per type, as the canvas passes it to drawLabelStack.
     let at: { x: number; y: number } | null = null;
@@ -18007,7 +18007,9 @@ export default function TakeoffViewerModule({
     const showName = showLabels && (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
     const showMaterial = showLabels && (second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText) && !(m.captions && !m.captions.some((c) => TEXT_CAPTIONS.has(c))));
     const showValue = showDimensions && (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : labelShowDimension && parts.value) && value.length > 0;
-    if (!showName && !showMaterial && !showValue) return undefined;
+    // Everything switched off: an EMPTY caption (not "none"), so the exporter does not
+    // fall back to printing the plain dimension text.
+    if (!showName && !showMaterial && !showValue) return { center: at, angle: 0, lines: [] };
     let angle = 0;
     if (polyAngle !== undefined) angle = polyAngle;
     else if ((m.type === 'distance' || m.type === 'polyline') && P.length >= 2) {
@@ -18125,6 +18127,7 @@ export default function TakeoffViewerModule({
           text: [m.customFields?.Subject, m.annotation].filter(Boolean).join(' - '),
           // The dimension as the sheet caption shows it (update 22).
           dim: (() => {
+            if (!showDimensions) return undefined; // switched off: no plain dimension text either
             if (m.type === 'count') return `${m.points.length} ea`;
             if (isAnnotationType(m.type) || m.type === 'angle' || !(Number(m.value) > 0)) return undefined;
             const u = String(m.unit || '');
