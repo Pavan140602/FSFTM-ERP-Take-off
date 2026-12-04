@@ -15,7 +15,7 @@ const ModuleVideosPanel = lazy(() => import('./ModuleVideosPanel'));
  *  room (OE-DELIVERY 2026-11-04-takeoff-workarea). */
 function useTakeoffCompact(pathname: string): boolean {
   const read = () => {
-    try { return pathname.startsWith('/takeoff') && localStorage.getItem('takeoff.compactHeader') !== '0'; } catch { return false; }
+    try { return pathname.startsWith('/takeoff') && localStorage.getItem('takeoff.compactHeader.v2') !== '0'; } catch { return false; }
   };
   const [on, setOn] = useState(read);
   useEffect(() => {

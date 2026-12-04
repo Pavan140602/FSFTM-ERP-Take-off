@@ -1729,10 +1729,10 @@ export function TakeoffPage() {
   /** Compact header: the page header, info card and tabs shrink to one slim
    *  bar so the drawing gets the room. */
   const [compactHeader, setCompactHeader] = useState<boolean>(() => {
-    try { return localStorage.getItem('takeoff.compactHeader') !== '0'; } catch { return true; }
+    try { return localStorage.getItem('takeoff.compactHeader.v2') !== '0'; } catch { return true; }
   });
   useEffect(() => {
-    try { localStorage.setItem('takeoff.compactHeader', compactHeader ? '1' : '0'); } catch { /* ignore */ }
+    try { localStorage.setItem('takeoff.compactHeader.v2', compactHeader ? '1' : '0'); } catch { /* ignore */ }
     window.dispatchEvent(new Event('takeoff-compact-change'));
   }, [compactHeader]);
 
