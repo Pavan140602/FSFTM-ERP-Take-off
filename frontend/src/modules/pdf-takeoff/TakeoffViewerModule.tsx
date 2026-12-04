@@ -1342,8 +1342,9 @@ interface MeasurementGroup {
   color: string;
 }
 
-const MEASUREMENT_GROUPS: MeasurementGroup[] = [
-  { name: 'General', color: '#3B82F6' },
+/** Groups no longer offered in the Layer / Group pick-list (they are not Tool Chest groups,
+ *  user request 2026-12-04). Markups already in one keep it, and its colour. */
+const RETIRED_GROUPS: MeasurementGroup[] = [
   { name: 'Structural', color: '#EF4444' },
   { name: 'Electrical', color: '#F59E0B' },
   { name: 'Plumbing', color: '#8B5CF6' },
@@ -1351,6 +1352,10 @@ const MEASUREMENT_GROUPS: MeasurementGroup[] = [
   { name: 'Finishing', color: '#22C55E' },
   { name: 'Excavation', color: '#92400E' },
   { name: 'Concrete', color: '#6B7280' },
+];
+
+const MEASUREMENT_GROUPS: MeasurementGroup[] = [
+  { name: 'General', color: '#3B82F6' },
   /* Cold-formed steel estimation groups — these map 1:1 to the CFS
    * Estimation tabs (Estimating → Estimation → CFS Estimation), so a
    * multi-selected ledger export can land in the right tab. */
@@ -1653,7 +1658,7 @@ const findTextAnnotationAt = (
 /** Built-in group colours. Custom groups add their colours at runtime via the
  *  component's `groupColorMap` memo (issue #313). */
 const BASE_GROUP_COLORS: Record<string, string> = Object.fromEntries(
-  MEASUREMENT_GROUPS.map((g) => [g.name, g.color]),
+  [...RETIRED_GROUPS, ...MEASUREMENT_GROUPS].map((g) => [g.name, g.color]),
 );
 
 /** Miter-join polyline offset (used by the Offset feature).
