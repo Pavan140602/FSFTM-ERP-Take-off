@@ -8975,10 +8975,10 @@ export default function TakeoffViewerModule({
       // A markup's own Caption choice wins over the global switches (FSFTM):
       // "Label, Length" on a markup shows its length even when the toolbar
       // Values / Colours dimension switches are off (update 23).
-      const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
+      const showName = showLabels && (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
       // A tool's Label is also kept as the Material field; don't print it twice.
-      const showMaterial = second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
-      const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
+      const showMaterial = showLabels && (second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText) && !(m.captions && !m.captions.some((c) => TEXT_CAPTIONS.has(c))));
+      const showValue = showDimensions && (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : labelShowDimension && parts.value) && value.length > 0;
       // Label rotation: for linear measurements (distance, polyline), rotate
       // the pill to match the line direction — horizontal line → horizontal
       // text, vertical → vertical, angular → angular. Other types stay horizontal.
@@ -18004,9 +18004,9 @@ export default function TakeoffViewerModule({
     const value = m.type === 'area' && m.isDeduction && rawValue ? `- ${rawValue}` : rawValue;
     const valueLines = slope && value ? [`Slope ${slope}`, value] : [value];
     const parts = labelParts(m.labelMode);
-    const showName = (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
-    const showMaterial = second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText);
-    const showValue = (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : showDimensions && labelShowDimension && parts.value) && value.length > 0;
+    const showName = showLabels && (m.captions ? m.captions.some((c) => TEXT_CAPTIONS.has(c)) : labelShowName && parts.name) && name.length > 0;
+    const showMaterial = showLabels && (second !== null ? material.length > 0 : labelShowMaterial && parts.material && material.length > 0 && !(showName && material === labelText) && !(m.captions && !m.captions.some((c) => TEXT_CAPTIONS.has(c))));
+    const showValue = showDimensions && (m.captions ? m.captions.some((c) => !TEXT_CAPTIONS.has(c)) : labelShowDimension && parts.value) && value.length > 0;
     if (!showName && !showMaterial && !showValue) return undefined;
     let angle = 0;
     if (polyAngle !== undefined) angle = polyAngle;
