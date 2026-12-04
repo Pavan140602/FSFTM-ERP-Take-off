@@ -36,20 +36,16 @@ export function isPageFullscreen(): boolean {
   return typeof document !== 'undefined' && !!document.fullscreenElement;
 }
 
+/** PDF Measurements opens in the normal page (the ERP header and the
+ *  Measurements / Documents tabs above it). The full-window Workspace and
+ *  full-screen switch were taken out at the user's request (2026-12-04), so
+ *  an old saved choice no longer applies. */
 export function readViewPref(): ViewPref {
-  try {
-    return localStorage.getItem('takeoff.viewMode') === 'normal' ? 'normal' : 'fullscreen';
-  } catch {
-    return 'fullscreen';
-  }
+  return 'normal';
 }
 
 export function readWorkspace(): boolean {
-  try {
-    return localStorage.getItem('takeoff.fsftmWorkspace') !== '0';
-  } catch {
-    return true;
-  }
+  return false;
 }
 
 function setPref(pref: ViewPref) {
@@ -86,6 +82,8 @@ function lockEsc() {
 
 /** Full screen for the whole workspace (keeps the choice). */
 export function enterFullscreen(): void {
+  // Full screen / full-window workspace is switched off: the normal page stays.
+  if (typeof window !== 'undefined') return;
   setPref('fullscreen');
   setWorkspace(true);
   if (isPageFullscreen()) {

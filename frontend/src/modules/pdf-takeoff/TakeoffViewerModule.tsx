@@ -580,7 +580,6 @@ import {
   VIEW_PREF_KEY,
   WORKSPACE_KEY,
   enterFullscreen,
-  exitFullscreen,
   isPageFullscreen,
   readViewPref,
   readWorkspace,
@@ -3732,10 +3731,6 @@ export default function TakeoffViewerModule({
   const [viewPref] = useSharedState<ViewPref>(VIEW_PREF_KEY, readViewPref);
   const viewPrefRef = useRef(viewPref);
   viewPrefRef.current = viewPref;
-  const chooseViewMode = (mode: ViewPref) => {
-    if (mode === 'fullscreen') enterFullscreen();
-    else exitFullscreen();
-  };
 
   /* ── Fullscreen measuring mode ────────────────────────────────────────
    * Expands the whole viewer row (strips + canvas) to the viewport, the
@@ -23928,9 +23923,6 @@ export default function TakeoffViewerModule({
                 { label: 'Show Labels', checked: showLabels, onClick: () => setShowLabels((x) => !x) },
                 { label: 'Show Dimensions', checked: showDimensions, onClick: () => setShowDimensions((x) => !x) },
                 { label: 'Mark Overlapping Markups (×2)', checked: showStacked, onClick: () => setShowStacked((x) => !x), testId: 'fsftm-view-stacked' },
-                { separator: true },
-                { label: 'Full Screen', shortcut: 'F11', checked: isTakeoffFullscreen, onClick: () => toggleTakeoffFullscreen() },
-                { label: 'Full-window Workspace', checked: fsftmWorkspace, onClick: () => setFSFTMWorkspace((w) => !w), testId: 'fsftm-view-workspace' },
               ],
             },
             {
@@ -24042,26 +24034,6 @@ export default function TakeoffViewerModule({
               ],
             },
           ]}
-          right={
-            <div className="flex items-center gap-2">
-            {/* Workspace (user request 2026-11-27): one click switches between
-                the normal ERP page and full screen. */}
-            <button
-              type="button"
-              onClick={() => chooseViewMode(isTakeoffFullscreen ? 'normal' : 'fullscreen')}
-              className={clsx(
-                'flex items-center gap-1 rounded border px-2 py-0.5 text-[11px] hover:bg-surface-tertiary',
-                isTakeoffFullscreen ? 'border-oe-blue bg-oe-blue/10 text-oe-blue' : 'border-border text-content-secondary',
-              )}
-              title={isTakeoffFullscreen ? 'Exit workspace: back to the normal screen' : 'Workspace: full screen'}
-              aria-pressed={isTakeoffFullscreen}
-              data-testid="fsftm-workspace-toggle"
-            >
-              {isTakeoffFullscreen ? <Minimize2 size={12} /> : <Maximize2 size={12} />}
-              {isTakeoffFullscreen ? 'Exit workspace' : 'Workspace'}
-            </button>
-            </div>
-          }
         />
       )
       ))}
