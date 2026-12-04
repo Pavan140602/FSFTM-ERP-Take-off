@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PDFArray, PDFDocument, PDFHexString, PDFName, degrees } from 'pdf-lib';
+import { PDFArray, PDFDict, PDFDocument, PDFHexString, PDFName, degrees } from 'pdf-lib';
 import { editPages, extractPages, planPageMap, makeSnapshot, saveVectorPdf, rotatePoint, type AnnotInput } from './pdf-pages';
 import type { Measurement } from '../../../features/takeoff/lib/takeoff-types';
 
@@ -163,5 +163,37 @@ describe('combine + blank (u21)', () => {
     expect(r.offsets).toEqual([0, 2]);
     const d = await PDFDocument.load(r.bytes);
     expect(Math.round(d.getPage(2).getWidth())).toBe(1224);
+  });
+});
+
+describe('multi-point lines in the saved PDF', () => {
+  const toPdf = (p: { x: number; y: number }) => ({ x: p.x, y: 400 - p.y });
+  const one = async (m: Measurement) => {
+    const base = await threePages();
+    const snap = makeSnapshot([m], { 1: 1 }, { 1: { w: 600, h: 400 } });
+    const out = await saveVectorPdf(base, new Map<number, AnnotInput[]>([[1, [{ m, color: '#ff0000', toPdf, text: '' }]]]), snap);
+    const d = await PDFDocument.load(out.bytes);
+    const an = d.getPage(0).node.lookup(PDFName.of('Annots'), PDFArray);
+    const a = an.lookup(0, PDFDict);
+    return { subtype: String(a.get(PDFName.of('Subtype'))), vertices: (a.lookup(PDFName.of('Vertices')) as PDFArray | undefined)?.size() ?? 0, count: an.size() };
+  };
+  const mk = (type: string, points: { x: number; y: number }[]) => ({ id: 'x', type, page: 1, points, value: 0, unit: '', label: '', annotation: '', group: 'General' } as unknown as Measurement);
+  it('a Polyline (type line with several points) keeps every corner', async () => {
+    const r = await one(mk('line', [{ x: 10, y: 10 }, { x: 60, y: 80 }, { x: 110, y: 10 }, { x: 160, y: 90 }]));
+    expect(r.subtype).toBe('/PolyLine');
+    expect(r.vertices).toBe(8);
+  });
+  it('a two-point line stays a plain Line', async () => {
+    expect((await one(mk('line', [{ x: 10, y: 10 }, { x: 160, y: 90 }]))).subtype).toBe('/Line');
+  });
+  it('an arc follows its curve', async () => {
+    const r = await one(mk('arc', [{ x: 10, y: 100 }, { x: 100, y: 20 }, { x: 190, y: 100 }]));
+    expect(r.subtype).toBe('/PolyLine');
+    expect(r.vertices).toBe(2 * 49);
+  });
+  it('an angle keeps both arms', async () => {
+    const r = await one(mk('angle', [{ x: 10, y: 10 }, { x: 100, y: 100 }, { x: 190, y: 20 }]));
+    expect(r.subtype).toBe('/PolyLine');
+    expect(r.vertices).toBe(6);
   });
 });

@@ -10,7 +10,7 @@
  * page change: `pageMap` says where each original page went.
  */
 import { countShapeParts, isLineShape, countRadius } from './count-shapes';
-import { calloutGeom, rotatePoint as rotateAbout } from './fsftm-markups';
+import { arcSamplePoints, calloutGeom, rotatePoint as rotateAbout } from './fsftm-markups';
 import { resolveCalloutStyle, layoutTextBox } from './text-box';
 import {
   PDFArray,
@@ -380,7 +380,8 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
     const { m, color, toPdf, text, dim, caption: cap, strokeW, dotR } = it;
     if (!m.points || m.points.length === 0) continue;
     groupHead = null;
-    const pts = m.points.map(toPdf);
+    // An arc is written along its curve, not as the chord between its ends.
+    const pts = m.type === 'arc' && m.points.length >= 3 ? arcSamplePoints(m.points, 48).map(toPdf) : m.points.map(toPdf);
     // Display axes in PDF space: right and up as the sheet is SHOWN.
     const o0 = toPdf({ x: 0, y: 0 });
     const ux = sub(toPdf({ x: 1, y: 0 }), o0);
@@ -503,7 +504,7 @@ function addAnnots(doc: PDFDocument, pageIndex: number, items: AnnotInput[], fon
         const cy = pts.reduce((a, q) => a + q.y, 0) / pts.length;
         label(dim, { x: cx, y: cy }, 9);
       }
-    } else if (OPEN.has(m.type) && pts.length >= 2) {
+    } else if ((OPEN.has(m.type) || m.type === 'arc' || m.type === 'angle' || (m.type === 'line' && pts.length > 2)) && pts.length >= 2) {
       const rect = bbox(pts, pad + (dotR ?? 0));
       let ops = `${strokeHead}${pathOps(pts, false)}\nS`;
       if (dotR && dotR > 0) ops += `\n${C.map(n2).join(' ')} rg ${pts.map((q) => `${ellipseOps(q.x, q.y, dotR, dotR)} f`).join('\n')}`;
