@@ -321,6 +321,12 @@ export function structuralSets(library: LibraryFolderLike[]): ChestSet[] {
   }));
 }
 
+/** The built-in structural sets (AISC shapes, SSMA cold-formed members) are no longer offered:
+ *  they are dropped from a saved chest, and the chest only holds the user's own tools. */
+export function withoutStructuralSets(sets: ChestSet[]): ChestSet[] {
+  return sets.filter((s) => !s.id.startsWith('zs-') && !s.id.startsWith('lib-'));
+}
+
 /** Add the structural sets once (or again on request); kept sets are not duplicated. */
 export function withStructuralSets(sets: ChestSet[], library: LibraryFolderLike[], force = false): ChestSet[] {
   // Pure (no write here): React may run this twice; markStructuralSeeded()

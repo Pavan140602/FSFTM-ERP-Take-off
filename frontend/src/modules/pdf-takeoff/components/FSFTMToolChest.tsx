@@ -8,13 +8,16 @@ import { useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import NumberCombo from './NumberCombo';
 import ColorPicklist from './ColorPicklist';
+import CountShapePicker from './CountShapePicker';
+import type { CountShape } from '../data/count-shapes';
+import type { LineStyle, ToolStyle } from '../data/fsftm-style';
 import type { ToolIcon } from './fsftm-icons';
 import {
   ChevronDown,
   ChevronRight,
   FolderPlus,
   LayoutGrid,
-  Library,
+  Info,
   SquarePlus,
   List,
   Paintbrush,
@@ -64,8 +67,6 @@ interface Props {
   children?: ReactNode;
   /** Tool types offered by "New tool". */
   toolTypes: { tool: string; label: string }[];
-  /** Re-add the structural (W / WT / HSS / L / CFS / deck) tool sets. */
-  onAddStructural?: () => void;
 }
 
 const DASH: Record<string, string | undefined> = { dashed: '5 3', dotted: '1 3', dashdot: '7 3 1 3' };
@@ -107,20 +108,27 @@ function ShapeGlyph({ fam, color }: { fam: ShapeFamily; color: string }) {
 }
 
 
-/** Inline "New tool" form for a set. */
-function NewToolForm({ toolTypes, onSave, onCancel }: { toolTypes: { tool: string; label: string }[]; onSave: (it: ChestItem) => void; onCancel: () => void }) {
-  const [tool, setTool] = useState(toolTypes.some((t) => t.tool === 'distance') ? 'distance' : toolTypes[0]?.tool ?? 'distance');
-  const [subject, setSubject] = useState('');
-  const [label, setLabel] = useState('');
-  const [name, setName] = useState('');
-  // A new tool starts plain: black line (no fill); the user styles it.
-  const [color, setColor] = useState('#000000');
-  const [width, setWidth] = useState(2);
-  const [line, setLine] = useState<'solid' | 'dashed' | 'dotted' | 'dashdot'>('solid');
+/** The tool form: "New tool" for a set, and a tool's Properties (its info) when
+ *  editing. The Look starts EMPTY: a colour, width or style the user does not
+ *  set is left out of the tool, so the colour picked later on the top bar is the
+ *  one that shows. A count tool gets a marker shape and size, an area tool a fill. */
+function ToolForm({ toolTypes, initial, onSave, onCancel }: { toolTypes: { tool: string; label: string }[]; initial?: ChestItem; onSave: (it: ChestItem) => void; onCancel: () => void }) {
+  const st = initial?.style ?? {};
+  const [tool, setTool] = useState(initial?.tool ?? (toolTypes.some((t) => t.tool === 'distance') ? 'distance' : toolTypes[0]?.tool ?? 'distance'));
+  const [subject, setSubject] = useState(initial?.subject ?? '');
+  const [label, setLabel] = useState(initial?.label ?? '');
+  const [color, setColor] = useState<string | undefined>(st.color);
+  const [width, setWidth] = useState<number | undefined>(st.strokeWidth);
+  const [line, setLine] = useState<LineStyle | undefined>(st.lineStyle);
+  const [fill, setFill] = useState<string | undefined>(st.fillColor);
+  const [shape, setShape] = useState<CountShape | undefined>(st.countShape);
+  const [size, setSize] = useState<number | undefined>(st.countSize);
+  const isCount = tool === 'count';
+  const isAreal = AREAL.has(tool);
   const fam = shapeFamily(label, subject);
   const inp = 'h-6 w-full rounded border border-border bg-surface-primary px-1 text-[11px]';
   return (
-    <div className="space-y-1 border-t border-border p-1.5 text-[10px]" data-testid="chest-new-tool">
+    <div className="space-y-1 border-t border-border p-1.5 text-[10px]" data-testid={initial ? 'chest-edit-tool' : 'chest-new-tool'}>
       <div className="grid grid-cols-[52px_1fr] items-center gap-1">
         <span className="text-content-tertiary">Type</span>
         <select value={tool} onChange={(e) => setTool(e.target.value)} className={inp} data-testid="chest-new-type">
@@ -130,41 +138,61 @@ function NewToolForm({ toolTypes, onSave, onCancel }: { toolTypes: { tool: strin
         <input value={subject} onChange={(e) => setSubject(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="W Beam" className={inp} data-testid="chest-new-subject" />
         <span className="text-content-tertiary">Label</span>
         <input value={label} onChange={(e) => setLabel(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder="W12X26" className={inp} data-testid="chest-new-label" />
-        <span className="text-content-tertiary">Name</span>
-        <input value={name} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => e.stopPropagation()} placeholder={label || subject || 'Tool name'} className={inp} data-testid="chest-new-name" />
         <span className="text-content-tertiary">Look</span>
-        <span className="flex items-center gap-1">
-          <ColorPicklist value={color} onChange={(c) => c && setColor(c)} title="Colour" testId="chest-tool-colour" size={22} />
-          <NumberCombo value={width} onChange={setWidth} presets={[0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20]} unit="px" min={0.5} max={50} step={0.5} title="Line width" testId="chest-new-width" inputClass="w-9" />
-          <select value={line} onChange={(e) => setLine(e.target.value as typeof line)} className="h-6 min-w-0 flex-1 rounded border border-border bg-surface-primary px-1 text-[11px]">
-            <option value="solid">Solid</option>
-            <option value="dashed">Dashed</option>
-            <option value="dotted">Dotted</option>
-            <option value="dashdot">Dash-dot</option>
-          </select>
+        <span className="flex flex-wrap items-center gap-1">
+          <ColorPicklist value={color ?? '#000000'} onChange={(c) => c && setColor(c)} title="Colour (leave it to use the colour chosen on the top bar)" testId="chest-tool-colour" size={22} />
+          {isCount ? (
+            <>
+              <CountShapePicker value={shape ?? 'circle'} color={color ?? '#000000'} onChange={(s) => setShape(s)} />
+              <NumberCombo value={size ?? 30} onChange={(v) => setSize(v)} presets={[10, 15, 20, 25, 30, 40, 50, 60, 80]} unit="size" min={1} max={100} step={1} title="Marker size" testId="chest-new-count-size" inputClass="w-9" />
+            </>
+          ) : (
+            <>
+              {isAreal && (
+                <ColorPicklist value={fill ?? null} allowNone onChange={(c) => setFill(c ?? undefined)} title="Fill colour (none by default)" testId="chest-tool-fill" size={22} />
+              )}
+              <NumberCombo value={width ?? 2} onChange={(v) => setWidth(v)} presets={[0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20]} unit="px" min={0.5} max={50} step={0.5} title="Line width" testId="chest-new-width" inputClass="w-9" />
+              <select value={line ?? 'solid'} onChange={(e) => setLine(e.target.value as LineStyle)} className="h-6 min-w-0 flex-1 rounded border border-border bg-surface-primary px-1 text-[11px]">
+                <option value="solid">Solid</option>
+                <option value="dashed">Dashed</option>
+                <option value="dotted">Dotted</option>
+                <option value="dashdot">Dash-dot</option>
+              </select>
+            </>
+          )}
         </span>
       </div>
       {fam && <p className="text-content-tertiary">Shows as: <b>{FAMILY_NAMES[fam]}</b></p>}
       <div className="flex justify-end gap-1 pt-0.5">
-        <button type="button" onClick={onCancel} className="rounded px-2 py-0.5 text-content-secondary hover:bg-surface-tertiary">Cancel</button>
+        <button type="button" onClick={onCancel} className="rounded px-2 py-0.5 text-content-secondary hover:bg-surface-tertiary">{initial ? 'Close' : 'Cancel'}</button>
         <button
           type="button"
-          disabled={!label.trim() && !subject.trim() && !name.trim()}
+          disabled={!label.trim() && !subject.trim()}
           onClick={() => {
             const lab = label.trim().toUpperCase() || undefined;
+            const subj = subject.trim() || (fam ? FAMILY_NAMES[fam] : undefined);
+            const style: ToolStyle = { ...(initial?.style ?? {}) };
+            // Only what the user set: a field left alone stays out of the tool.
+            const put = <K extends keyof ToolStyle>(k: K, v: ToolStyle[K] | undefined) => { if (v === undefined) delete style[k]; else style[k] = v; };
+            put('color', color);
+            if (isCount) { put('countShape', shape); put('countSize', size); put('strokeWidth', undefined); put('lineStyle', undefined); put('fillColor', undefined); }
+            else { put('strokeWidth', width); put('lineStyle', line); put('fillColor', isAreal ? fill : undefined); put('countShape', undefined); put('countSize', undefined); }
+            const autoName = lab || subj || tool;
+            const keepName = initial && initial.name !== (initial.label || initial.subject || initial.tool) ? initial.name : autoName;
             onSave({
-              id: newId('tool'),
-              name: name.trim() || lab || subject.trim() || tool,
+              ...(initial ?? {}),
+              id: initial?.id ?? newId('tool'),
+              name: keepName,
               tool,
-              subject: subject.trim() || (fam ? FAMILY_NAMES[fam] : undefined),
+              subject: subj,
               label: lab,
-              style: { color, strokeWidth: width, lineStyle: line },
+              style,
             });
           }}
           className="rounded bg-oe-blue px-2 py-0.5 font-semibold text-white disabled:opacity-40"
           data-testid="chest-new-save"
         >
-          Save tool
+          {initial ? 'Save changes' : 'Save tool'}
         </button>
       </div>
     </div>
@@ -207,8 +235,10 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
   );
 }
 
-export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection, selectionCount, activeItemId, iconFor, typeLabel, children, toolTypes, onAddStructural }: Props) {
+export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection, selectionCount, activeItemId, iconFor, typeLabel, children, toolTypes }: Props) {
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
+  /** The tool whose Properties (info) are open for editing. */
+  const [editing, setEditing] = useState<{ setId: string; itemId: string } | null>(null);
   const [view, setView] = useState<'icons' | 'list'>(() => {
     try { return localStorage.getItem('takeoff.toolChest.view') === 'list' ? 'list' : 'icons'; } catch { return 'icons'; }
   });
@@ -263,18 +293,6 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
     <div className="flex flex-col gap-2" data-testid="fsftm-tool-chest">
       <div className="flex items-center gap-1 border-b border-border pb-1.5">
         <span className="flex-1 text-[11px] font-bold uppercase tracking-wider text-content-tertiary">Tool Chest</span>
-        {onAddStructural && (
-          <button
-            type="button"
-            onClick={onAddStructural}
-            className="flex h-6 w-6 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
-            title="Add the structural tool sets (W, WT, HSS, L, CFS, deck)"
-            aria-label="Add structural tool sets"
-            data-testid="chest-add-structural"
-          >
-            <Library size={14} />
-          </button>
-        )}
         <button
           type="button"
           onClick={() => onChange(addSet(sets, `Tool Set ${sets.length}`))}
@@ -456,12 +474,25 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
               );
             })()}
             {creatingIn === set.id && (
-              <NewToolForm
+              <ToolForm
                 toolTypes={toolTypes}
                 onCancel={() => setCreatingIn(null)}
                 onSave={(it) => { onChange(addItem(sets, set.id, it)); setCreatingIn(null); }}
               />
             )}
+            {editing?.setId === set.id && (() => {
+              const it = set.items.find((x) => x.id === editing.itemId);
+              if (!it) return null;
+              return (
+                <ToolForm
+                  key={it.id}
+                  initial={it}
+                  toolTypes={toolTypes}
+                  onCancel={() => setEditing(null)}
+                  onSave={(next) => { onChange(patchItem(sets, it.id, next)); setEditing(null); }}
+                />
+              );
+            })()}
             {open && (
               set.items.length === 0 ? (
                 <p className="px-2 py-2 text-[10px] italic text-content-tertiary">
@@ -476,7 +507,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                         draggable
                         onDragStart={() => setDragId(item.id)}
                         onDragEnd={() => { setDragId(null); setDropSet(null); }}
-                        onClick={() => (set.mode === 'properties' && selectionCount > 0 ? onApply(item) : onUse(item))}
+                        onClick={() => (set.mode === 'properties' ? (selectionCount > 0 ? onApply(item) : setEditing({ setId: set.id, itemId: item.id })) : onUse(item))}
                         onDoubleClick={() => setRenaming(item.id)}
                         onContextMenu={(e) => openItemMenu(e, set.id, item.id)}
                         className={clsx(
@@ -518,7 +549,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                     >
                       <button
                         type="button"
-                        onClick={() => (set.mode === 'properties' && selectionCount > 0 ? onApply(item) : onUse(item))}
+                        onClick={() => (set.mode === 'properties' ? (selectionCount > 0 ? onApply(item) : setEditing({ setId: set.id, itemId: item.id })) : onUse(item))}
                         className="flex min-w-0 flex-1 items-center gap-2 text-left"
                         data-testid={`chest-item-${item.id}`}
                       >
@@ -572,6 +603,9 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                 close();
               }}>
                 <Copy size={13} />Duplicate
+              </button>
+              <button type="button" role="menuitem" className={row} data-testid="chest-menu-info" onClick={() => { setEditing({ setId: set.id, itemId: item.id }); close(); }}>
+                <Info size={13} />Properties…
               </button>
               <button type="button" role="menuitem" className={row} data-testid="chest-menu-colors" onClick={() => { setColorFor(item.id); close(); }}>
                 <Palette size={13} />Change Colors…

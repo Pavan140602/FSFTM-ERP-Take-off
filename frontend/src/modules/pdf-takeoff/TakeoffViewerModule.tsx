@@ -69,6 +69,7 @@ import { ExtractPagesDialog, DeletePagesDialog, RotatePagesDialog, ExportPagesDi
 import { thumbCacheGet, thumbCachePut } from './data/thumb-cache';
 import { polylineMiddle } from './data/label-anchor';
 import BulkPropertiesPanel, { type BulkItem } from './components/BulkPropertiesPanel';
+import LegendPropsRail from './components/LegendPropsRail';
 import { mirrorPatch, mirrorAcross, mirrorBounds, NOT_MIRRORABLE, type MirrorAxis } from './data/mirror';
 import { fingerprintBytes } from './data/file-fingerprint';
 import ThumbMarkups, { type ThumbItem } from './components/ThumbMarkups';
@@ -413,13 +414,12 @@ import {
   newId as chestNewId,
   recordRecent,
   saveSets as saveChestSets,
-  withStructuralSets,
-  markStructuralSeeded,
+  withoutStructuralSets,
   displayDesignation,
   type ChestItem,
   type ChestSet,
 } from './data/tool-chest-sets';
-import { ROLE_COLORS, STRUCTURAL_TOOLSETS } from './data/structural-tools';
+import { ROLE_COLORS } from './data/structural-tools';
 import {
   GalleryVerticalEnd as RvThumbsIcon,
   BookMarked as RvBookmarkIcon,
@@ -4593,10 +4593,9 @@ export default function TakeoffViewerModule({
   /* FSFTM Tool Chest (OE-DELIVERY 2026-11-02-fsftm-tool-chest): tool sets in
    * localStorage; the armed chest tool's properties ride on every new markup;
    * tools you draw with land in Recent Tools. */
-  const [chestSets, setChestSets] = useState<ChestSet[]>(() => withStructuralSets(loadChestSets(), STRUCTURAL_TOOLSETS));
+  const [chestSets, setChestSets] = useState<ChestSet[]>(() => withoutStructuralSets(loadChestSets()));
   useEffect(() => {
     saveChestSets(chestSets);
-    if (chestSets.some((x) => x.id.startsWith('zs-'))) markStructuralSeeded();
   }, [chestSets]);
   const [activeChestItemId, setActiveChestItemId] = useState<string | null>(null);
   const chestSetsRef = useRef(chestSets);
@@ -9537,12 +9536,9 @@ export default function TakeoffViewerModule({
           const mid = polylineMiddle(m.points);
           if (mid) drawLabelStack(m, mid.x * dpr * zoom, mid.y * dpr * zoom, mid.angle);
         }
-        // Draw points
-        for (const p of m.points) {
-          ctx.beginPath();
-          ctx.arc(p.x * dpr * zoom, p.y * dpr * zoom, 3 * dpr, 0, Math.PI * 2);
-          ctx.fill();
-        }
+        // No dots at the corners or the two ends: a Polylength is a plain line. A
+        // dot, arrow or other end is only drawn when picked in Start / End
+        // (drawMarkupEndings); the selection grips show when it is selected.
       }
 
       if ((m.type === 'area' || m.type === 'volume') && m.points.length >= 3) {
@@ -18188,7 +18184,7 @@ export default function TakeoffViewerModule({
           caption: m.type === 'legend' ? undefined : exportCaption(m),
           image: legendImages.get(m.id),
           strokeW: exportStrokeW(m),
-          dotR: m.type === 'polyline' ? Math.max(1.2, exportStrokeW(m) * 1.25) : 0,
+          dotR: 0, // plain line: no dots at the corners or ends (an end shape is drawn from Start / End)
           text: [m.customFields?.Subject, m.annotation].filter(Boolean).join(' - '),
           // The dimension as the sheet caption shows it (update 22).
           dim: (() => {
@@ -22322,6 +22318,9 @@ export default function TakeoffViewerModule({
       if ('color' in patch && isAnnotationTool(activeTool)) {
         setAnnotationColor(patch.color ?? DEFAULT_ANNOTATION_COLORS[activeTool]);
       }
+      // A Tool Chest tool is armed: what the user picks on the bar wins over what the tool
+      // was saved with, so the next markups carry the colour / width just picked.
+      if (chestStyleRef.current) chestStyleRef.current = { ...chestStyleRef.current, ...(patch as Partial<ToolStyle>) };
     },
     [propsSelectedIds, propsSelected, activeTool, labelStyle, groupColorMap, pushUndo, activeCountM],
   );
@@ -22544,7 +22543,7 @@ export default function TakeoffViewerModule({
       toolLabelRef.current = item.label ?? null;
       setToolSL({ subject: item.subject ?? '', label: item.label ?? '' });
       toolSetRef.current = null;
-      chestStyleRef.current = item.style;
+      chestStyleRef.current = { ...item.style };
       if (item.style.color && isAnnotationTool(item.tool as MeasureTool)) setAnnotationColor(item.style.color);
       if (item.group) setActiveGroup(item.group);
       setActiveChestItemId(item.id);
@@ -24813,7 +24812,46 @@ export default function TakeoffViewerModule({
 
                 </div>
               )}
-              {leftTab === 'bulk' && (
+              {leftTab === 'bulk' && propsSelected.length === 1 && propsSelected[0]!.type === 'legend' && (() => {
+                const lg = propsSelected[0]!;
+                const patchLegend = (patch: Partial<NonNullable<Measurement['legendSetup']>>) =>
+                  setMeasurements((prev) => prev.map((x) => (x.id === lg.id ? { ...x, legendSetup: { ...(x.legendSetup ?? {}), ...patch } } : x)));
+                return (
+                  <LegendPropsRail
+                    item={{
+                      id: lg.id,
+                      author: lg.author ?? '',
+                      modified: lg.createdAt ?? '',
+                      locked: !!lg.locked,
+                      subject: lg.customFields?.Subject ?? '',
+                      comment: lg.customFields?.Comments ?? '',
+                      custom: lg.customFields ?? {},
+                      x: lg.points[0]?.x ?? 0,
+                      y: lg.points[0]?.y ?? 0,
+                      w: lg.width ?? 0,
+                      h: lg.height ?? 0,
+                    }}
+                    setup={lg.legendSetup}
+                    defaults={{ text: legendTextColor, bg: legendBgColor, border: legendBorderStyle }}
+                    columnDefs={legendColumnDefs.map((c) => ({ key: c.key, label: c.key === 'count' ? 'Count' : c.key === 'subject' ? 'Description (Subject)' : c.label }))}
+                    customColumns={customColumns}
+                    onSetup={patchLegend}
+                    onSubject={setPropsSubject}
+                    onCustom={setPropsCustom}
+                    onLock={(locked) => setMeasurements((prev) => prev.map((x) => (x.id === lg.id ? { ...x, locked: locked || undefined } : x)))}
+                    onGeometry={(g) =>
+                      setMeasurements((prev) =>
+                        prev.map((x) =>
+                          x.id === lg.id
+                            ? { ...x, points: [{ x: g.x ?? x.points[0]!.x, y: g.y ?? x.points[0]!.y }, ...x.points.slice(1)], width: g.w ?? x.width, height: g.h ?? x.height }
+                            : x,
+                        ),
+                      )
+                    }
+                  />
+                );
+              })()}
+              {leftTab === 'bulk' && !(propsSelected.length === 1 && propsSelected[0]!.type === 'legend') && (
                 <BulkPropertiesPanel
                   items={bulkItems}
                   customColumns={customColumns}
@@ -28000,7 +28038,6 @@ export default function TakeoffViewerModule({
                 iconFor={chestIconFor}
                 typeLabel={(tool) => TYPE_LABELS[tool] ?? tool}
                 toolTypes={stripTools.filter((x) => x.tool !== 'select').map((x) => ({ tool: x.tool, label: x.label }))}
-                onAddStructural={() => setChestSets((prev) => withStructuralSets(prev, STRUCTURAL_TOOLSETS, true))}
               >
               </FSFTMToolChest>
             )}
