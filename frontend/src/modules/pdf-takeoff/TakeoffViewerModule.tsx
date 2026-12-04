@@ -414,12 +414,16 @@ import {
   newId as chestNewId,
   recordRecent,
   saveSets as saveChestSets,
-  withoutStructuralSets,
+  restoreStructuralSets,
+  stripStructuralPrefixes,
+  markStructuralSeeded,
+  markStructuralRestored,
+  withStructuralSets,
   displayDesignation,
   type ChestItem,
   type ChestSet,
 } from './data/tool-chest-sets';
-import { ROLE_COLORS } from './data/structural-tools';
+import { ROLE_COLORS, STRUCTURAL_TOOLSETS } from './data/structural-tools';
 import {
   GalleryVerticalEnd as RvThumbsIcon,
   BookMarked as RvBookmarkIcon,
@@ -4593,9 +4597,10 @@ export default function TakeoffViewerModule({
   /* FSFTM Tool Chest (OE-DELIVERY 2026-11-02-fsftm-tool-chest): tool sets in
    * localStorage; the armed chest tool's properties ride on every new markup;
    * tools you draw with land in Recent Tools. */
-  const [chestSets, setChestSets] = useState<ChestSet[]>(() => withoutStructuralSets(loadChestSets()));
+  const [chestSets, setChestSets] = useState<ChestSet[]>(() => restoreStructuralSets(loadChestSets(), STRUCTURAL_TOOLSETS));
   useEffect(() => {
     saveChestSets(chestSets);
+    if (chestSets.some((x) => x.id.startsWith('zs-'))) { markStructuralSeeded(); markStructuralRestored(); }
   }, [chestSets]);
   const [activeChestItemId, setActiveChestItemId] = useState<string | null>(null);
   const chestSetsRef = useRef(chestSets);
@@ -28038,6 +28043,7 @@ export default function TakeoffViewerModule({
                 iconFor={chestIconFor}
                 typeLabel={(tool) => TYPE_LABELS[tool] ?? tool}
                 toolTypes={stripTools.filter((x) => x.tool !== 'select').map((x) => ({ tool: x.tool, label: x.label }))}
+                onAddStructural={() => setChestSets((prev) => stripStructuralPrefixes(withStructuralSets(prev, STRUCTURAL_TOOLSETS, true)))}
               >
               </FSFTMToolChest>
             )}

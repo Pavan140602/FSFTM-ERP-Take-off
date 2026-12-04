@@ -18,6 +18,7 @@ import {
   FolderPlus,
   LayoutGrid,
   Info,
+  Library,
   SquarePlus,
   List,
   Paintbrush,
@@ -67,6 +68,8 @@ interface Props {
   children?: ReactNode;
   /** Tool types offered by "New tool". */
   toolTypes: { tool: string; label: string }[];
+  /** Re-add the structural (W / WT / HSS / L / CFS / deck) tool sets. */
+  onAddStructural?: () => void;
 }
 
 const DASH: Record<string, string | undefined> = { dashed: '5 3', dotted: '1 3', dashdot: '7 3 1 3' };
@@ -235,7 +238,7 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
   );
 }
 
-export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection, selectionCount, activeItemId, iconFor, typeLabel, children, toolTypes }: Props) {
+export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection, selectionCount, activeItemId, iconFor, typeLabel, children, toolTypes, onAddStructural }: Props) {
   const [creatingIn, setCreatingIn] = useState<string | null>(null);
   /** The tool whose Properties (info) are open for editing. */
   const [editing, setEditing] = useState<{ setId: string; itemId: string } | null>(null);
@@ -293,6 +296,18 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
     <div className="flex flex-col gap-2" data-testid="fsftm-tool-chest">
       <div className="flex items-center gap-1 border-b border-border pb-1.5">
         <span className="flex-1 text-[11px] font-bold uppercase tracking-wider text-content-tertiary">Tool Chest</span>
+        {onAddStructural && (
+          <button
+            type="button"
+            onClick={onAddStructural}
+            className="flex h-6 w-6 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
+            title="Add the structural tool sets (W, WT, HSS, L, CFS, deck)"
+            aria-label="Add structural tool sets"
+            data-testid="chest-add-structural"
+          >
+            <Library size={14} />
+          </button>
+        )}
         <button
           type="button"
           onClick={() => onChange(addSet(sets, `Tool Set ${sets.length}`))}

@@ -296,6 +296,7 @@ interface LibraryFolderLike {
 }
 
 const STRUCTURAL_FLAG = 'takeoff.toolChest.structural.v3';
+const STRUCTURAL_RESTORED_FLAG = 'takeoff.toolChest.structuralRestored.v1';
 
 /** One tool set per library family, every size a ready-to-draw tool. */
 export function structuralSets(library: LibraryFolderLike[]): ChestSet[] {
@@ -321,12 +322,6 @@ export function structuralSets(library: LibraryFolderLike[]): ChestSet[] {
   }));
 }
 
-/** The built-in structural sets (AISC shapes, SSMA cold-formed members) are no longer offered:
- *  they are dropped from a saved chest, and the chest only holds the user's own tools. */
-export function withoutStructuralSets(sets: ChestSet[]): ChestSet[] {
-  return sets.filter((s) => !s.id.startsWith('zs-') && !s.id.startsWith('lib-'));
-}
-
 /** Add the structural sets once (or again on request); kept sets are not duplicated. */
 export function withStructuralSets(sets: ChestSet[], library: LibraryFolderLike[], force = false): ChestSet[] {
   // Pure (no write here): React may run this twice; markStructuralSeeded()
@@ -346,4 +341,22 @@ export function withStructuralSets(sets: ChestSet[], library: LibraryFolderLike[
 /** Remember that the structural sets were added (call once they are in state). */
 export function markStructuralSeeded(): void {
   try { localStorage.setItem(STRUCTURAL_FLAG, '1'); } catch { /* ignore */ }
+}
+
+/** The structural group names read "W Beams", "Load Bearing Walls" - without the AISC / SSMA prefix. */
+export function stripStructuralPrefixes(sets: ChestSet[]): ChestSet[] {
+  return sets.map((s) => (s.id.startsWith('zs-') ? { ...s, name: s.name.replace(/^(?:AISC|SSMA)\s*[\u00b7:-]\s*/i, '') } : s));
+}
+
+/** The chest at start-up: the structural sets are offered (kept sets are not duplicated) and
+ *  carry their plain names. Once, it also brings back any that an earlier build took out. */
+export function restoreStructuralSets(sets: ChestSet[], library: LibraryFolderLike[]): ChestSet[] {
+  let restored = false;
+  try { restored = localStorage.getItem(STRUCTURAL_RESTORED_FLAG) === '1'; } catch { /* ignore */ }
+  return stripStructuralPrefixes(withStructuralSets(sets, library, !restored));
+}
+
+/** Remember that the structural sets were brought back (call once they are in state). */
+export function markStructuralRestored(): void {
+  try { localStorage.setItem(STRUCTURAL_RESTORED_FLAG, '1'); } catch { /* ignore */ }
 }
