@@ -2185,6 +2185,14 @@ const SHARED_PAGE_CLIP: { current: Uint8Array | null } = { current: null };
 /** Pictures and sheet numbers of the copied pages, so pasted pages show in
  *  the thumbnails at once, before the drawing has been saved. */
 const SHARED_PAGE_CLIP_LOOK: { current: ThumbSlotLook[] } = { current: [] };
+/** What goes with each copied page: its scale, viewports and markups, so a pasted page is
+ *  calibrated and looks the same as the page it was copied from. */
+interface PageClipMeta {
+  scale?: PageScales['byPage'][number];
+  viewports?: NonNullable<PageScales['viewports']>[number];
+  markups: Measurement[];
+}
+const SHARED_PAGE_CLIP_META: { current: PageClipMeta[] } = { current: [] };
 /** A new page in the thumbnail preview: its picture / sheet number if known. */
 interface ThumbSlotLook { img?: string; label?: string; sheet?: SheetEntry }
 /** Thumbnail preview position: a page of the loaded drawing, or a new page. */
@@ -7087,7 +7095,7 @@ export default function TakeoffViewerModule({
   // Shared by every editor: copy markups in one drawing, paste in another
   // (OE-DELIVERY 2026-11-27-fsftm-pdf).
   const markupClipRef = SHARED_MARKUP_CLIP;
-  const pasteMarkupsRef = useRef<(at?: Point | null) => void>(() => {});
+  const pasteMarkupsRef = useRef<(at?: Point | null, inPlace?: boolean) => void>(() => {});
   /** Last pointer position over the sheet, in PDF units (paste-at-cursor). */
   const lastPointerPdfRef = useRef<Point | null>(null);
   /** The next browser copy marks the clipboard as markups copied here. */
@@ -7241,7 +7249,7 @@ export default function TakeoffViewerModule({
   );
   const stackedOnPageRef = useRef(stackedOnPage);
   stackedOnPageRef.current = stackedOnPage;
-  pasteMarkupsRef.current = (at?: Point | null) => {
+  pasteMarkupsRef.current = (at?: Point | null, inPlace?: boolean) => {
     const clip = markupClipRef.current;
     if (!clip || clip.length === 0) return;
     const page = currentPageRef.current;
@@ -7261,8 +7269,9 @@ export default function TakeoffViewerModule({
     const sameSpot = !!prevPaste && Math.hypot(prevPaste.x - target.x, prevPaste.y - target.y) < step / 2;
     const n = sameSpot ? prevPaste.n + 1 : (at || lastPointerPdfRef.current ? 0 : 1);
     lastPasteRef.current = { x: target.x, y: target.y, n };
-    const dx = target.x - cx + n * step;
-    const dy = target.y - cy + n * step;
+    // "Paste in the same place": exactly where they were on the sheet they were copied from.
+    const dx = inPlace ? 0 : target.x - cx + n * step;
+    const dy = inPlace ? 0 : target.y - cy + n * step;
     const sc = scaleForPage(pageScalesRef.current, page);
     const stamp = Date.now();
     const idMap = new Map<string, string>();
@@ -7300,7 +7309,7 @@ export default function TakeoffViewerModule({
     pushUndo({ kind: 'bulk_add', measurements: clones });
     setMeasurements((prev) => [...prev, ...clones]);
     setSelectedLedgerIds(new Set(clones.map((c) => c.id)));
-    addToast({ type: 'success', title: `${clones.length} markup${clones.length === 1 ? '' : 's'} pasted`, message: `Page ${page}, at the cursor.` });
+    addToast({ type: 'success', title: `${clones.length} markup${clones.length === 1 ? '' : 's'} pasted`, message: inPlace ? `Page ${page}, in the same place as where they were copied from.` : `Page ${page}, at the cursor.` });
   };
 
   /** Save the work now (button, File > Save, Ctrl+S - update 15). */
@@ -16973,56 +16982,6 @@ export default function TakeoffViewerModule({
     [selectedMeasurementId, selectedLedgerIds, customGroupColors],
   );
 
-  /** Properties-panel Length editing for distance markups: typing a
-   *  new length resizes the segment on the sheet at once (start point
-   *  fixed, along its own direction, via the measurement's own
-   *  value-to-points ratio so it is exact at any page scale); the
-   *  undo frame is pushed once, when the field loses focus. */
-  const propLengthEditRef = useRef<{ id: string; original: Measurement } | null>(null);
-  const handleLengthFieldChange = (m: Measurement, raw: string) => {
-    const target = parseFloat(raw);
-    if (!Number.isFinite(target) || target <= 0 || m.points.length !== 2) return;
-    const a = m.points[0];
-    const b = m.points[1];
-    if (!a || !b) return;
-    const curPx = Math.hypot(b.x - a.x, b.y - a.y);
-    if (curPx < 0.001 || m.value <= 0) return;
-    if (!propLengthEditRef.current || propLengthEditRef.current.id !== m.id) {
-      propLengthEditRef.current = { id: m.id, original: { ...m, points: [...m.points] } };
-    }
-    const newPx = (target / m.value) * curPx;
-    const nextPoints: Point[] = [
-      { ...a },
-      { x: a.x + ((b.x - a.x) / curPx) * newPx, y: a.y + ((b.y - a.y) / curPx) * newPx },
-    ];
-    const patch = recomputeMeasurement(m, nextPoints, editScaleFor(m, nextPoints));
-    setMeasurements((prev) =>
-      prev.map((x) =>
-        x.id === m.id
-          ? { ...x, points: nextPoints, value: patch.value, label: patch.label, unit: patch.unit ?? x.unit }
-          : x,
-      ),
-    );
-  };
-  const handleLengthFieldCommit = (m: Measurement) => {
-    const bag = propLengthEditRef.current;
-    propLengthEditRef.current = null;
-    if (!bag || bag.id !== m.id) return;
-    const cur = measurementsRef.current.find((x) => x.id === m.id);
-    if (!cur) return;
-    const moved =
-      cur.points.length !== bag.original.points.length ||
-      cur.points.some((p, i) => p.x !== bag.original.points[i]!.x || p.y !== bag.original.points[i]!.y);
-    if (moved) {
-      pushUndo({
-        kind: 'edit_geometry',
-        measurementId: m.id,
-        previousMeasurement: { ...bag.original, points: [...bag.original.points] },
-        nextMeasurement: { ...cur, points: [...cur.points] },
-      });
-    }
-  };
-
   /** The markups the Colours-tab label sliders act on: the multi-select set
    *  when non-empty, otherwise the single primary selection. Empty when
    *  nothing is selected (sliders then do nothing). */
@@ -18178,12 +18137,58 @@ export default function TakeoffViewerModule({
         case 'cut': {
           pageClipRef.current = await pdfPages.extractPages(await pdfDoc.getData(), pages);
           SHARED_PAGE_CLIP_LOOK.current = pages.map((p) => ({ img: thumbsRef.current[p], label: pageLabelOf(p) || undefined, sheet: sheetFor(p) ?? undefined }));
+          SHARED_PAGE_CLIP_META.current = pages.map((p) => ({
+            scale: pageScalesRef.current.byPage?.[p],
+            viewports: pageScalesRef.current.viewports?.[p],
+            markups: measurementsRef.current.filter((m) => m.page === p && !m.suggested),
+          }));
           if (key === 'cut') await runPageEdit({ kind: 'delete', pages }, 'pages cut');
           else addToast({ type: 'success', title: `${pages.length} page${pages.length === 1 ? '' : 's'} copied`, message: 'Right-click a page > Paste Pages to put them after it.' });
           break;
         }
         case 'paste':
-          if (pageClipRef.current) await runPageEdit({ kind: 'insertPdf', after: last, other: pageClipRef.current }, 'pages pasted', undefined, undefined, SHARED_PAGE_CLIP_LOOK.current);
+          if (pageClipRef.current) {
+            const meta = SHARED_PAGE_CLIP_META.current;
+            await runPageEdit({ kind: 'insertPdf', after: last, other: pageClipRef.current }, 'pages pasted', undefined, undefined, SHARED_PAGE_CLIP_LOOK.current);
+            // The pasted pages come after `last`: give each the scale, viewports and markups of the page it was copied from.
+            if (meta.length > 0) {
+              const stamp = Date.now();
+              const fresh: Measurement[] = [];
+              const idMap = new Map<string, string>();
+              let seq = 0;
+              meta.forEach((mt, i) => { for (const m of mt.markups) idMap.set(`${i}:${m.id}`, `m_${stamp}_pg${last + 1 + i}_${seq++}_${Math.random().toString(36).slice(2, 6)}`); });
+              meta.forEach((mt, i) => {
+                const np = last + 1 + i;
+                for (const m of mt.markups) {
+                  fresh.push({
+                    ...m,
+                    id: idMap.get(`${i}:${m.id}`)!,
+                    page: np,
+                    serverId: undefined,
+                    linkedPositionId: undefined,
+                    linkedPositionOrdinal: undefined,
+                    linkedBoqId: undefined,
+                    linkedPositionLabel: undefined,
+                    markupGroupId: m.markupGroupId ? `${m.markupGroupId}_pg${np}_${stamp}` : undefined,
+                    cutoutOf: m.cutoutOf ? idMap.get(`${i}:${m.cutoutOf}`) : undefined,
+                    points: m.points.map((q) => ({ ...q })),
+                    createdAt: new Date().toISOString(),
+                  });
+                }
+              });
+              setPageScales((ps) => {
+                const byPage = { ...ps.byPage };
+                const viewports = { ...(ps.viewports ?? {}) };
+                meta.forEach((mt, i) => {
+                  const np = last + 1 + i;
+                  if (mt.scale) byPage[np] = mt.scale;
+                  if (mt.viewports) viewports[np] = mt.viewports;
+                });
+                return { ...ps, byPage, ...(ps.viewports || Object.keys(viewports).length ? { viewports } : {}) };
+              });
+              if (fresh.length > 0) setMeasurements((prev) => [...prev, ...fresh]);
+            }
+          }
           break;
         case 'snapshot': {
           const png = await renderPagePng(first, 2);
@@ -28736,31 +28741,6 @@ export default function TakeoffViewerModule({
                   />
                 </div>
 
-                {/* Length (distance markups only): typing a new
-                    length resizes the segment on the sheet live -
-                    the start point stays fixed. */}
-                {selectedMeasurement.type === 'distance' && selectedMeasurement.points.length === 2 && (
-                  <div>
-                    <label className="text-[10px] font-semibold text-content-tertiary block mb-0.5">
-                      {t('takeoff_viewer.prop_length', { defaultValue: 'Length' })} ({selectedMeasurement.unit})
-                    </label>
-                    <input
-                      type="number"
-                      step="any"
-                      min="0"
-                      key={selectedMeasurement.id}
-                      defaultValue={Number(selectedMeasurement.value.toFixed(3))}
-                      onChange={(e) => handleLengthFieldChange(selectedMeasurement, e.target.value)}
-                      onBlur={() => handleLengthFieldCommit(selectedMeasurement)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                      }}
-                      className="w-full rounded border border-border bg-surface-primary px-2 py-1 text-xs text-content-primary"
-                      data-testid="prop-length-input"
-                    />
-                  </div>
-                )}
-
                 {/* Color: 6 quick swatches plus a native picker for any hex, so
                     a busy sheet with many measurement types is not limited to
                     six colors (#310). The chosen color persists round-trip and
@@ -30294,6 +30274,16 @@ export default function TakeoffViewerModule({
               <span className="flex-1">Paste here ({markupClipRef.current?.length ?? 0})</span>
               <span className="text-content-tertiary tabular-nums">Ctrl+V</span>
             </button>
+            <button
+              type="button"
+              className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors"
+              role="menuitem"
+              data-testid="paste-same-place"
+              onClick={() => { pasteMarkupsRef.current(null, true); setPasteMenu(null); }}
+            >
+              <ClipboardPaste size={13} />
+              <span className="flex-1">Paste in the same place</span>
+            </button>
           </div>
         </div>
       )}
@@ -30793,6 +30783,18 @@ export default function TakeoffViewerModule({
                 <ClipboardPaste size={13} />
                 <span className="flex-1">Paste here</span>
                 <span className="text-content-tertiary tabular-nums">Ctrl+V</span>
+              </button>
+            )}
+            {!!markupClipRef.current?.length && (
+              <button
+                type="button"
+                onClick={() => { pasteMarkupsRef.current(null, true); setContextMenu(null); }}
+                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-xs text-content-primary hover:bg-surface-secondary transition-colors"
+                role="menuitem"
+                data-testid="context-paste-same-place"
+              >
+                <ClipboardPaste size={13} />
+                <span className="flex-1">Paste in the same place</span>
               </button>
             )}
             <button

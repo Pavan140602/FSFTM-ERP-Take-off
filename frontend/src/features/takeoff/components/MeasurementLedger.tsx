@@ -21,7 +21,6 @@ import {
   HelpCircle,
   Link2,
   Plus,
-  X,
 } from 'lucide-react';
 import type { Measurement } from '../lib/takeoff-types';
 import {
@@ -434,7 +433,6 @@ function MeasurementLedgerBase({
   exportAllMeasurements,
   currentPage,
   onAddCustomColumn,
-  onDeleteCustomColumn,
   onCustomFieldChange,
   onFieldChange,
   hiddenColumns,
@@ -1044,21 +1042,6 @@ if (sortCol === col) {
         <span className="inline-flex items-center gap-0.5">
           {meta.label}
           <SortIcon size={9} aria-hidden className={clsx('shrink-0', isActive ? 'text-oe-blue' : 'text-content-quaternary')} />
-          {customName && onDeleteCustomColumn && (
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                onDeleteCustomColumn(customName);
-              }}
-              title={t('takeoff_viewer.ledger_delete_column', { defaultValue: 'Delete column' })}
-              aria-label={t('takeoff_viewer.ledger_delete_column_named', { defaultValue: 'Delete column {{name}}', name: customName })}
-              data-testid={`ledger-delete-column-${customName}`}
-              className="rounded-sm p-0.5 text-content-quaternary opacity-60 transition-all hover:bg-red-100 hover:text-red-600 hover:opacity-100"
-            >
-              <X size={9} />
-            </button>
-          )}
         </span>
       </th>
     );
