@@ -203,7 +203,6 @@ function ToolForm({ toolTypes, initial, onSave, onCancel }: { toolTypes: { tool:
   );
 }
 
-/** Small drawing of how the tool's markup looks (colour, line, fill). */
 /** The coloured tool badge on a tool's picture: length = blue, count = amber, area / volume = green,
  *  anything else grey - so a length tool and a count tool of the same member are told apart at a glance. */
 function ToolBadge({ tool, Icon }: { tool: string; Icon?: ToolIcon | LucideIcon }) {
@@ -216,6 +215,7 @@ function ToolBadge({ tool, Icon }: { tool: string; Icon?: ToolIcon | LucideIcon 
   );
 }
 
+/** Small drawing of how the tool's markup looks (colour, line, fill). */
 function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | LucideIcon; size: number }) {
   const s = item.style;
   const color = s.color ?? '#3B82F6';
@@ -225,8 +225,6 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
       <span className="relative inline-flex shrink-0 items-center justify-center rounded border border-border bg-white" style={{ width: size, height: size }} title={FAMILY_NAMES[fam]}>
         <svg width={size - 8} height={size - 8} viewBox="0 0 30 30" aria-hidden="true"><ShapeGlyph fam={fam} color={color} /></svg>
         <ToolBadge tool={item.tool} Icon={Icon} />
-      </span>
-        )}
       </span>
     );
   }
