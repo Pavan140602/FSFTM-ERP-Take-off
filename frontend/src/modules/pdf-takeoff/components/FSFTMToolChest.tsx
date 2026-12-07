@@ -204,6 +204,18 @@ function ToolForm({ toolTypes, initial, onSave, onCancel }: { toolTypes: { tool:
 }
 
 /** Small drawing of how the tool's markup looks (colour, line, fill). */
+/** The coloured tool badge on a tool's picture: length = blue, count = amber, area / volume = green,
+ *  anything else grey - so a length tool and a count tool of the same member are told apart at a glance. */
+function ToolBadge({ tool, Icon }: { tool: string; Icon?: ToolIcon | LucideIcon }) {
+  if (!Icon) return null;
+  const kind = tool === 'count' ? { c: 'bg-amber-500', n: 'Count tool' } : ['distance', 'polyline'].includes(tool) ? { c: 'bg-oe-blue', n: 'Length tool' } : AREAL.has(tool) || tool === 'perimeter' ? { c: 'bg-emerald-600', n: 'Area tool' } : { c: 'bg-slate-500', n: 'Tool' };
+  return (
+    <span className={clsx('absolute -bottom-1.5 -right-1.5 flex h-4 w-4 items-center justify-center rounded-full border border-white text-white shadow', kind.c)} title={kind.n} data-testid="chest-tool-badge" data-tool={tool}>
+      <Icon size={10} />
+    </span>
+  );
+}
+
 function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | LucideIcon; size: number }) {
   const s = item.style;
   const color = s.color ?? '#3B82F6';
@@ -212,11 +224,8 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
     return (
       <span className="relative inline-flex shrink-0 items-center justify-center rounded border border-border bg-white" style={{ width: size, height: size }} title={FAMILY_NAMES[fam]}>
         <svg width={size - 8} height={size - 8} viewBox="0 0 30 30" aria-hidden="true"><ShapeGlyph fam={fam} color={color} /></svg>
-        {/* Same member, different tool: the tool's own icon tells a length tool from a count tool. */}
-        {Icon && (
-          <span className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-border bg-surface-primary text-content-secondary" data-testid="chest-tool-badge" data-tool={item.tool}>
-            <Icon size={9} />
-          </span>
+        <ToolBadge tool={item.tool} Icon={Icon} />
+      </span>
         )}
       </span>
     );
@@ -236,11 +245,7 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
           <line x1="4" y1="22" x2="26" y2="8" stroke={color} strokeOpacity={s.strokeAlpha ?? 1} strokeWidth={w} strokeDasharray={dash} strokeLinecap="round" />
         )}
       </svg>
-      {Icon && (
-        <span className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-border bg-surface-primary text-content-secondary">
-          <Icon size={9} />
-        </span>
-      )}
+      <ToolBadge tool={item.tool} Icon={Icon} />
     </span>
   );
 }
