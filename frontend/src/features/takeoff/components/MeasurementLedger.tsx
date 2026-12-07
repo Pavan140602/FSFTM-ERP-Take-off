@@ -277,6 +277,9 @@ const EXTRA_FIELD: Record<string, string> = {
   gocanvas: 'GoCanvas Status',
 };
 
+/** Columns whose values are numbers: sorting by them orders rows, it does not make a new group per value. */
+const NUMBER_COLUMNS = new Set(['length', 'area', 'value', 'qty', 'count', 'slope', 'page', 'pageindex', 'date', 'created', 'x', 'y', 'docw', 'doch', 'depth', 'height', 'width', 'sequence', 'volume', 'perimeter']);
+
 /** A number out of what a cell shows: 12.5, 1,200, 19'-3 5/8" (feet and inches become feet). */
 function numberIn(text: string): number | null {
   const ft = text.match(/(-?\d+(?:\.\d+)?)\s*'(?:\s*-?\s*(\d+)(?:\s+(\d+)\/(\d+))?\s*")?/);
@@ -628,6 +631,9 @@ function MeasurementLedgerBase({
   const measurementSystem = measurementSystemProp ?? preferredSystem;
   const [sortCol, setSortCol] = useState<LedgerSortColumn>('ordinal');
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
+  /** The last text column sorted by: it keeps cutting the list into groups (same Label = one list)
+   *  while a number column (Length, Area ...) only orders the rows inside each group. */
+  const [dividerCol, setDividerCol] = useState<string | null>(null);
   /** New custom-column name draft (null = the add-column input is hidden). */
   const [newColumnDraft, setNewColumnDraft] = useState<string | null>(null);
   /** A filter per column (typed in the row under the headers); every filled one must match. */
@@ -764,8 +770,15 @@ function MeasurementLedgerBase({
     [filtered, sortCol, sortDir, pageLabels, formatQuantityCell, measurementSystem],
   );
 
-  const rows = useMemo(() => withOrdinals(sorted), [sorted]);
-  const footers = useMemo(() => typeGrandTotals(sorted), [sorted]);
+  const numberSort = NUMBER_COLUMNS.has(String(sortCol));
+  const sortedGrouped = useMemo(() => {
+    if (!numberSort || !dividerCol) return sorted;
+    // Stable: equal labels keep the length order set by the sort above.
+    return [...sorted].sort((a, b) => cellText(a, dividerCol).localeCompare(cellText(b, dividerCol), undefined, { numeric: true }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sorted, numberSort, dividerCol, pageLabels, formatQuantityCell, measurementSystem]);
+  const rows = useMemo(() => withOrdinals(sortedGrouped), [sortedGrouped]);
+  const footers = useMemo(() => typeGrandTotals(sortedGrouped), [sortedGrouped]);
 
   /** Rows the bulk "Add all to BOQ" action applies to (respects the
    *  active filters so "add all" means "add everything I'm looking at"). */
@@ -779,9 +792,10 @@ multiSelect && rows.length > 0 && rows.every((r) => selectedIds?.has(r.measureme
 
   // Sorted by a text column with no grouping chosen: the list is cut into
   // runs of the same value, each closed by a heavy line and its totals.
-  const sortDivides = String(sortCol) !== 'ordinal';
-  // A column picked under "Group by" wins; the default (Group / none) gives way to the sorted column.
-  const effGroupBy = (groupBy === 'none' || groupBy === 'group') && sortDivides ? String(sortCol) : groupBy;
+  const sortDivides = String(sortCol) !== 'ordinal' && (!numberSort || !!dividerCol);
+  // A column picked under "Group by" wins; the default (Group / none) gives way to the sorted column,
+  // and a number column keeps the text column it was sorted inside of.
+  const effGroupBy = (groupBy === 'none' || groupBy === 'group') && sortDivides ? (numberSort ? dividerCol! : String(sortCol)) : groupBy;
   // Build a grouped structure so we can slot subtotal rows between groups.
   const groupKeyOf = (m: Measurement): string => {
     if (effGroupBy === 'none') return '';
@@ -973,6 +987,8 @@ if (sortCol === col) {
 } else {
   setSortCol(col);
   setSortDir('asc');
+  if (String(col) !== 'ordinal' && !NUMBER_COLUMNS.has(String(col))) setDividerCol(String(col));
+  else if (String(col) === 'ordinal') setDividerCol(null);
 }
   };
 

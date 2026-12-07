@@ -15,6 +15,7 @@ import type { ToolIcon } from './fsftm-icons';
 import {
   ChevronDown,
   ChevronRight,
+  MoreHorizontal,
   FolderPlus,
   LayoutGrid,
   Info,
@@ -389,24 +390,25 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                 {set.mode === 'properties' ? <Paintbrush size={10} /> : <PenTool size={10} />}
                 {set.mode === 'properties' ? 'Properties' : 'Drawing'}
               </button>
-              {/* Symbol / Detail view of THIS set (OE-DELIVERY 2026-11-30-fsftm-chest-view). */}
+              {/* One menu for the set (view, new tool, add selected, rename, delete) - the header stays tidy. */}
               <div className="relative">
                 <button
                   type="button"
                   onClick={() => setViewMenuFor((v) => (v === set.id ? null : set.id))}
-                  className="flex h-5 w-5 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
-                  title={`View: ${(set.view ?? view) === 'icons' ? 'Symbol' : 'Detail'} - change how this set lists its tools`}
-                  aria-label="Change view"
+                  className="flex h-6 w-6 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
+                  title="Set menu: view, new tool, add selected markups, rename, delete"
+                  aria-label="Set menu"
                   aria-haspopup="menu"
                   aria-expanded={viewMenuFor === set.id}
                   data-testid={`chest-set-view-${set.id}`}
                 >
-                  {(set.view ?? view) === 'icons' ? <LayoutGrid size={12} /> : <List size={12} />}
+                  <MoreHorizontal size={14} />
                 </button>
                 {viewMenuFor === set.id && (
                   <>
                     <div className="fixed inset-0 z-40" onClick={() => setViewMenuFor(null)} aria-hidden="true" />
-                    <div role="menu" className="absolute right-0 top-6 z-50 w-32 rounded-md border border-border bg-surface-primary py-1 shadow-xl" data-testid={`chest-set-view-menu-${set.id}`}>
+                    <div role="menu" className="absolute right-0 top-7 z-50 w-48 rounded-md border border-border bg-surface-primary py-1 shadow-xl" data-testid={`chest-set-view-menu-${set.id}`}>
+                      <p className="px-2.5 pb-0.5 pt-1 text-[9px] font-semibold uppercase tracking-wide text-content-tertiary">View</p>
                       {(['icons', 'list'] as const).map((v) => {
                         const VIcon = v === 'icons' ? LayoutGrid : List;
                         const on = (set.view ?? view) === v;
@@ -417,7 +419,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                             role="menuitemradio"
                             aria-checked={on}
                             onClick={() => { onChange(patchSet(sets, set.id, { view: v, collapsed: false })); setViewMenuFor(null); }}
-                            className={clsx('flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px]', on ? 'bg-oe-blue/15 text-oe-blue' : 'text-content-primary hover:bg-oe-blue hover:text-white')}
+                            className={clsx('flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px]', on ? 'bg-oe-blue/15 text-oe-blue' : 'text-content-primary hover:bg-surface-secondary')}
                             data-testid={`chest-set-view-${v}-${set.id}`}
                           >
                             <VIcon size={13} />
@@ -425,57 +427,64 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                           </button>
                         );
                       })}
+                      {!set.recent && (
+                        <>
+                          <div className="my-1 border-t border-border" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setViewMenuFor(null); setCreatingIn(set.id); if (set.collapsed) onChange(patchSet(sets, set.id, { collapsed: false })); }}
+                            className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-content-primary hover:bg-surface-secondary"
+                            data-testid={`chest-new-${set.id}`}
+                          >
+                            <SquarePlus size={13} /> New tool
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            disabled={selectionCount === 0}
+                            onClick={() => { setViewMenuFor(null); onAddSelection(set.id); }}
+                            className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-content-primary hover:bg-surface-secondary disabled:opacity-40 disabled:hover:bg-transparent"
+                            title={selectionCount ? `Add ${selectionCount} selected markup${selectionCount === 1 ? '' : 's'} as tools` : 'Select markups first'}
+                            data-testid={`chest-add-selection-${set.id}`}
+                          >
+                            <Plus size={13} /> Add selected markups{selectionCount ? ` (${selectionCount})` : ''}
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setViewMenuFor(null); setRenaming(set.id); }}
+                            className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-content-primary hover:bg-surface-secondary"
+                          >
+                            <Pencil size={12} /> Rename set
+                          </button>
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setViewMenuFor(null); if (set.items.length === 0 || window.confirm(`Delete tool set "${set.name}" and its ${set.items.length} tools?`)) onChange(deleteSet(sets, set.id)); }}
+                            className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-red-600 hover:bg-surface-secondary"
+                          >
+                            <Trash2 size={12} /> Delete set
+                          </button>
+                        </>
+                      )}
+                      {set.recent && set.items.length > 0 && (
+                        <>
+                          <div className="my-1 border-t border-border" />
+                          <button
+                            type="button"
+                            role="menuitem"
+                            onClick={() => { setViewMenuFor(null); onChange(patchSet(sets, set.id, { items: [] })); }}
+                            className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-red-600 hover:bg-surface-secondary"
+                          >
+                            <Trash2 size={12} /> Clear recent tools
+                          </button>
+                        </>
+                      )}
                     </div>
                   </>
                 )}
               </div>
-              {!set.recent && (
-                <button
-                  type="button"
-                  onClick={() => { setCreatingIn(set.id); if (set.collapsed) onChange(patchSet(sets, set.id, { collapsed: false })); }}
-                  className="flex h-5 w-5 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
-                  title="New tool"
-                  aria-label="New tool"
-                  data-testid={`chest-new-${set.id}`}
-                >
-                  <SquarePlus size={12} />
-                </button>
-              )}
-              {!set.recent && (
-                <button
-                  type="button"
-                  disabled={selectionCount === 0}
-                  onClick={() => onAddSelection(set.id)}
-                  className="flex h-5 w-5 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary disabled:opacity-30"
-                  title={selectionCount ? `Add ${selectionCount} selected markup${selectionCount === 1 ? '' : 's'} as tools` : 'Select markups to add them here'}
-                  aria-label="Add selected markups"
-                  data-testid={`chest-add-selection-${set.id}`}
-                >
-                  <Plus size={12} />
-                </button>
-              )}
-              {!set.recent && (
-                <button type="button" onClick={() => setRenaming(set.id)} className="hidden h-5 w-5 items-center justify-center rounded text-content-tertiary hover:text-oe-blue group-hover:flex" title="Rename set" aria-label="Rename set">
-                  <Pencil size={11} />
-                </button>
-              )}
-              {set.recent ? (
-                set.items.length > 0 && (
-                  <button type="button" onClick={() => onChange(patchSet(sets, set.id, { items: [] }))} className="hidden h-5 items-center rounded px-1 text-[9px] text-content-tertiary hover:text-red-500 group-hover:flex" title="Clear recent tools">
-                    Clear
-                  </button>
-                )
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => { if (set.items.length === 0 || window.confirm(`Delete tool set "${set.name}" and its ${set.items.length} tools?`)) onChange(deleteSet(sets, set.id)); }}
-                  className="hidden h-5 w-5 items-center justify-center rounded text-content-tertiary hover:text-red-500 group-hover:flex"
-                  title="Delete set"
-                  aria-label="Delete set"
-                >
-                  <Trash2 size={11} />
-                </button>
-              )}
             </header>
             {colorFor && set.items.some((it) => it.id === colorFor) && (() => {
               const it = set.items.find((x) => x.id === colorFor)!;
@@ -535,7 +544,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                           'flex w-full flex-col items-center gap-0.5 rounded p-1 text-center transition-colors',
                           activeItemId === item.id ? 'bg-oe-blue/15 ring-1 ring-oe-blue' : 'hover:bg-surface-secondary',
                         )}
-                        title={[displayDesignation(item.name), item.desc, item.subject && `Subject: ${item.subject}`, typeLabel(item.tool)].filter(Boolean).join('\n')}
+                        title={[displayDesignation(item.name), item.subject && `Subject: ${item.subject}`, typeLabel(item.tool)].filter(Boolean).join('\n')}
                         data-testid={`chest-item-${item.id}`}
                       >
                         <Preview item={item} Icon={iconFor(item.tool)} size={34} />
@@ -579,11 +588,8 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                           {renaming === item.id ? (
                             nameInput(item.id, item.name, (v) => onChange(patchItem(sets, item.id, { name: v })))
                           ) : (
-                            <span className="block truncate text-[11px] font-semibold text-content-primary">{displayDesignation(item.name)}</span>
+                            <span className="inline-block max-w-full truncate rounded bg-oe-blue/15 px-1.5 py-0.5 align-middle text-[11px] font-semibold text-oe-blue">{displayDesignation(item.name)}</span>
                           )}
-                          <span className="block truncate text-[9px] text-content-tertiary">
-                            {item.desc || [item.subject, typeLabel(item.tool)].filter(Boolean).join(' · ')}
-                          </span>
                         </span>
                       </button>
                       <button type="button" onClick={() => setRenaming(item.id)} className="hidden text-content-tertiary hover:text-oe-blue group-hover:block" title="Rename" aria-label="Rename">
