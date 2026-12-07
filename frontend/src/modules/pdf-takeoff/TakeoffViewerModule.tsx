@@ -1458,6 +1458,7 @@ const LEGEND_PAD = 10;
  *  and every data row, in the same PDF units. */
 const legendBoxHeight = (rowCount: number, padV = 0): number =>
   (LEGEND_HEADER_H + padV) + (LEGEND_COLHEADER_H + padV) + rowCount * (LEGEND_ROW_H + padV) + LEGEND_PAD;
+void legendBoxHeight;
 /** Content-based legend width for a column count (before any user resize). */
 const legendContentWidth = (colCount: number): number => 150 + colCount * 70;
 /** Effective legend box width in PDF units: the stored resize, else the
@@ -11805,7 +11806,6 @@ export default function TakeoffViewerModule({
       // point on the current page, then disarm. The legend's rows are
       // derived live at render time, so nothing type-specific is stored.
       if (legendPlacingRef.current) {
-        const colCount = legendVisibleColumnsRef.current.length;
         // Selection snapshot: when the user has measurements selected, the
         // legend covers only those. Deduplicate against existing legends so
         // a second placement only picks up new lines. No selection = live
@@ -11820,17 +11820,6 @@ export default function TakeoffViewerModule({
         // A new legend takes the data: the markups it lists leave the legend(s)
         // that showed them, which then read "No data" until they are deleted.
         const legendIds = selectedIds.length > 0 ? selectedIds : undefined;
-        // Row count: selection legends group by material; "all" legends use
-        // the grouped row count.
-        const rowCount = legendIds
-          ? new Set(
-              legendIds.map((id) => {
-                const mm = measurementsRef.current.find((x) => x.id === id);
-                const mat = (mm?.customFields?.Material?.trim() || '').toLowerCase();
-                return `${mm?.type}||${mat}`;
-              }),
-            ).size
-          : buildLegendRowsRef.current(measurementsRef.current).length;
         const legend: Measurement = {
           id: `m_${Date.now()}`,
           type: 'legend',
@@ -11842,10 +11831,8 @@ export default function TakeoffViewerModule({
           page: currentPage,
           group: activeGroup,
           color: '#333333',
-          // Seed the box size from the content defaults so corner-drag
-          // resize has a starting point; the draw effect reads these back.
-          width: legendContentWidth(colCount),
-          height: legendBoxHeight(rowCount, legendPadTop + legendPadBottom),
+          // No stored size: a new legend fits its content (neat, no stretched
+          // columns); a corner drag stores the size the user wants.
           ...(legendIds ? { legendMeasurementIds: legendIds } : {}),
           ...(pendingLegendSetupRef.current
             ? { legendSetup: { ...pendingLegendSetupRef.current, ...(legendIds ? { ids: legendIds } : {}) } }
@@ -22196,11 +22183,14 @@ export default function TakeoffViewerModule({
     if (activeTool === 'text') {
       return (
         <TextFormatBar
-          style={resolveTextStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle })}
+          style={resolveTextStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle, ...(chestTextStyleRef.current ?? {}) })}
           markupColour={annotationColor}
           caption="New text boxes:"
-          onChange={(patch) => setToolTextStyle((s0) => ({ ...s0, ...patch }))}
-          onSetDefault={() => setTextDefault({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle })}
+          onChange={(patch) => {
+            if (chestTextStyleRef.current) chestTextStyleRef.current = { ...chestTextStyleRef.current, ...patch };
+            setToolTextStyle((s0) => ({ ...s0, ...patch }));
+          }}
+          onSetDefault={() => setTextDefault({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle, ...(chestTextStyleRef.current ?? {}) })}
           onResetDefault={() => {
             setToolTextStyle({});
             saveProjectTextDefault(toolProjectKey, {});
@@ -22258,7 +22248,8 @@ export default function TakeoffViewerModule({
         mode: 'tool' as const,
         type: activeTool as string,
         title: `${TYPE_LABELS[activeTool] ?? activeTool} tool`,
-        value: { ...plainStyleFor(activeTool), ...(toolStyles[activeTool] ?? {}) },
+        // An armed Tool Chest tool shows (and draws with) its own saved properties.
+        value: { ...plainStyleFor(activeTool), ...(toolStyles[activeTool] ?? {}), ...(activeChestItemId ? chestStyleRef.current ?? {} : {}) },
         subject: undefined,
         label: undefined,
         // Counting: the running total sits up here, not on the sheet.
@@ -22267,7 +22258,7 @@ export default function TakeoffViewerModule({
       };
     }
     return { mode: 'none' as const, type: 'select', title: 'Properties', value: {}, subject: undefined, label: undefined, totals: undefined, defaults };
-  }, [propsSelected, activeTool, toolStyles, groupColorMap, annotationColor, labelFont, labelTextSize, labelBold, labelItalic, pageScales, measurementSystem, activeCountM]);
+  }, [propsSelected, activeTool, toolStyles, activeChestItemId, groupColorMap, annotationColor, labelFont, labelTextSize, labelBold, labelItalic, pageScales, measurementSystem, activeCountM]);
   const applyPropsPatch = useCallback(
     (patch: PropsBarPatch) => {
       // The label (Subject / Label / value) has its own colour: changing the
@@ -22577,7 +22568,13 @@ export default function TakeoffViewerModule({
       toolLabelRef.current = item.label ?? null;
       setToolSL({ subject: item.subject ?? '', label: item.label ?? '' });
       toolSetRef.current = null;
-      chestStyleRef.current = { ...item.style };
+      // The label (name, material, value) has its own colour - black unless the tool saved one -
+      // so it does not take the line colour of the tool.
+      const keepLabelOwn = !isAnnotationTool(item.tool as MeasureTool);
+      chestStyleRef.current = {
+        ...(keepLabelOwn ? { labelNameColor: '#000000', labelMaterialColor: '#000000', labelDimColor: '#000000' } : {}),
+        ...item.style,
+      };
       chestTextStyleRef.current = item.tool === 'text' && item.textStyle ? (item.textStyle as Partial<TextStyle>) : null;
       if (item.style.color && isAnnotationTool(item.tool as MeasureTool)) setAnnotationColor(item.style.color);
       if (item.group) setActiveGroup(item.group);
@@ -31196,10 +31193,11 @@ export default function TakeoffViewerModule({
               role="menuitem"
               data-testid="context-properties"
               onClick={() => {
+                // The same Properties panel as the Props tab on the left (never toggles it shut).
                 setSelectedMeasurementId(contextMenu.measurementId);
-                setRightPanelWidth((w) => (w !== 0 ? w : lastOpenRightWidthRef.current > 0 ? lastOpenRightWidthRef.current : RIGHT_PANEL_DEFAULT));
-                setShowSidebar(true);
-                setSidebarTab('properties');
+                setLeftTab('bulk');
+                setShowThumbnails(true);
+                setLeftStripWidth((w) => (w < 330 ? Math.min(340, leftStripMax()) : w));
                 setContextMenu(null);
               }}
             >

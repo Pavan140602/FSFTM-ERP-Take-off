@@ -203,33 +203,6 @@ function ToolForm({ toolTypes, initial, onSave, onCancel }: { toolTypes: { tool:
   );
 }
 
-/** Each member family and tool kind has its own colour, so tools are told apart by their look
- *  (interface only - the colour a tool DRAWS with is still the one set on it). */
-const FAMILY_TONE: Record<string, string> = {
-  W: 'bg-blue-500/15 text-blue-500',
-  WT: 'bg-teal-500/15 text-teal-500',
-  HSS: 'bg-purple-500/15 text-purple-500',
-  HSSR: 'bg-violet-500/15 text-violet-500',
-  L: 'bg-orange-500/15 text-orange-500',
-  C: 'bg-green-500/15 text-green-500',
-  'CFS-S': 'bg-rose-500/15 text-rose-500',
-  'CFS-T': 'bg-pink-500/15 text-pink-500',
-  DECK: 'bg-amber-500/15 text-amber-500',
-  JOIST: 'bg-lime-500/15 text-lime-500',
-  HDR: 'bg-cyan-500/15 text-cyan-500',
-  JAMB: 'bg-yellow-500/15 text-yellow-500',
-  HAT: 'bg-slate-500/15 text-slate-400',
-};
-function toneFor(item: ChestItem): string {
-  const fam = shapeFamily(item.label, item.name, item.subject);
-  if (fam && FAMILY_TONE[fam]) return FAMILY_TONE[fam]!;
-  if (item.tool === 'count') return 'bg-amber-500/15 text-amber-500';
-  if (item.tool === 'distance' || item.tool === 'polyline') return 'bg-oe-blue/15 text-oe-blue';
-  if (AREAL.has(item.tool) || item.tool === 'perimeter') return 'bg-emerald-500/15 text-emerald-500';
-  if (item.tool === 'text' || item.tool === 'callout' || item.tool === 'stamp') return 'bg-fuchsia-500/15 text-fuchsia-500';
-  return 'bg-slate-500/15 text-slate-400';
-}
-
 /** The coloured tool badge on a tool's picture: length = blue, count = amber, area / volume = green,
  *  anything else grey - so a length tool and a count tool of the same member are told apart at a glance. */
 function ToolBadge({ tool, Icon }: { tool: string; Icon?: ToolIcon | LucideIcon }) {
@@ -397,7 +370,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
         return (
           <section
             key={set.id}
-            className={clsx('rounded-md border', dropSet === set.id ? 'border-oe-blue bg-oe-blue/5' : 'border-border/70')}
+            className={clsx('overflow-hidden rounded-md border', dropSet === set.id ? 'border-oe-blue bg-oe-blue/5' : 'border-border/50')}
             onDragOver={(e) => {
               if (!dragId || set.id === RECENT_ID) return;
               e.preventDefault();
@@ -430,7 +403,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
               <button
                 type="button"
                 onClick={() => onChange(patchSet(sets, set.id, { mode: set.mode === 'drawing' ? 'properties' : 'drawing' }))}
-                className={clsx('flex h-5 items-center gap-0.5 rounded px-1 text-[9px] font-semibold', set.mode === 'properties' ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300' : 'bg-oe-blue/10 text-oe-blue')}
+                className={clsx('flex h-5 items-center gap-0.5 rounded px-1 text-[9px] font-medium text-content-tertiary hover:bg-surface-tertiary', set.mode === 'properties' && 'text-amber-600')}
                 title={set.mode === 'properties' ? 'Properties mode: clicking a tool applies its properties to the selected markups' : 'Drawing mode: clicking a tool starts drawing with it'}
                 data-testid={`chest-mode-${set.id}`}
               >
@@ -598,7 +571,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                         {renaming === item.id ? (
                           nameInput(item.id, item.name, (v) => onChange(patchItem(sets, item.id, { name: v })))
                         ) : (
-                          <span className={clsx('line-clamp-2 w-full break-words rounded px-0.5 text-[9px] font-medium leading-tight', toneFor(item))}>{displayDesignation(item.name)}</span>
+                          <span className="line-clamp-2 w-full break-words text-[10px] font-medium leading-tight text-content-secondary">{displayDesignation(item.name)}</span>
                         )}
                       </button>
                       <button
@@ -635,7 +608,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                           {renaming === item.id ? (
                             nameInput(item.id, item.name, (v) => onChange(patchItem(sets, item.id, { name: v })))
                           ) : (
-                            <span className={clsx('inline-block max-w-full truncate rounded px-1.5 py-0.5 align-middle text-[11px] font-semibold', toneFor(item))}>{displayDesignation(item.name)}</span>
+                            <span className="block max-w-full truncate text-[12px] font-medium text-content-primary">{displayDesignation(item.name)}</span>
                           )}
                         </span>
                       </button>
@@ -653,8 +626,8 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
           </section>
         );
       })}
-      <p className="text-[10px] leading-snug text-content-tertiary">
-        Click a tool to draw with it. Sets in Properties mode apply the tool to the selected markups instead (with nothing selected the tool still draws). Right-click a tool for more. Drag tools between sets; double-click to rename.
+      <p className="text-[10px] text-content-tertiary" title="Sets in Properties mode apply the tool to the selected markups instead. Right-click a tool for more. Drag tools between sets; double-click to rename.">
+        Click a tool to draw with it.
       </p>
       {itemMenu && (() => {
         const set = sets.find((x) => x.id === itemMenu.setId);
