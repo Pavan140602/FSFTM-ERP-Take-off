@@ -8,7 +8,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import clsx from 'clsx';
 import NumberCombo from './NumberCombo';
 import ColorPicklist from './ColorPicklist';
-import CountShapePicker from './CountShapePicker';
+import CountShapePicker, { CountShapeIcon } from './CountShapePicker';
 import type { CountShape } from '../data/count-shapes';
 import type { LineStyle, ToolStyle } from '../data/fsftm-style';
 import type { ToolIcon } from './fsftm-icons';
@@ -247,6 +247,23 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
   const s = item.style;
   const color = s.color ?? '#3B82F6';
   const fam = shapeFamily(item.label, item.name, item.subject);
+  // A count tool is about the COUNT: its picture is the symbol it marks each spot with, several of them
+  // - not the member's cross-section - so it can never be mistaken for a length tool.
+  if (item.tool === 'count') {
+    const shape = s.countShape ?? 'circle';
+    const c = s.color ?? '#f59e0b';
+    const mark = Math.max(10, Math.round(size * 0.42));
+    return (
+      <span className="relative inline-flex shrink-0 flex-wrap content-center items-center justify-center gap-0 rounded border border-amber-400 bg-amber-50" style={{ width: size, height: size }} title="Count tool" data-testid="chest-count-preview">
+        <span className="flex w-full justify-center"><CountShapeIcon shape={shape} color={c} size={mark} /></span>
+        <span className="flex w-full justify-center gap-0.5">
+          <CountShapeIcon shape={shape} color={c} size={mark} />
+          <CountShapeIcon shape={shape} color={c} size={mark} />
+        </span>
+        <ToolBadge tool={item.tool} Icon={Icon} />
+      </span>
+    );
+  }
   if (fam) {
     return (
       <span className="relative inline-flex shrink-0 items-center justify-center rounded border border-border bg-white" style={{ width: size, height: size }} title={FAMILY_NAMES[fam]}>
