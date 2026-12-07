@@ -19,6 +19,8 @@ export interface ChestItem {
   group?: string;
   /** Description of the member (e.g. "Structural tee cut from W8x18"). */
   desc?: string;
+  /** A text box tool keeps the box look (font, size, colours, border, alignment). */
+  textStyle?: Record<string, unknown>;
   style: ToolStyle;
 }
 
@@ -68,6 +70,7 @@ function cleanItem(raw: unknown): ChestItem | null {
   if (typeof o.label === 'string' && o.label) item.label = o.label.slice(0, 120);
   if (typeof o.group === 'string' && o.group) item.group = o.group.slice(0, 120);
   if (typeof o.desc === 'string' && o.desc) item.desc = o.desc.slice(0, 200);
+  if (o.textStyle && typeof o.textStyle === 'object' && !Array.isArray(o.textStyle)) item.textStyle = { ...(o.textStyle as Record<string, unknown>) };
   return item;
 }
 
@@ -223,6 +226,7 @@ export function itemFromMarkup(m: MarkupLike, name?: string): ChestItem {
   Object.assign(style, cleanLabelStyle(m));
   const subject = m.customFields?.Subject?.trim() || undefined;
   const label = (m.annotation ?? '').trim() || m.customFields?.Material?.trim() || undefined;
+  const textStyle = m.type === 'text' && m.textStyle && typeof m.textStyle === 'object' ? { ...(m.textStyle as Record<string, unknown>) } : undefined;
   return {
     id: newId('tool'),
     name: name ?? (label || subject || m.type),
@@ -231,6 +235,7 @@ export function itemFromMarkup(m: MarkupLike, name?: string): ChestItem {
     label,
     group: m.group || undefined,
     style: cleanStyle(style),
+    ...(textStyle ? { textStyle } : {}),
   };
 }
 

@@ -211,6 +211,12 @@ function Preview({ item, Icon, size }: { item: ChestItem; Icon?: ToolIcon | Luci
     return (
       <span className="relative inline-flex shrink-0 items-center justify-center rounded border border-border bg-white" style={{ width: size, height: size }} title={FAMILY_NAMES[fam]}>
         <svg width={size - 8} height={size - 8} viewBox="0 0 30 30" aria-hidden="true"><ShapeGlyph fam={fam} color={color} /></svg>
+        {/* Same member, different tool: the tool's own icon tells a length tool from a count tool. */}
+        {Icon && (
+          <span className="absolute -bottom-1 -right-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border border-border bg-surface-primary text-content-secondary" data-testid="chest-tool-badge" data-tool={item.tool}>
+            <Icon size={9} />
+          </span>
+        )}
       </span>
     );
   }

@@ -5288,6 +5288,8 @@ export default function TakeoffViewerModule({
    *  the height a dragged-out box keeps, and the drag that draws a box. */
   const [textInputStyle, setTextInputStyle] = useState<Partial<TextStyle> | undefined>(undefined);
   const [toolTextStyle, setToolTextStyle] = useState<Partial<TextStyle>>({});
+  /** The box look of the Tool Chest text tool being drawn with: used for the new boxes only, it is not the default. */
+  const chestTextStyleRef = useRef<Partial<TextStyle> | null>(null);
   /** The box look new callouts start with (Callout tool bar, Set as Default). */
   const [toolCalloutStyle, setToolCalloutStyle] = useState<Partial<TextStyle>>({});
   /** Walls shown: one role (Shear Wall ...) or every wall (OE-DELIVERY 2026-11-08-stud-walls). */
@@ -11682,7 +11684,7 @@ export default function TakeoffViewerModule({
       typeAheadRef.current = '';
       setTextInputWidth(drawn ? Math.max(TEXT_BOX_MIN_W, drawn.w) : TEXT_BOX_DEFAULT_W);
       setTextInputMinH(drawn ? drawn.h : 0);
-      setTextInputStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle });
+      setTextInputStyle({ ...PLAIN_NEW_TEXT_STYLE, ...toolTextStyle, ...(chestTextStyleRef.current ?? {}) });
     }
     setShowTextInput(true);
   };
@@ -13419,8 +13421,31 @@ export default function TakeoffViewerModule({
             ...(patch.width !== undefined ? { width: patch.width } : {}),
             ...(patch.height !== undefined ? { height: patch.height } : {}),
           };
-          setMeasurements((prev) => prev.map((x) => (x.id === drag.measurementId ? finalClone : x)));
-          pushUndo({ kind: 'complete_measurement', measurement: finalClone, previousActivePoints: [] });
+          if (drag.companions && drag.companions.length > 0) {
+            // Several copies: each lands by the same step, as ONE undo.
+            const dx = drag.lastPoints[0]!.x - drag.origPoints[0]!.x;
+            const dy = drag.lastPoints[0]!.y - drag.origPoints[0]!.y;
+            const landed = drag.companions.map((c) => {
+              const pts = translatePoints(c.original.points, dx, dy);
+              const pc = recomputeMeasurement(c.original, pts, editScaleFor(c.original, pts));
+              const hl = carryHoles(c.original, pts);
+              return {
+                ...c.original,
+                ...(hl ? { holes: hl } : {}),
+                points: pts,
+                value: pc.value,
+                label: pc.label,
+                unit: pc.unit ?? c.original.unit,
+                ...(pc.area !== undefined ? { area: pc.area } : {}),
+              } as Measurement;
+            });
+            const byId = new Map([finalClone, ...landed].map((x) => [x.id, x] as const));
+            setMeasurements((prev) => prev.map((x) => byId.get(x.id) ?? x));
+            pushUndo({ kind: 'bulk_add', measurements: [finalClone, ...landed] });
+          } else {
+            setMeasurements((prev) => prev.map((x) => (x.id === drag.measurementId ? finalClone : x)));
+            pushUndo({ kind: 'complete_measurement', measurement: finalClone, previousActivePoints: [] });
+          }
         } else {
           // The committed geometry is the last dragged points (state only
           // holds the pre-drag copy mid-drag), recomputed server-side on PATCH.
@@ -13458,7 +13483,8 @@ export default function TakeoffViewerModule({
         if (drag.wasDuplicate) {
           // Abort: the copy never happened - remove the clone and put
           // the selection back on the source markup.
-          setMeasurements((prev) => prev.filter((x) => x.id !== drag.measurementId));
+          const gone = new Set([drag.measurementId, ...(drag.companions ?? []).map((c) => c.id)]);
+          setMeasurements((prev) => prev.filter((x) => !gone.has(x.id)));
           if (drag.sourceId) setSelectedMeasurementId(drag.sourceId);
           return;
         }
@@ -14479,19 +14505,33 @@ export default function TakeoffViewerModule({
           // position) and arm a normal shape drag on it.
           shiftPendingRef.current = null;
           const src = pending.source;
-          const clone: Measurement = {
-            ...src,
-            id: `m_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-            points: src.points.map((p) => ({ ...p })),
+          // With several markups selected, every one of them is copied and moves with the drag.
+          const multi = selectedLedgerIdsRef.current;
+          const group = multi.size > 1 && multi.has(src.id)
+            ? measurementsRef.current.filter((x) => multi.has(x.id) && x.page === src.page && !x.locked && !x.flattened && !x.suggested)
+            : [src];
+          const stamp = Date.now();
+          const idOf = new Map<string, string>();
+          group.forEach((s, gi) => idOf.set(s.id, `m_${stamp}_${gi}_${Math.random().toString(36).slice(2, 8)}`));
+          const mkClone = (s: Measurement): Measurement => ({
+            ...s,
+            id: idOf.get(s.id)!,
+            points: s.points.map((p) => ({ ...p })),
+            ...(s.holes ? { holes: s.holes.map((h) => h.map((p) => ({ ...p }))) } : {}),
+            cutoutOf: s.cutoutOf ? idOf.get(s.cutoutOf) ?? s.cutoutOf : undefined,
             serverId: undefined,
             suggested: undefined,
             linkedPositionId: undefined,
             linkedPositionOrdinal: undefined,
             linkedBoqId: undefined,
             linkedPositionLabel: undefined,
-          };
-          setMeasurements((prev) => [...prev, clone]);
+          });
+          const clones = group.map(mkClone);
+          const clone = clones[group.findIndex((g) => g.id === src.id)] ?? mkClone(src);
+          const others = clones.filter((c) => c.id !== clone.id);
+          setMeasurements((prev) => [...prev, ...clones]);
           setSelectedMeasurementId(clone.id);
+          if (others.length > 0) setSelectedLedgerIds(new Set(clones.map((c) => c.id)));
           dragRef.current = {
             mode: 'shape',
             measurementId: clone.id,
@@ -14503,6 +14543,7 @@ export default function TakeoffViewerModule({
             lastPoints: [...clone.points],
             wasDuplicate: true,
             sourceId: src.id,
+            companions: others.length > 0 ? others.map((c) => ({ id: c.id, original: { ...c, points: [...c.points] } })) : undefined,
           };
           handleEditDragMove(e);
         }
@@ -21996,6 +22037,7 @@ export default function TakeoffViewerModule({
     }
     toolSetRef.current = null;
     chestStyleRef.current = null;
+    chestTextStyleRef.current = null;
     setActiveChestItemId(null);
   }, [activeTool, finishDrag]);
   selectToolRef.current = selectTool;
@@ -22496,6 +22538,7 @@ export default function TakeoffViewerModule({
       setToolSL({ subject: item.subject ?? '', label: item.label ?? '' });
       toolSetRef.current = null;
       chestStyleRef.current = { ...item.style };
+      chestTextStyleRef.current = item.tool === 'text' && item.textStyle ? (item.textStyle as Partial<TextStyle>) : null;
       if (item.style.color && isAnnotationTool(item.tool as MeasureTool)) setAnnotationColor(item.style.color);
       if (item.group) setActiveGroup(item.group);
       setActiveChestItemId(item.id);
@@ -22513,6 +22556,7 @@ export default function TakeoffViewerModule({
             ? {
                 ...m,
                 ...(item.style as Partial<Measurement>),
+                ...(item.textStyle && m.type === 'text' ? { textStyle: { ...(m.textStyle ?? {}), ...(item.textStyle as Partial<TextStyle>) } } : {}),
                 ...(item.subject ? { customFields: { ...(m.customFields ?? {}), Subject: item.subject } } : {}),
               }
             : m,
