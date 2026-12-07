@@ -23236,7 +23236,10 @@ export default function TakeoffViewerModule({
           addToast({ type: 'info', title: 'That markup is locked or flattened - unlock it in the ledger first.' });
           return;
         }
+        // One Delete removes the whole markup (a wall used to lose one corner per press once a
+        // corner had been touched). Shift+Delete removes just the active corner.
         if (
+          e.shiftKey &&
           target &&
           active &&
           active.measurementId === selectedMeasurementId &&
@@ -23249,11 +23252,8 @@ export default function TakeoffViewerModule({
           activeVertexRef.current = null;
           return;
         }
-        setMeasurements((prev) => {
-          const t2 = prev.find((m) => m.id === selectedMeasurementId);
-          if (t2) pushUndo({ kind: 'delete_measurement', measurement: t2 });
-          return prev.filter((m) => m.id !== selectedMeasurementId);
-        });
+        // The same delete as the Delete button: also removes it on the server, one undo.
+        if (selectedMeasurementId) deleteMeasurement(selectedMeasurementId);
         activeVertexRef.current = null;
         setSelectedMeasurementId(null);
         return;
@@ -23307,7 +23307,7 @@ export default function TakeoffViewerModule({
       window.removeEventListener('keyup', upHandler);
       window.removeEventListener('blur', blurHandler);
     };
-  }, [handleUndo, handleRedo, selectTool, activeTool, activePoints.length, rectStartPoint, showTextInput, showScaleDialog, showVolumeDepthInput, selectedMeasurementId, selectedLedgerIds, bulkDeleteSelected, calibrationMode, settingScale, measurements, finishDrag, commitGeometryEdit, pushUndo, fitToViewport, zoomToSelection, duplicateMeasurement, handleCanvasDblClick, currentPage, detectPickMode, nudgeMeasurements, flushNudgeUndo]);
+  }, [handleUndo, handleRedo, selectTool, activeTool, activePoints.length, rectStartPoint, showTextInput, showScaleDialog, showVolumeDepthInput, selectedMeasurementId, selectedLedgerIds, bulkDeleteSelected, deleteMeasurement, calibrationMode, settingScale, measurements, finishDrag, commitGeometryEdit, pushUndo, fitToViewport, zoomToSelection, duplicateMeasurement, handleCanvasDblClick, currentPage, detectPickMode, nudgeMeasurements, flushNudgeUndo]);
 
   /* ── Render ──────────────────────────────────────────────────────── */
 
