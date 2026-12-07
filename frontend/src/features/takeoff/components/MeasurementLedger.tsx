@@ -277,6 +277,50 @@ const EXTRA_FIELD: Record<string, string> = {
   gocanvas: 'GoCanvas Status',
 };
 
+/** A number out of what a cell shows: 12.5, 1,200, 19'-3 5/8" (feet and inches become feet). */
+function numberIn(text: string): number | null {
+  const ft = text.match(/(-?\d+(?:\.\d+)?)\s*'(?:\s*-?\s*(\d+)(?:\s+(\d+)\/(\d+))?\s*")?/);
+  if (ft) {
+    const f = parseFloat(ft[1]!);
+    const inch = ft[2] ? parseFloat(ft[2]) + (ft[3] && ft[4] ? parseFloat(ft[3]) / parseFloat(ft[4]) : 0) : 0;
+    return f + (f < 0 ? -inch : inch) / 12;
+  }
+  const m = text.replace(/,/g, '').match(/-?\d+(?:\.\d+)?/);
+  return m ? parseFloat(m[0]) : null;
+}
+
+/** One column filter: plain text contains it; "!text" leaves those out; for numbers
+ *  ">10", ">=10", "<5", "<=5", "=7" or "5..20" (a range). */
+function matchesColumnFilter(cell: string, raw: string): boolean {
+  const f = raw.trim();
+  if (!f) return true;
+  const op = f.match(/^(>=|<=|>|<|=)\s*(-?[\d.,]+)\s*$/);
+  if (op) {
+    const v = numberIn(cell);
+    const n = parseFloat(op[2]!.replace(/,/g, ''));
+    if (v === null || !Number.isFinite(n)) return false;
+    switch (op[1]) {
+      case '>': return v > n;
+      case '>=': return v >= n;
+      case '<': return v < n;
+      case '<=': return v <= n;
+      default: return Math.abs(v - n) < 1e-9;
+    }
+  }
+  const range = f.match(/^(-?[\d.,]+)\s*\.\.\s*(-?[\d.,]+)$/);
+  if (range) {
+    const v = numberIn(cell);
+    const a = parseFloat(range[1]!.replace(/,/g, ''));
+    const b = parseFloat(range[2]!.replace(/,/g, ''));
+    return v !== null && Number.isFinite(a) && Number.isFinite(b) && v >= Math.min(a, b) && v <= Math.max(a, b);
+  }
+  if (f.startsWith('!')) {
+    const q = f.slice(1).trim().toLowerCase();
+    return !q || !cell.toLowerCase().includes(q);
+  }
+  return cell.toLowerCase().includes(f.toLowerCase());
+}
+
 /** The text of an extra (Markups-list only) column, where it needs nothing from the list. */
 function extraValue(m: Measurement, key: string, ordinal?: number): string {
   const flags = m as Measurement & { locked?: boolean; status?: string };
@@ -586,9 +630,9 @@ function MeasurementLedgerBase({
   const [sortDir, setSortDir] = useState<SortDirection>('asc');
   /** New custom-column name draft (null = the add-column input is hidden). */
   const [newColumnDraft, setNewColumnDraft] = useState<string | null>(null);
-  /** Text filter: rows whose chosen column (or any column) contains it. */
-  const textFilter = '' as string;
-  const textFilterCol = 'all' as string;
+  /** A filter per column (typed in the row under the headers); every filled one must match. */
+  const [colFilters, setColFilters] = useState<Record<string, string>>({});
+  const activeFilters = Object.entries(colFilters).filter(([, v]) => v.trim() !== '');
   /** CSV export: the column picker (null = closed) and its ticked columns. */
   const [csvCols, setCsvCols] = useState<Set<string> | null>(null);
   /** CSV export rows: every markup of the drawing, or just the rows listed. */
@@ -694,13 +738,11 @@ function MeasurementLedgerBase({
 
   const filtered = useMemo(() => {
     const base = measurements;
-    const q = textFilter.trim().toLowerCase();
-    if (!q) return base;
-    const keys = textFilterCol === 'all' ? listColumns.map((c) => c.key).filter((k) => k !== 'ordinal') : [textFilterCol];
-    return base.filter((m) => keys.some((k) => cellText(m, k).toLowerCase().includes(q)));
+    if (activeFilters.length === 0) return base;
+    return base.filter((m) => activeFilters.every(([k, f]) => matchesColumnFilter(cellText(m, k), f)));
     // cellText reads the props it formats with; the list re-renders with them.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [measurements, textFilter, textFilterCol, listColumns, pageLabels, formatQuantityCell, measurementSystem]);
+  }, [measurements, colFilters, listColumns, pageLabels, formatQuantityCell, measurementSystem]);
 
   const sorted = useMemo(
     () => {
@@ -1346,6 +1388,33 @@ if (sortCol === col) {
                 })}
                 data-testid="ledger-header-actions"
               />
+            )}
+          </tr>
+          <tr className="border-b border-border" data-testid="ledger-filter-row">
+            {multiSelect && <th className="w-7" />}
+            {orderedKeys.map((key) => (
+              <th key={key} className="px-1 py-0.5 font-normal">
+                <input
+                  type="text"
+                  value={colFilters[key] ?? ''}
+                  onChange={(e) => setColFilters((p) => ({ ...p, [key]: e.target.value }))}
+                  onClick={(e) => e.stopPropagation()}
+                  onKeyDown={(e) => e.stopPropagation()}
+                  placeholder="Filter"
+                  title="Text, or for numbers: >10  >=10  <5  <=5  =7  5..20.  Start with ! to leave a word out. Filters on several columns work together."
+                  className="h-5 w-full min-w-[44px] rounded border border-border bg-surface-primary px-1 text-[10px] font-normal text-content-primary placeholder:text-content-quaternary"
+                  data-testid={`ledger-filter-${key}`}
+                />
+              </th>
+            ))}
+            {hasActionColumn && (
+              <th className="px-1 py-0.5 text-right font-normal">
+                {activeFilters.length > 0 && (
+                  <button type="button" onClick={() => setColFilters({})} className="text-[10px] text-oe-blue underline" data-testid="ledger-filters-clear" title="Clear every column filter">
+                    Clear
+                  </button>
+                )}
+              </th>
             )}
           </tr>
         </thead>
