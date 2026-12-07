@@ -154,6 +154,7 @@ import {
   Box,
   Eye,
   EyeOff,
+  MoreHorizontal,
   WandSparkles,
   FileSpreadsheet,
   ClipboardList,
@@ -20205,6 +20206,79 @@ export default function TakeoffViewerModule({
     setSelectedMeasurementId(chosen.length === 1 ? chosen[0]! : null);
   }, []);
 
+  /** Layers panel: the group whose "..." menu is open, and the group asked how to delete. */
+  const [layerMenu, setLayerMenu] = useState<string | null>(null);
+  const [layerDeleteAsk, setLayerDeleteAsk] = useState<string | null>(null);
+  const builtInGroupNames = useMemo(() => new Set<string>(MEASUREMENT_GROUPS.map((g) => g.name)), []);
+  /** Rename a group: every markup in it moves to the new name (one undo). */
+  const renameGroup = useCallback(
+    (from: string) => {
+      const raw = window.prompt('Rename group', from);
+      const to = (raw ?? '').trim();
+      if (!to || to === from) return;
+      const mine = measurementsRef.current.filter((m) => (m.group || 'General') === from && !m.locked && !m.flattened);
+      if (mine.length === 0) return;
+      const before = mine.map((m) => ({ ...m, points: [...m.points] }));
+      const after = mine.map((m) => ({ ...m, points: [...m.points], group: to }));
+      pushUndo({ kind: 'bulk_edit', before, after });
+      const byId = new Map(after.map((m) => [m.id, m] as const));
+      setMeasurements((prev) => prev.map((m) => byId.get(m.id) ?? m));
+      setHiddenGroups((prev) => {
+        if (!prev.has(from)) return prev;
+        const next = new Set(prev);
+        next.delete(from);
+        next.add(to);
+        return next;
+      });
+      if (activeGroup === from) setActiveGroup(to);
+      addToast({ type: 'success', title: `Renamed to "${to}"`, message: `${mine.length} markup${mine.length === 1 ? '' : 's'} moved. One undo puts them back.` });
+    },
+    [pushUndo, addToast, activeGroup],
+  );
+  /** Delete a group: its markups move to General, or are deleted too (one undo either way). */
+  const deleteGroup = useCallback(
+    (name: string, alsoMarkups: boolean) => {
+      const mine = measurementsRef.current.filter((m) => (m.group || 'General') === name && !m.locked && !m.flattened);
+      setLayerDeleteAsk(null);
+      setLayerMenu(null);
+      if (mine.length === 0) {
+        addToast({ type: 'info', title: 'Nothing to change', message: 'Its markups are locked, so the group stays.' });
+        return;
+      }
+      if (alsoMarkups) {
+        pushUndo({ kind: 'bulk_delete', measurements: mine.map((m) => ({ ...m, points: [...m.points] })) });
+        for (const m of mine) if (m.serverId) registerDeletion(m.serverId);
+        const gone = new Set(mine.map((m) => m.id));
+        setMeasurements((prev) => prev.filter((m) => !gone.has(m.id)));
+        setSelectedMeasurementId((cur) => (cur && gone.has(cur) ? null : cur));
+        setSelectedLedgerIds((prev) => {
+          const next = new Set(prev);
+          for (const id of gone) next.delete(id);
+          return next;
+        });
+      } else {
+        const before = mine.map((m) => ({ ...m, points: [...m.points] }));
+        const after = mine.map((m) => ({ ...m, points: [...m.points], group: 'General', groupColor: groupColorMap.General }));
+        pushUndo({ kind: 'bulk_edit', before, after });
+        const byId = new Map(after.map((m) => [m.id, m] as const));
+        setMeasurements((prev) => prev.map((m) => byId.get(m.id) ?? m));
+      }
+      setHiddenGroups((prev) => {
+        if (!prev.has(name)) return prev;
+        const next = new Set(prev);
+        next.delete(name);
+        return next;
+      });
+      if (activeGroup === name) setActiveGroup('General');
+      addToast({
+        type: 'success',
+        title: `Deleted group "${name}"`,
+        message: alsoMarkups ? `${mine.length} markup${mine.length === 1 ? '' : 's'} deleted. One undo brings them back.` : `${mine.length} markup${mine.length === 1 ? '' : 's'} moved to General. One undo puts them back.`,
+      });
+    },
+    [pushUndo, addToast, registerDeletion, groupColorMap, activeGroup],
+  );
+
   const deleteAutoMarkups = useCallback(
     (ids: string[]) => {
       const set = new Set(ids);
@@ -24994,19 +25068,63 @@ export default function TakeoffViewerModule({
                     </div>
                     {names.map((g) => {
                       const hidden = hiddenGroups.has(g);
+                      const builtIn = builtInGroupNames.has(g);
                       return (
-                        <button
-                          key={g}
-                          type="button"
-                          onClick={() => setHiddenGroups((prev) => { const next = new Set(prev); if (next.has(g)) next.delete(g); else next.add(g); return next; })}
-                          className="flex w-full items-center gap-1.5 rounded px-1 py-0.5 text-left hover:bg-surface-secondary"
-                          data-testid="layer-row"
-                        >
-                          {hidden ? <EyeOff size={12} className="text-content-tertiary" /> : <Eye size={12} className="text-oe-blue" />}
-                          <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: groupColorMap[g] ?? '#3B82F6' }} />
-                          <span className={clsx('min-w-0 flex-1 truncate', hidden && 'text-content-tertiary line-through')}>{g}</span>
-                          <span className="tabular-nums text-content-tertiary">{groups.get(g)}</span>
-                        </button>
+                        <div key={g} className="relative flex items-center rounded hover:bg-surface-secondary" data-testid="layer-row">
+                          <button
+                            type="button"
+                            onClick={() => setHiddenGroups((prev) => { const next = new Set(prev); if (next.has(g)) next.delete(g); else next.add(g); return next; })}
+                            className="flex min-w-0 flex-1 items-center gap-1.5 px-1 py-0.5 text-left"
+                          >
+                            {hidden ? <EyeOff size={12} className="text-content-tertiary" /> : <Eye size={12} className="text-oe-blue" />}
+                            <span className="h-2.5 w-2.5 shrink-0 rounded-sm" style={{ backgroundColor: groupColorMap[g] ?? '#3B82F6' }} />
+                            <span className={clsx('min-w-0 flex-1 truncate', hidden && 'text-content-tertiary line-through')}>{g}</span>
+                            <span className="tabular-nums text-content-tertiary">{groups.get(g)}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setLayerDeleteAsk(null); setLayerMenu((v) => (v === g ? null : g)); }}
+                            className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary"
+                            title="Group menu"
+                            aria-label={`Menu for group ${g}`}
+                            aria-haspopup="menu"
+                            data-testid="layer-menu-btn"
+                          >
+                            <MoreHorizontal size={13} />
+                          </button>
+                          {layerMenu === g && (
+                            <>
+                              <div className="fixed inset-0 z-40" onClick={() => { setLayerMenu(null); setLayerDeleteAsk(null); }} aria-hidden="true" />
+                              <div role="menu" className="absolute right-0 top-6 z-50 w-56 rounded-md border border-border bg-surface-primary py-1 shadow-xl" data-testid="layer-menu">
+                                {builtIn ? (
+                                  <p className="px-2.5 py-1 text-[11px] text-content-tertiary">A built-in group - it can be shown or hidden, not renamed or deleted.</p>
+                                ) : layerDeleteAsk === g ? (
+                                  <>
+                                    <p className="px-2.5 pb-1 pt-0.5 text-[11px] text-content-secondary">Delete "{g}" ({groups.get(g)} markup{groups.get(g) === 1 ? '' : 's'}):</p>
+                                    <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-surface-secondary" onClick={() => deleteGroup(g, false)} data-testid="layer-delete-move">
+                                      Move its markups to General
+                                    </button>
+                                    <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-red-600 hover:bg-surface-secondary" onClick={() => deleteGroup(g, true)} data-testid="layer-delete-all">
+                                      Delete the markups too
+                                    </button>
+                                    <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-content-tertiary hover:bg-surface-secondary" onClick={() => setLayerDeleteAsk(null)}>
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] hover:bg-surface-secondary" onClick={() => { setLayerMenu(null); renameGroup(g); }} data-testid="layer-rename">
+                                      <Pencil size={12} /> Rename group
+                                    </button>
+                                    <button type="button" role="menuitem" className="flex w-full items-center gap-2 px-2.5 py-1 text-left text-[12px] text-red-600 hover:bg-surface-secondary" onClick={() => setLayerDeleteAsk(g)} data-testid="layer-delete">
+                                      <Trash2 size={12} /> Delete group
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </>
+                          )}
+                        </div>
                       );
                     })}
                     {names.length === 0 && <p className="px-1 text-content-tertiary">No markups yet.</p>}

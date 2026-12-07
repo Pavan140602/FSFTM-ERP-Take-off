@@ -370,7 +370,7 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
         return (
           <section
             key={set.id}
-            className={clsx('overflow-hidden rounded-md border', dropSet === set.id ? 'border-oe-blue bg-oe-blue/5' : 'border-border/50')}
+            className={clsx('rounded-md border', dropSet === set.id ? 'border-oe-blue bg-oe-blue/5' : 'border-border/50')}
             onDragOver={(e) => {
               if (!dragId || set.id === RECENT_ID) return;
               e.preventDefault();
@@ -576,12 +576,14 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                       </button>
                       <button
                         type="button"
-                        onClick={() => onChange(removeItem(sets, item.id))}
-                        className="absolute right-0 top-0 hidden h-4 w-4 items-center justify-center rounded-full bg-surface-primary text-content-tertiary shadow hover:text-red-500 group-hover:flex"
-                        title="Remove tool"
-                        aria-label="Remove tool"
+                        onClick={(e) => openItemMenu(e, set.id, item.id)}
+                        className="absolute right-0 top-0 hidden h-4 w-4 items-center justify-center rounded-full bg-surface-primary text-content-secondary shadow hover:text-oe-blue group-hover:flex"
+                        title="Tool menu: rename, properties, colours, duplicate, delete"
+                        aria-label="Tool menu"
+                        aria-haspopup="menu"
+                        data-testid={`chest-item-menu-btn-${item.id}`}
                       >
-                        <X size={9} />
+                        <MoreHorizontal size={11} />
                       </button>
                     </div>
                   ))}
@@ -612,11 +614,16 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
                           )}
                         </span>
                       </button>
-                      <button type="button" onClick={() => setRenaming(item.id)} className="hidden text-content-tertiary hover:text-oe-blue group-hover:block" title="Rename" aria-label="Rename">
-                        <Pencil size={11} />
-                      </button>
-                      <button type="button" onClick={() => onChange(removeItem(sets, item.id))} className="hidden text-content-tertiary hover:text-red-500 group-hover:block" title="Remove tool" aria-label="Remove tool">
-                        <X size={12} />
+                      <button
+                        type="button"
+                        onClick={(e) => openItemMenu(e, set.id, item.id)}
+                        className="flex h-6 w-6 shrink-0 items-center justify-center rounded text-content-secondary hover:bg-surface-tertiary hover:text-oe-blue"
+                        title="Tool menu: rename, properties, colours, duplicate, delete"
+                        aria-label="Tool menu"
+                        aria-haspopup="menu"
+                        data-testid={`chest-item-menu-btn-${item.id}`}
+                      >
+                        <MoreHorizontal size={14} />
                       </button>
                     </li>
                   ))}
@@ -645,6 +652,9 @@ export function FSFTMToolChest({ sets, onChange, onUse, onApply, onAddSelection,
               role="menu"
               data-testid="chest-item-menu"
             >
+              <button type="button" role="menuitem" className={row} data-testid="chest-menu-rename" onClick={() => { setRenaming(item.id); close(); }}>
+                <Pencil size={13} />Rename
+              </button>
               <button type="button" role="menuitem" className={row} data-testid="chest-menu-duplicate" onClick={() => {
                 onChange(addItem(sets, targetSet, { ...item, id: newId('tool'), name: `${item.name} (copy)`, style: { ...item.style } }));
                 close();
