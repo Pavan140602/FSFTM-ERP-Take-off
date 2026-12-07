@@ -22425,6 +22425,46 @@ export default function TakeoffViewerModule({
     },
     [propsSelected, pushUndo],
   );
+  /** Properties > Layout > Rotate: turn the selected markups together, at any angle, about the middle of the selection. */
+  const rotateSelection = useCallback(
+    (deg: number) => {
+      const NO_TURN = new Set(['rectangle', 'rectarea', 'ellipse', 'ellipseCutout', 'text', 'callout', 'stamp', 'legend', 'highlight']);
+      const all = propsSelected.filter((m) => !m.locked && !m.flattened && m.points.length > 0);
+      const targets = all.filter((m) => !NO_TURN.has(m.type));
+      const b = mirrorBounds(targets);
+      if (!b || targets.length === 0) {
+        addToast({ type: 'info', title: 'Nothing to rotate', message: 'Boxes and text keep their own turn handle; lines, polylines, areas and counts rotate here.' });
+        return;
+      }
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      const th = (deg * Math.PI) / 180;
+      const cs = Math.cos(th);
+      const sn = Math.sin(th);
+      const turn = (p: Point): Point => ({ ...p, x: cx + (p.x - cx) * cs - (p.y - cy) * sn, y: cy + (p.x - cx) * sn + (p.y - cy) * cs });
+      const before = targets.map((m) => ({ ...m, points: [...m.points] }));
+      const after = targets.map((m) => {
+        const pts = m.points.map(turn);
+        const holes = m.holes ? m.holes.map((h) => h.map(turn)) : undefined;
+        const patch = recomputeMeasurement(m, pts, editScaleFor(m, pts));
+        return {
+          ...m,
+          points: pts,
+          ...(holes ? { holes } : {}),
+          value: patch.value,
+          label: patch.label,
+          unit: patch.unit ?? m.unit,
+          ...(patch.area !== undefined ? { area: patch.area } : {}),
+        } as Measurement;
+      });
+      pushUndo({ kind: 'bulk_edit', before, after });
+      const byId = new Map(after.map((m) => [m.id, m] as const));
+      setMeasurements((prev) => prev.map((m) => byId.get(m.id) ?? m));
+      const skipped = all.length - targets.length;
+      addToast({ type: 'success', title: `Rotated ${targets.length} markup${targets.length === 1 ? '' : 's'} by ${deg}\u00B0`, message: skipped > 0 ? `${skipped} box / text markup${skipped === 1 ? '' : 's'} not turned (they have their own turn handle).` : 'One undo puts them back.' });
+    },
+    [propsSelected, pushUndo, addToast],
+  );
   const setPropsWallHeight = useCallback(
     (h: number | undefined) => {
       setMeasurements((prev) =>
@@ -24862,6 +24902,7 @@ export default function TakeoffViewerModule({
                   onPatch={applyPropsPatch}
                   onLock={(locked) => setMeasurements((prev) => prev.map((m) => (propsSelectedIds.has(m.id) ? { ...m, locked: locked || undefined } : m)))}
                   onMoveTo={moveSelectionTo}
+                  onRotate={rotateSelection}
                   onAddToChest={() => addSelectionToChest(chestSets.find((x) => !x.recent)?.id ?? 'my-tools')}
                   onSelectIds={(ids) => {
                     setSelectedLedgerIds(new Set(ids));

@@ -74,6 +74,8 @@ interface Props {
   onLock: (locked: boolean) => void;
   /** Move the selection so its box's top-left sits at (x, y) PDF units. */
   onMoveTo: (x: number | undefined, y: number | undefined) => void;
+  /** Turn the selection about its own centre by this many degrees (clockwise on the sheet). */
+  onRotate?: (deg: number) => void;
   onAddToChest: () => void;
   /** Narrow the selection to these markups. */
   onSelectIds: (ids: string[]) => void;
@@ -162,7 +164,8 @@ function Cm({ value, onCommit, sig, testId, readOnly }: { value: number | null; 
   );
 }
 
-export default function BulkPropertiesPanel({ items, customColumns, layers, onSubject, onLabel, onCustom, onLayer, onPatch, onLock, onMoveTo, onAddToChest, onSelectIds }: Props) {
+export default function BulkPropertiesPanel({ items, customColumns, layers, onSubject, onLabel, onCustom, onLayer, onPatch, onLock, onMoveTo, onRotate, onAddToChest, onSelectIds }: Props) {
+  const [rotDeg, setRotDeg] = useState('90');
   const [by, setBy] = useState<GroupBy>('subject');
   const [open, setOpen] = useState<Record<string, boolean>>({ selection: true, general: true, appearance: true, layout: false, options: true });
   const flip = (k: string) => setOpen((o) => ({ ...o, [k]: !o[k] }));
@@ -369,6 +372,30 @@ export default function BulkPropertiesPanel({ items, customColumns, layers, onSu
           <Cm sig={sig} value={by0 === null ? null : by0 * PT_TO_CM} onCommit={(cm) => onMoveTo(undefined, cm / PT_TO_CM)} testId="bulk-y" />
           <span className="shrink-0 text-[11px] text-content-secondary">cm</span>
         </Row>
+        {onRotate && (
+          <Row label="Rotate">
+            <input
+              type="number"
+              step="any"
+              value={rotDeg}
+              onChange={(e) => setRotDeg(e.target.value)}
+              onKeyDown={(e) => { if (e.key === 'Enter') { const d = parseFloat(rotDeg); if (Number.isFinite(d) && d !== 0) onRotate(d); } }}
+              className="h-6 w-16 rounded border border-border bg-surface-primary px-1.5 text-right text-[12px] tabular-nums"
+              title="Degrees, any angle. Positive turns clockwise, negative anticlockwise."
+              data-testid="bulk-rotate-deg"
+            />
+            <span className="shrink-0 text-[11px] text-content-secondary">deg</span>
+            <button
+              type="button"
+              onClick={() => { const d = parseFloat(rotDeg); if (Number.isFinite(d) && d !== 0) onRotate(d); }}
+              className="h-6 rounded border border-border bg-surface-primary px-2 text-[11px] font-medium hover:border-oe-blue hover:text-oe-blue"
+              title="Turn every selected markup together about the middle of the selection (one undo)"
+              data-testid="bulk-rotate-apply"
+            >
+              Rotate
+            </button>
+          </Row>
+        )}
         <Row label="Width">
           <Cm sig={sig} value={bx0 === null || bx1 === null ? null : (bx1 - bx0) * PT_TO_CM} testId="bulk-w" readOnly />
           <span className="shrink-0 text-[11px] text-content-secondary">cm</span>
